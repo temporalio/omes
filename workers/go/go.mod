@@ -16,7 +16,7 @@ require (
 	github.com/spf13/pflag v1.0.5
 	github.com/stretchr/testify v1.11.1
 	go.temporal.io/api v1.64.3
-	go.temporal.io/sdk v1.52.0
+	go.temporal.io/sdk v1.52.1-0.20261201183132-1f476017e339
 	go.temporal.io/sdk/contrib/aws/lambdaworker v0.1.1
 	go.temporal.io/sdk/contrib/sysinfo v0.1.0
 	go.uber.org/zap v1.27.0
