@@ -1,0 +1,161 @@
+package loadgen
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"unicode/utf8"
+)
+
+const (
+	// statisticsMaxFailures bounds the failures kept for reporting; the failed count is not capped.
+	statisticsMaxFailures = 100
+	// statisticsMaxErrorBytes bounds each kept error message, so memory stays bounded however
+	// long the errors are.
+	statisticsMaxErrorBytes = 1024
+)
+
+// IterationCounts counts each logical iteration once, regardless of retries.
+type IterationCounts struct {
+	Started   int64 `json:"started"`
+	Succeeded int64 `json:"succeeded"`
+	Failed    int64 `json:"failed"`
+	// Recovered counts succeeded iterations that needed more than one attempt.
+	Recovered int64 `json:"recovered,omitempty"`
+}
+
+// IterationFailure describes a terminal iteration failure after retries.
+type IterationFailure struct {
+	Iteration int    `json:"iteration"`
+	Attempt   int    `json:"attempt"`
+	Error     string `json:"error"`
+}
+
+// IterationRecovery describes an iteration that succeeded after failed attempts.
+type IterationRecovery struct {
+	Iteration int `json:"iteration"`
+	// Attempt is the attempt that succeeded.
+	Attempt int `json:"attempt"`
+	// WorkflowIDs are the workflow IDs of the failed attempts.
+	WorkflowIDs []string `json:"workflowIds"`
+	// Error is the error of the last failed attempt.
+	Error string `json:"error"`
+}
+
+// RunCounter counts generic executor outcomes independently of scenario callbacks.
+// The zero value is ready to use. Counts stay unavailable (Iterations is nil) until
+// a generic executor runs, distinguishing unavailable counts from zero iterations.
+type RunCounter struct {
+	mu    sync.Mutex
+	state RunCounts
+}
+
+// RunCounts is a point-in-time copy of what a run counted: iterations, failures and timeout.
+type RunCounts struct {
+	Iterations *IterationCounts
+	Failures   []IterationFailure
+	// Recoveries lists iterations that succeeded after failed attempts (bounded like Failures).
+	Recoveries []IterationRecovery
+	TimedOut   bool
+}
+
+func (s *RunCounter) Snapshot() RunCounts {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.clone()
+}
+
+// clone copies the snapshot so callers can't alias the collector's counts or failures.
+func (s RunCounts) clone() RunCounts {
+	s.Failures = append([]IterationFailure{}, s.Failures...)
+	if s.Recoveries != nil {
+		recoveries := make([]IterationRecovery, len(s.Recoveries))
+		for i, r := range s.Recoveries {
+			r.WorkflowIDs = append([]string{}, r.WorkflowIDs...)
+			recoveries[i] = r
+		}
+		s.Recoveries = recoveries
+	}
+	if s.Iterations != nil {
+		counts := *s.Iterations
+		s.Iterations = &counts
+	}
+	return s
+}
+
+// runStarted records that a generic executor counts this run's iterations; until then counts are unavailable.
+func (s *RunCounter) runStarted() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Iterations == nil {
+		s.state.Iterations = &IterationCounts{}
+	}
+}
+
+func (s *RunCounter) iterationStarted() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.Iterations.Started++
+}
+
+func (s *RunCounter) iterationFinished(iteration, attempt int, err error, stopping bool) {
+	if s == nil || stopping {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		s.state.Iterations.Succeeded++
+	} else {
+		s.state.Iterations.Failed++
+		if len(s.state.Failures) < statisticsMaxFailures {
+			s.state.Failures = append(s.state.Failures, IterationFailure{Iteration: iteration, Attempt: attempt, Error: truncate(err.Error())})
+		}
+	}
+}
+
+// iterationRecovered records a succeeded iteration that needed retries. It is called in
+// addition to iterationFinished.
+func (s *RunCounter) iterationRecovered(iteration, attempt int, workflowIDs []string, lastErr error) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.Iterations.Recovered++
+	if len(s.state.Recoveries) < statisticsMaxFailures {
+		var msg string
+		if lastErr != nil {
+			msg = truncate(lastErr.Error())
+		}
+		s.state.Recoveries = append(s.state.Recoveries, IterationRecovery{
+			Iteration: iteration, Attempt: attempt, WorkflowIDs: append([]string{}, workflowIDs...), Error: msg,
+		})
+	}
+}
+
+func (s *RunCounter) runFinished(err error) {
+	if s == nil || !errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.TimedOut = true
+}
+
+func truncate(message string) string {
+	if len(message) <= statisticsMaxErrorBytes {
+		return message
+	}
+	cut := statisticsMaxErrorBytes
+	for cut > 0 && !utf8.RuneStart(message[cut]) {
+		cut--
+	}
+	return message[:cut] + "… (truncated)"
+}

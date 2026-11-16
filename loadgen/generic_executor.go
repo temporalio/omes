@@ -49,6 +49,7 @@ func (g *GenericExecutor) newRun(info ScenarioInfo) (*genericRun, error) {
 	// This lets the caller decide when to stop the load.
 	useDefaultIterationLimit := g.StopNewIterations == nil
 	info.Configuration.applyDefaults(useDefaultIterationLimit)
+	info.Configuration.Counter.runStarted()
 	if err := info.Configuration.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid scenario: %w", err)
 	}
@@ -72,6 +73,7 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 	// On exit, cancel unfinished work and wait for cleanup and completion callbacks.
 	// Add errors from canceled tests to the returned error after waiting for cleanup.
 	defer func() {
+		g.config.Counter.runFinished(ctx.Err())
 		cancelRun()
 		// Callers read final counters as soon as Run returns.
 		inFlight.Wait()
@@ -180,6 +182,7 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 		// Run concurrently
 		g.logger.Debugf("Running iteration %v", i)
 		currentlyRunning++
+		g.config.Counter.iterationStarted()
 		run := g.info.NewRun(i + 1)
 		// Count the test before launching it so shutdown waits for it.
 		inFlight.Add(1)
@@ -204,12 +207,19 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 				stopping := ctx.Err() != nil && (errors.Is(iterErr, context.Canceled) ||
 					errors.As(iterErr, new(*serviceerror.Canceled)))
 
+				g.config.Counter.iterationFinished(run.Iteration, run.attemptCount, iterErr, stopping)
+
 				switch {
 				case stopping:
 					g.logger.Debugf("Iteration %v abandoned: run is stopping", run.Iteration)
 				case iterErr == nil:
 					run.Duration = elapsed
 					g.completed.Add(1)
+					if len(run.failedAttemptIDs) > 0 {
+						g.logger.Warnf("Iteration %v recovered on attempt %v; failed attempts %v: %v",
+							run.Iteration, run.attemptCount+1, run.failedAttemptIDs, run.lastAttemptErr)
+						g.config.Counter.iterationRecovered(run.Iteration, run.attemptCount+1, run.failedAttemptIDs, run.lastAttemptErr)
+					}
 					if g.config.OnCompletion != nil {
 						g.config.OnCompletion(ctx, run)
 					}
@@ -237,8 +247,12 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 					break
 				}
 
+				// Capture the failed attempt's workflow ID before ShouldRetry advances the attempt.
+				failedID := run.DefaultStartWorkflowOptions().ID
 				backoff, retry := run.ShouldRetry(err)
 				if retry {
+					run.failedAttemptIDs = append(run.failedAttemptIDs, failedID)
+					run.lastAttemptErr = err
 					err = fmt.Errorf("iteration %v encountered error: %w", run.Iteration, err)
 					g.logger.Error(err)
 				} else {

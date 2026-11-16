@@ -159,6 +159,13 @@ jobs:
       - name: Add Go bin to PATH
         run: |
           echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+      # ./gradlew runs outside `mise exec`; point it at mise's JDK, not the runner's.
+      - name: Use mise Java
+        if: matrix.target == 'java'
+        run: |
+          java_home="$(mise where java)"
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          echo "$java_home/bin" >> "$GITHUB_PATH"
       - name: Lint and format ${{ matrix.target }} worker
         run: |
           go run ./cmd/dev lint-and-format ${{ matrix.target }}
@@ -292,10 +299,25 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           submodules: true
+      # The Rust worker pins an exact temporalio-sdk version and the Rust SDK makes
+      # breaking API changes on main between releases, so build against the tag
+      # matching the pinned version. Other SDKs use their default branch.
+      - name: Determine ${{ matrix.sdk }} SDK ref
+        id: sdk-ref
+        run: |
+          if [ "${{ matrix.sdk }}" = "rust" ]; then
+            version=$(sed -nE 's/^temporalio-sdk = .*version = "=([^"]+)".*/\1/p' workers/rust/Cargo.toml)
+            if [ -z "$version" ]; then
+              echo "Could not find pinned temporalio-sdk version in workers/rust/Cargo.toml" >&2
+              exit 1
+            fi
+            echo "ref=v${version}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Checkout ${{ matrix.sdk }} SDK
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: temporalio/${{ matrix.sdk_repo }}
+          ref: ${{ steps.sdk-ref.outputs.ref }}
           submodules: recursive
           path: checked-out-sdk
       - name: Install mise
@@ -504,6 +526,13 @@ jobs:
       - name: Install Tools
         run: |
           go run ./cmd/dev install ${{ matrix.tools }}
+      # The worker builder runs ./gradlew outside `mise exec`; point it at mise's JDK, not the runner's.
+      - name: Use mise Java
+        if: matrix.sdk == 'java'
+        run: |
+          java_home="$(mise where java)"
+          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
+          echo "$java_home/bin" >> "$GITHUB_PATH"
       - name: Test Kitchensink ${{ matrix.sdk }}
         run: |
           SDK=${{ matrix.sdk }} go test -v -race ./loadgen -run TestKitchenSink 2>&1 | \
