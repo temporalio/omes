@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/temporalio/omes/loadgen"
 	"github.com/temporalio/omes/loadgen/kitchensink"
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
@@ -45,13 +45,11 @@ var _ loadgen.Configurable = (*standaloneActivityExecutor)(nil)
 func (e *standaloneActivityExecutor) Configure(info loadgen.ScenarioInfo) error {
 	input := info.OptionInt(standaloneActivityInputPayloadFlag)
 	output := info.OptionInt(standaloneActivityOutputPayloadFlag)
-	for _, size := range []struct {
-		name  string
-		value int
-	}{{standaloneActivityInputPayloadFlag, input}, {standaloneActivityOutputPayloadFlag, output}} {
-		if size.value < 0 || size.value > math.MaxInt32 {
-			return fmt.Errorf("%s must be between 0 and %d", size.name, math.MaxInt32)
-		}
+	if input < 0 || input > math.MaxInt32 {
+		return fmt.Errorf("%s must be between 0 and %d", standaloneActivityInputPayloadFlag, math.MaxInt32)
+	}
+	if output < 0 || output > math.MaxInt32 {
+		return fmt.Errorf("%s must be between 0 and %d", standaloneActivityOutputPayloadFlag, math.MaxInt32)
 	}
 	e.timeout = info.OptionDuration(standaloneActivityTimeoutFlag)
 	if e.timeout <= 0 {
@@ -96,18 +94,21 @@ func (e *standaloneActivityExecutor) Run(ctx context.Context, info loadgen.Scena
 
 	executor := loadgen.GenericExecutor{
 		Execute: func(ctx context.Context, run *loadgen.Run) error {
+			activityID := fmt.Sprintf("standalone-activity-%s-%s-%d", run.RunID, run.ExecutionID, run.Iteration)
 			handle, err := info.Client.ExecuteActivity(ctx, client.StartActivityOptions{
-				ID:                     fmt.Sprintf("standalone-activity-%s-%s", run.ExecutionID, uuid.NewString()),
-				TaskQueue:              run.TaskQueue(),
-				ScheduleToCloseTimeout: e.timeout,
-				StartToCloseTimeout:    e.timeout,
-				RetryPolicy:            &temporal.RetryPolicy{MaximumAttempts: 1},
+				ID:                       activityID,
+				TaskQueue:                run.TaskQueue(),
+				ScheduleToCloseTimeout:   e.timeout,
+				StartToCloseTimeout:      e.timeout,
+				RetryPolicy:              &temporal.RetryPolicy{MaximumAttempts: 1},
+				ActivityIDConflictPolicy: enumspb.ACTIVITY_ID_CONFLICT_POLICY_USE_EXISTING,
+				ActivityIDReusePolicy:    enumspb.ACTIVITY_ID_REUSE_POLICY_ALLOW_DUPLICATE,
 			}, activityName, args...)
 			if err != nil {
-				return fmt.Errorf("start standalone activity: %w", err)
+				return fmt.Errorf("start standalone activity %q: %w", activityID, err)
 			}
 			if err := handle.Get(ctx, nil); err != nil {
-				return fmt.Errorf("complete standalone activity: %w", err)
+				return fmt.Errorf("complete standalone activity %q (run %q): %w", activityID, handle.GetRunID(), err)
 			}
 			completed.Add(1)
 			return nil

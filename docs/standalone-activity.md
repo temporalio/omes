@@ -46,8 +46,12 @@ argument contribute overhead to the wire and persisted payload sizes. Namespace/
 still apply. The driver reuses incompressible input bytes; the worker generates the output bytes.
 
 Activities have one attempt, so activity failures surface instead of generating retry traffic.
-Scenario iterations also default to one attempt; increasing `--max-iteration-attempts` can start extra
-activities after errors. The schedule-to-close timeout bounds execution including task-queue wait.
+Scenario iterations also default to one attempt. With `--max-iteration-attempts` greater than one,
+retries reuse the iteration's activity ID and attach to its execution while it is still running.
+Once that execution closes, a retry may start a new execution with the same ID, even if the previous
+execution succeeded but its result was not received. Iteration retries can therefore add executions
+to the measured load. Errors include the activity ID and, for result failures, its execution Run ID.
+The schedule-to-close timeout bounds execution including task-queue wait.
 
 The completion summary reports successful activities per second over the full execution interval,
 including drain time. Standard iteration counters, `omes_execute_histogram` latency metrics, and
