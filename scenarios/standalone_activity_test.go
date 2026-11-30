@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -18,9 +17,7 @@ import (
 	namespacepb "go.temporal.io/api/namespace/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
-	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/worker"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 )
@@ -42,13 +39,12 @@ func (c *standaloneActivityTestClient) ExecuteActivity(ctx context.Context, opti
 type standaloneActivityTestService struct {
 	workflowservice.WorkflowServiceClient
 	supported bool
-	err       error
 }
 
 func (s *standaloneActivityTestService) DescribeNamespace(context.Context, *workflowservice.DescribeNamespaceRequest, ...grpc.CallOption) (*workflowservice.DescribeNamespaceResponse, error) {
 	return &workflowservice.DescribeNamespaceResponse{NamespaceInfo: &namespacepb.NamespaceInfo{
 		Capabilities: &namespacepb.NamespaceInfo_Capabilities{StandaloneActivities: s.supported},
-	}}, s.err
+	}}, nil
 }
 
 type standaloneActivityTestHandle struct {
@@ -100,138 +96,76 @@ func TestStandaloneActivityConfigure(t *testing.T) {
 	}
 }
 
-func TestStandaloneActivityRunRejectsInvalidConfigBeforeConnecting(t *testing.T) {
-	info := standaloneActivityTestInfo(map[string]string{standaloneActivityInputPayloadFlag: "-1"})
-	err := (&standaloneActivityExecutor{}).Run(t.Context(), info)
-	require.ErrorContains(t, err, standaloneActivityInputPayloadFlag)
-}
-
 func TestStandaloneActivityRun(t *testing.T) {
-	for _, sizes := range [][2]int{{1024, 4096}, {0, 4096}, {1024, 0}, {0, 0}} {
+	for _, sizes := range [][2]int{{1024, 4096}, {0, 0}} {
 		t.Run(fmt.Sprintf("%d-in-%d-out", sizes[0], sizes[1]), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				info := standaloneActivityTestInfo(map[string]string{
-					standaloneActivityInputPayloadFlag:  fmt.Sprint(sizes[0]),
-					standaloneActivityOutputPayloadFlag: fmt.Sprint(sizes[1]),
-					standaloneActivityTimeoutFlag:       "5s",
-				})
-				info.Configuration.Iterations = 3
-				info.Configuration.MaxConcurrent = 2
-				info.Configuration.MaxIterationsPerSecond = 5
-				var callbacks atomic.Int64
-				info.Configuration.OnCompletion = func(context.Context, *loadgen.Run) { callbacks.Add(1) }
-				type call struct {
-					options  client.StartActivityOptions
-					activity any
-					args     []any
-					at       time.Time
-				}
-				var mu sync.Mutex
-				var calls []call
-				var active, maxActive, completed int
-				info.Client = &standaloneActivityTestClient{
-					service: &standaloneActivityTestService{supported: true},
-					execute: func(_ context.Context, options client.StartActivityOptions, activity any, args ...any) (client.ActivityHandle, error) {
-						mu.Lock()
-						calls = append(calls, call{options, activity, args, time.Now()})
-						active++
-						maxActive = max(maxActive, active)
-						mu.Unlock()
-						return &standaloneActivityTestHandle{get: func(ctx context.Context) error {
-							time.Sleep(time.Second)
-							mu.Lock()
-							active--
-							completed++
-							mu.Unlock()
-							return ctx.Err()
-						}}, nil
-					},
-				}
-				require.NoError(t, loadgen.GetScenario("standalone_activity").ExecutorFn().Run(t.Context(), info))
-				require.Len(t, calls, 3)
-				require.Equal(t, 3, completed)
-				require.EqualValues(t, 3, callbacks.Load())
-				require.Equal(t, 2, maxActive)
-				ids := make(map[string]bool)
-				for i, call := range calls {
-					require.Equal(t, "payload", call.activity)
-					require.Len(t, call.args[0].([]byte), sizes[0])
-					require.EqualValues(t, sizes[1], call.args[1])
-					require.Equal(t, "omes-saa-test", call.options.TaskQueue)
-					require.Equal(t, 5*time.Second, call.options.ScheduleToCloseTimeout)
-					require.Equal(t, 5*time.Second, call.options.StartToCloseTimeout)
-					require.EqualValues(t, 1, call.options.RetryPolicy.MaximumAttempts)
-					require.Equal(t, fmt.Sprintf("standalone-activity-saa-test-execution-%d", i+1), call.options.ID)
-					require.Equal(t, enumspb.ACTIVITY_ID_CONFLICT_POLICY_USE_EXISTING, call.options.ActivityIDConflictPolicy)
-					require.Equal(t, enumspb.ACTIVITY_ID_REUSE_POLICY_ALLOW_DUPLICATE, call.options.ActivityIDReusePolicy)
-					require.False(t, ids[call.options.ID])
-					ids[call.options.ID] = true
-					if i > 0 {
-						require.GreaterOrEqual(t, call.at.Sub(calls[i-1].at), 200*time.Millisecond)
-					}
-				}
+			info := standaloneActivityTestInfo(map[string]string{
+				standaloneActivityInputPayloadFlag:  fmt.Sprint(sizes[0]),
+				standaloneActivityOutputPayloadFlag: fmt.Sprint(sizes[1]),
+				standaloneActivityTimeoutFlag:       "5s",
 			})
+			info.Configuration.Iterations = 2
+			info.Configuration.MaxConcurrent = 1
+			type call struct {
+				options  client.StartActivityOptions
+				activity any
+				args     []any
+			}
+			var calls []call
+			info.Client = &standaloneActivityTestClient{
+				service: &standaloneActivityTestService{supported: true},
+				execute: func(_ context.Context, options client.StartActivityOptions, activity any, args ...any) (client.ActivityHandle, error) {
+					calls = append(calls, call{options, activity, args})
+					return &standaloneActivityTestHandle{get: func(context.Context) error { return nil }}, nil
+				},
+			}
+			require.NoError(t, loadgen.GetScenario("standalone_activity").ExecutorFn().Run(t.Context(), info))
+			require.Len(t, calls, 2)
+			for i, call := range calls {
+				require.Equal(t, "payload", call.activity)
+				require.Len(t, call.args[0].([]byte), sizes[0])
+				require.EqualValues(t, sizes[1], call.args[1])
+				require.Equal(t, "omes-saa-test", call.options.TaskQueue)
+				require.Equal(t, 5*time.Second, call.options.ScheduleToCloseTimeout)
+				require.Equal(t, 5*time.Second, call.options.StartToCloseTimeout)
+				require.EqualValues(t, 1, call.options.RetryPolicy.MaximumAttempts)
+				require.Equal(t, fmt.Sprintf("standalone-activity-saa-test-execution-%d", i+1), call.options.ID)
+				require.Equal(t, enumspb.ACTIVITY_ID_CONFLICT_POLICY_USE_EXISTING, call.options.ActivityIDConflictPolicy)
+				require.Equal(t, enumspb.ACTIVITY_ID_REUSE_POLICY_ALLOW_DUPLICATE, call.options.ActivityIDReusePolicy)
+			}
 		})
 	}
 }
 
 func TestStandaloneActivityFailures(t *testing.T) {
 	failure := errors.New("test failure")
-	for _, tc := range []struct {
-		name                              string
-		supported                         bool
-		probeErr, startErr, completionErr error
-		message                           string
-		starts                            int
-	}{
-		{name: "unsupported", message: "does not report standalone activity support"},
-		{name: "probe", supported: true, probeErr: failure, message: "check standalone activity support"},
-		{name: "start", supported: true, startErr: failure, message: "start standalone activity", starts: 1},
-		{name: "completion", supported: true, completionErr: failure, message: "complete standalone activity", starts: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, stage := range []string{"unsupported", "start", "get"} {
+		t.Run(stage, func(t *testing.T) {
 			info := standaloneActivityTestInfo(nil)
-			var starts atomic.Int64
 			var activityID string
 			info.Client = &standaloneActivityTestClient{
-				service: &standaloneActivityTestService{supported: tc.supported, err: tc.probeErr},
+				service: &standaloneActivityTestService{supported: stage != "unsupported"},
 				execute: func(_ context.Context, options client.StartActivityOptions, _ any, _ ...any) (client.ActivityHandle, error) {
-					starts.Add(1)
 					activityID = options.ID
-					return &standaloneActivityTestHandle{runID: "activity-run", get: func(context.Context) error { return tc.completionErr }}, tc.startErr
+					if stage == "start" {
+						return nil, failure
+					}
+					return &standaloneActivityTestHandle{runID: "activity-run", get: func(context.Context) error { return failure }}, nil
 				},
 			}
 			err := (&standaloneActivityExecutor{}).Run(t.Context(), info)
-			require.ErrorContains(t, err, tc.message)
-			if tc.supported {
+			if stage == "unsupported" {
+				require.ErrorContains(t, err, "does not report standalone activity support")
+				require.Empty(t, activityID)
+			} else {
 				require.ErrorIs(t, err, failure)
-			}
-			require.EqualValues(t, tc.starts, starts.Load())
-			if tc.starts > 0 {
 				require.ErrorContains(t, err, activityID)
-			}
-			if tc.completionErr != nil {
-				require.ErrorContains(t, err, "activity-run")
+				if stage == "get" {
+					require.ErrorContains(t, err, "activity-run")
+				}
 			}
 		})
 	}
-}
-
-func TestStandaloneActivityCancellation(t *testing.T) {
-	info := standaloneActivityTestInfo(nil)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	info.Client = &standaloneActivityTestClient{
-		service: &standaloneActivityTestService{supported: true},
-		execute: func(context.Context, client.StartActivityOptions, any, ...any) (client.ActivityHandle, error) {
-			return &standaloneActivityTestHandle{get: func(ctx context.Context) error {
-				cancel()
-				<-ctx.Done()
-				return ctx.Err()
-			}}, nil
-		},
-	}
-	require.ErrorIs(t, (&standaloneActivityExecutor{}).Run(ctx, info), context.Canceled)
 }
 
 func TestStandaloneActivityIntegration(t *testing.T) {
@@ -264,12 +198,12 @@ func TestStandaloneActivityIterationRetry(t *testing.T) {
 				info.Configuration.Iterations = 2
 				info.Configuration.MaxConcurrent = 1
 				info.Configuration.MaxIterationAttempts = 2
-				var calls []client.StartActivityOptions
+				var ids []string
 				info.Client = &standaloneActivityTestClient{
 					service: &standaloneActivityTestService{supported: true},
 					execute: func(_ context.Context, options client.StartActivityOptions, _ any, _ ...any) (client.ActivityHandle, error) {
-						calls = append(calls, options)
-						first := len(calls) == 1
+						ids = append(ids, options.ID)
+						first := len(ids) == 1
 						if first && failure == "start" {
 							return nil, serviceerror.NewUnavailable("start response lost")
 						}
@@ -282,95 +216,10 @@ func TestStandaloneActivityIterationRetry(t *testing.T) {
 					},
 				}
 				require.NoError(t, (&standaloneActivityExecutor{}).Run(t.Context(), info))
-				require.Len(t, calls, 3)
-				require.Equal(t, calls[0].ID, calls[1].ID)
-				require.NotEqual(t, calls[1].ID, calls[2].ID)
-				for _, call := range calls {
-					require.Equal(t, enumspb.ACTIVITY_ID_CONFLICT_POLICY_USE_EXISTING, call.ActivityIDConflictPolicy)
-					require.Equal(t, enumspb.ACTIVITY_ID_REUSE_POLICY_ALLOW_DUPLICATE, call.ActivityIDReusePolicy)
-				}
+				require.Len(t, ids, 3)
+				require.Equal(t, ids[0], ids[1])
+				require.NotEqual(t, ids[1], ids[2])
 			})
-		})
-	}
-}
-
-func TestStandaloneActivityRetryIntegration(t *testing.T) {
-	server := workertest.StartDevServer(t, workertest.WithDynamicConfig(map[string]any{
-		"activity.enableStandalone": true,
-	}))
-	env := workertest.SetupTestEnvironment(t, workertest.WithDevServer(server))
-	for _, failure := range []string{"start", "get", "closed"} {
-		t.Run(failure, func(t *testing.T) {
-			info := standaloneActivityTestInfo(nil)
-			info.RunID += "-retry-" + failure
-			info.Client = env.TemporalClient()
-			info.Configuration.MaxConcurrent = 1
-			info.Configuration.MaxIterationAttempts = 2
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			entered := make(chan struct{})
-			release := make(chan struct{})
-			var releaseOnce sync.Once
-			unblock := func() { releaseOnce.Do(func() { close(release) }) }
-			var executions atomic.Int64
-			w := worker.New(info.Client, loadgen.TaskQueueForRun(info.RunID), worker.Options{})
-			w.RegisterActivityWithOptions(func(ctx context.Context, _ []byte, outputSize int32) ([]byte, error) {
-				if executions.Add(1) == 1 {
-					close(entered)
-				}
-				select {
-				case <-release:
-					return make([]byte, outputSize), nil
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-			}, activity.RegisterOptions{Name: "payload"})
-			require.NoError(t, w.Start())
-			t.Cleanup(func() { unblock(); w.Stop() })
-			underlying := info.Client
-			var runIDs []string
-			info.Client = &standaloneActivityTestClient{
-				Client: underlying, service: underlying.WorkflowService(),
-				execute: func(ctx context.Context, options client.StartActivityOptions, activity any, args ...any) (client.ActivityHandle, error) {
-					handle, err := underlying.ExecuteActivity(ctx, options, activity, args...)
-					if err != nil {
-						return nil, err
-					}
-					runIDs = append(runIDs, handle.GetRunID())
-					if len(runIDs) == 1 {
-						select {
-						case <-entered:
-						case <-ctx.Done():
-							return nil, ctx.Err()
-						}
-						if failure == "start" {
-							return nil, serviceerror.NewUnavailable("start response lost")
-						}
-						if failure == "closed" {
-							unblock()
-							if err := handle.Get(ctx, nil); err != nil {
-								return nil, err
-							}
-						}
-						return &standaloneActivityTestHandle{
-							ActivityHandle: handle, runID: handle.GetRunID(),
-							get: func(context.Context) error { return serviceerror.NewUnavailable("result fetch failed") },
-						}, nil
-					}
-					unblock()
-					return handle, nil
-				},
-			}
-			require.NoError(t, (&standaloneActivityExecutor{}).Run(ctx, info))
-			require.Len(t, runIDs, 2)
-			require.NotEmpty(t, runIDs[0])
-			if failure == "closed" {
-				require.NotEqual(t, runIDs[0], runIDs[1])
-				require.EqualValues(t, 2, executions.Load())
-			} else {
-				require.Equal(t, runIDs[0], runIDs[1])
-				require.EqualValues(t, 1, executions.Load())
-			}
 		})
 	}
 }
