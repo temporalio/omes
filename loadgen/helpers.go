@@ -140,6 +140,94 @@ func VerifyNoFailedWorkflows(ctx context.Context, info ScenarioInfo, searchAttri
 	return nil
 }
 
+// VerifyNoFailedWorkflowsExcept is VerifyNoFailedWorkflows, but ignores failed or terminated
+// workflows left behind by iteration attempts that a later attempt recovered from: a workflow
+// whose ID is one of recoveredIDs, or starts with "<recoveredID>/" (its children and Nexus
+// workflows). See Run.RecoveredWorkflowIDs. Any other failed or terminated workflow fails the
+// check, and its ID is included in the error.
+func VerifyNoFailedWorkflowsExcept(ctx context.Context, info ScenarioInfo, searchAttribute, runID string, recoveredIDs []string) error {
+	if len(recoveredIDs) == 0 {
+		return VerifyNoFailedWorkflows(ctx, info, searchAttribute, runID)
+	}
+	recovered := make(map[string]struct{}, len(recoveredIDs))
+	for _, id := range recoveredIDs {
+		recovered[id] = struct{}{}
+	}
+
+	const maxReportedIDs = 20
+	var errs []string
+	var ignored int
+	for _, status := range []enums.WorkflowExecutionStatus{
+		enums.WORKFLOW_EXECUTION_STATUS_TERMINATED,
+		enums.WORKFLOW_EXECUTION_STATUS_FAILED,
+	} {
+		statusQuery := fmt.Sprintf(
+			"%s='%s' and ExecutionStatus = '%s'",
+			searchAttribute, runID, status)
+		var unexpected []string
+		var unexpectedCount int
+		var pageToken []byte
+		for {
+			resp, err := info.Client.ListWorkflow(ctx, &workflowservice.ListWorkflowExecutionsRequest{
+				Namespace:     info.Namespace,
+				Query:         statusQuery,
+				NextPageToken: pageToken,
+			})
+			if err != nil {
+				errs = append(errs, fmt.Sprintf("failed to run query %q: %v", statusQuery, err))
+				break
+			}
+			for _, execution := range resp.GetExecutions() {
+				id := execution.GetExecution().GetWorkflowId()
+				if isRecoveredWorkflowID(id, recovered) {
+					ignored++
+					continue
+				}
+				unexpectedCount++
+				if len(unexpected) < maxReportedIDs {
+					unexpected = append(unexpected, id)
+				}
+			}
+			pageToken = resp.GetNextPageToken()
+			if len(pageToken) == 0 {
+				break
+			}
+		}
+		if unexpectedCount > 0 {
+			errs = append(errs, fmt.Sprintf("unexpected %d workflows with status %s (e.g. %s)",
+				unexpectedCount, status, strings.Join(unexpected, ", ")))
+		}
+	}
+	if ignored > 0 {
+		info.Logger.Warnf("Ignored %d failed or terminated workflows from %d recovered iteration attempts",
+			ignored, len(recoveredIDs))
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("workflow verification failed: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// isRecoveredWorkflowID reports whether id is a recovered attempt's workflow or one of its
+// descendants, whose IDs are "<attempt workflow ID>/...".
+func isRecoveredWorkflowID(id string, recovered map[string]struct{}) bool {
+	if _, ok := recovered[id]; ok {
+		return true
+	}
+	for i := strings.IndexByte(id, '/'); i >= 0; {
+		if _, ok := recovered[id[:i]]; ok {
+			return true
+		}
+		next := strings.IndexByte(id[i+1:], '/')
+		if next < 0 {
+			break
+		}
+		i += 1 + next
+	}
+	return false
+}
+
 // ExportWorkflowHistories exports workflow histories based on filter settings.
 func ExportWorkflowHistories(ctx context.Context, info ScenarioInfo) error {
 	if info.ExportOptions.ExportHistoriesDir == "" {

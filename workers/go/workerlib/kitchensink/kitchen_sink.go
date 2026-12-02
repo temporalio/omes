@@ -36,6 +36,12 @@ func (ca *ClientActivities) ExecuteClientActivity(ctx context.Context, clientAct
 		WorkflowOptions: client.StartWorkflowOptions{
 			ID:        info.WorkflowExecution.ID,
 			TaskQueue: info.TaskQueue,
+			// These client actions target the workflow running this activity. The activity can
+			// still be running after that workflow closes (completion, a lost run after an MCN
+			// handover), and a with-start under the default ALLOW_DUPLICATE would then start a new,
+			// empty run that never completes and holds the ID. REJECT_DUPLICATE leaves the running
+			// case unchanged (USE_EXISTING attaches) and fails the call once the workflow closed.
+			WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
 		},
 		WorkflowType:  "kitchenSink",
 		WorkflowInput: &kitchensink.WorkflowInput{},
