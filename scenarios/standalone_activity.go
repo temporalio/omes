@@ -19,6 +19,7 @@ const (
 	standaloneActivityInputPayloadFlag  = "input-payload-bytes"
 	standaloneActivityOutputPayloadFlag = "output-payload-bytes"
 	standaloneActivityTimeoutFlag       = "activity-timeout"
+	standaloneActivityEagerStartFlag    = "eager-start"
 )
 
 func init() {
@@ -29,6 +30,7 @@ func init() {
 			o.Int(standaloneActivityInputPayloadFlag, 256, "Activity input payload size in bytes.")
 			o.Int(standaloneActivityOutputPayloadFlag, 256, "Activity output payload size in bytes.")
 			o.Duration(standaloneActivityTimeoutFlag, 30*time.Second, "Activity schedule-to-close and start-to-close timeout, including queueing.")
+			o.Bool(standaloneActivityEagerStartFlag, false, "Request eager dispatch. Explicit false selects the matching RPC path with queued dispatch.")
 		},
 		ExecutorFn: func() loadgen.Executor { return &standaloneActivityExecutor{} },
 	})
@@ -83,19 +85,40 @@ func (e *standaloneActivityExecutor) Run(ctx context.Context, info loadgen.Scena
 			},
 		},
 	})
+
+	executeActivity := func(ctx context.Context, options client.StartActivityOptions) error {
+		handle, err := info.Client.ExecuteActivity(ctx, options, activityName, args...)
+		if err != nil {
+			return fmt.Errorf("start standalone activity %q: %w", options.ID, err)
+		}
+		if err := handle.Get(ctx, nil); err != nil {
+			return fmt.Errorf("complete standalone activity %q (run %q): %w", options.ID, handle.GetRunID(), err)
+		}
+		return nil
+	}
+	logSummary := info.Logger.Infow
+	if info.OptionUserSpecified(standaloneActivityEagerStartFlag) {
+		rpc, err := newStandaloneActivityRPC(info, activityName, args)
+		if err != nil {
+			return err
+		}
+		executeActivity = rpc.execute
+		logSummary = rpc.logSummary
+	}
+
 	info.Configuration.DoNotRegisterSearchAttributes = true
 	var completed atomic.Int64
 	start := time.Now()
 	defer func() {
 		elapsed := time.Since(start)
-		info.Logger.Infow("Standalone activity load summary", "completed", completed.Load(),
+		logSummary("Standalone activity load summary", "completed", completed.Load(),
 			"elapsed", elapsed, "activities_per_second", float64(completed.Load())/elapsed.Seconds())
 	}()
 
 	executor := loadgen.GenericExecutor{
 		Execute: func(ctx context.Context, run *loadgen.Run) error {
 			activityID := fmt.Sprintf("standalone-activity-%s-%s-%d", run.RunID, run.ExecutionID, run.Iteration)
-			handle, err := info.Client.ExecuteActivity(ctx, client.StartActivityOptions{
+			if err := executeActivity(ctx, client.StartActivityOptions{
 				ID:                       activityID,
 				TaskQueue:                run.TaskQueue(),
 				ScheduleToCloseTimeout:   e.timeout,
@@ -103,12 +126,8 @@ func (e *standaloneActivityExecutor) Run(ctx context.Context, info loadgen.Scena
 				RetryPolicy:              &temporal.RetryPolicy{MaximumAttempts: 1},
 				ActivityIDConflictPolicy: enumspb.ACTIVITY_ID_CONFLICT_POLICY_USE_EXISTING,
 				ActivityIDReusePolicy:    enumspb.ACTIVITY_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-			}, activityName, args...)
-			if err != nil {
-				return fmt.Errorf("start standalone activity %q: %w", activityID, err)
-			}
-			if err := handle.Get(ctx, nil); err != nil {
-				return fmt.Errorf("complete standalone activity %q (run %q): %w", activityID, handle.GetRunID(), err)
+			}); err != nil {
+				return err
 			}
 			completed.Add(1)
 			return nil

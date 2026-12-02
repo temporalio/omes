@@ -24,8 +24,9 @@ import (
 
 type standaloneActivityTestClient struct {
 	client.Client
-	service workflowservice.WorkflowServiceClient
-	execute func(context.Context, client.StartActivityOptions, any, ...any) (client.ActivityHandle, error)
+	service   workflowservice.WorkflowServiceClient
+	execute   func(context.Context, client.StartActivityOptions, any, ...any) (client.ActivityHandle, error)
+	getHandle func(client.GetActivityHandleOptions) client.ActivityHandle
 }
 
 func (c *standaloneActivityTestClient) WorkflowService() workflowservice.WorkflowServiceClient {
@@ -34,6 +35,10 @@ func (c *standaloneActivityTestClient) WorkflowService() workflowservice.Workflo
 
 func (c *standaloneActivityTestClient) ExecuteActivity(ctx context.Context, options client.StartActivityOptions, activity any, args ...any) (client.ActivityHandle, error) {
 	return c.execute(ctx, options, activity, args...)
+}
+
+func (c *standaloneActivityTestClient) GetActivityHandle(options client.GetActivityHandleOptions) client.ActivityHandle {
+	return c.getHandle(options)
 }
 
 type standaloneActivityTestService struct {
@@ -169,25 +174,58 @@ func TestStandaloneActivityFailures(t *testing.T) {
 }
 
 func TestStandaloneActivityIntegration(t *testing.T) {
-	server := workertest.StartDevServer(t, workertest.WithDynamicConfig(map[string]any{
-		"activity.enableStandalone": true,
-	}))
-	env := workertest.SetupTestEnvironment(t, workertest.WithDevServer(server))
-	info := standaloneActivityTestInfo(map[string]string{
-		standaloneActivityInputPayloadFlag:  "1024",
-		standaloneActivityOutputPayloadFlag: "4096",
-	})
-	info.Configuration.Iterations = 3
-	info.Configuration.MaxConcurrent = 2
-	info.Configuration.MaxIterationsPerSecond = 10
-	var completed atomic.Int64
-	info.Configuration.OnCompletion = func(context.Context, *loadgen.Run) { completed.Add(1) }
-	_, err := env.RunExecutorTest(t, &standaloneActivityExecutor{}, info, clioptions.LangGo)
-	require.NoError(t, err)
-	require.EqualValues(t, 3, completed.Load())
-	count, err := env.TemporalClient().CountWorkflow(t.Context(), &workflowservice.CountWorkflowExecutionsRequest{Namespace: env.Namespace()})
-	require.NoError(t, err)
-	require.Zero(t, count.Count, "standalone activity load must not create workflows")
+	for _, eagerEnabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("server-eager-%t", eagerEnabled), func(t *testing.T) {
+			server := workertest.StartDevServer(t, workertest.WithDynamicConfig(map[string]any{
+				"activity.enableStandalone":               true,
+				"activity.enableEagerStart":               eagerEnabled,
+				"system.enableActivityEagerDispatchCheck": false,
+			}))
+			env := workertest.SetupTestEnvironment(t, workertest.WithDevServer(server))
+			modes := []string{"true"}
+			if eagerEnabled {
+				modes = []string{"sdk", "false", "true"}
+			}
+			for _, mode := range modes {
+				t.Run(mode, func(t *testing.T) {
+					options := map[string]string{
+						standaloneActivityInputPayloadFlag:  "1024",
+						standaloneActivityOutputPayloadFlag: "4096",
+					}
+					if mode != "sdk" {
+						options[standaloneActivityEagerStartFlag] = mode
+					}
+					info := standaloneActivityTestInfo(options)
+					info.RunID = "saa-test-" + mode
+					info.Configuration.Iterations = 3
+					info.Configuration.MaxConcurrent = 2
+					info.Configuration.MaxIterationsPerSecond = 10
+					var completed atomic.Int64
+					info.Configuration.OnCompletion = func(context.Context, *loadgen.Run) { completed.Add(1) }
+					result, err := env.RunExecutorTest(t, &standaloneActivityExecutor{}, info, clioptions.LangGo)
+					require.NoError(t, err)
+					require.EqualValues(t, 3, completed.Load())
+					if mode == "true" {
+						logs := result.ObservedLogs.FilterMessage("Standalone activity load summary").All()
+						require.Len(t, logs, 1)
+						summary := logs[0].ContextMap()
+						require.EqualValues(t, 3, summary["eager_requested"])
+						if eagerEnabled {
+							require.EqualValues(t, 3, summary["eager_granted"])
+							require.EqualValues(t, 0, summary["eager_fallback"])
+						} else {
+							require.EqualValues(t, 0, summary["eager_granted"])
+							require.EqualValues(t, 3, summary["eager_fallback"])
+						}
+					}
+				})
+			}
+
+			count, err := env.TemporalClient().CountWorkflow(t.Context(), &workflowservice.CountWorkflowExecutionsRequest{Namespace: env.Namespace()})
+			require.NoError(t, err)
+			require.Zero(t, count.Count, "standalone activity load must not create workflows")
+		})
+	}
 }
 
 func TestStandaloneActivityIterationRetry(t *testing.T) {
