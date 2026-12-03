@@ -141,12 +141,13 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 		g.logger.Debugf("Will start iterations for %v", g.config.Duration)
 	}
 
-	var rateLimiter <-chan time.Time
+	var ticker *time.Ticker
+	var interval time.Duration
 	if g.config.MaxIterationsPerSecond > 0 {
 		g.logger.Debugf("Will run at rate of %v iteration(s) per second", g.config.MaxIterationsPerSecond)
-		ticker := time.NewTicker(time.Duration(float64(time.Second) / g.config.MaxIterationsPerSecond))
+		interval = time.Duration(float64(time.Second) / g.config.MaxIterationsPerSecond)
+		ticker = time.NewTicker(interval)
 		defer ticker.Stop()
-		rateLimiter = ticker.C
 	}
 
 	// Run all until we've gotten an error or reached iteration limit or timeout
@@ -154,11 +155,11 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 		(g.config.Iterations == 0 || i < g.config.Iterations); i++ {
 
 		// If there is a rate limit, enforce it
-		if rateLimiter != nil {
+		if ticker != nil {
 			nextStartAllowed := false
 			for !nextStartAllowed && runErr == nil && durationCtx.Err() == nil {
 				select {
-				case <-rateLimiter:
+				case <-ticker.C:
 					nextStartAllowed = true
 				case err := <-doneCh:
 					finishIteration(err)
@@ -177,6 +178,11 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 			if runErr != nil || durationCtx.Err() != nil {
 				break
 			}
+		}
+
+		if ticker != nil {
+			// Discard ticks that arrived while waiting for a concurrency slot.
+			ticker.Reset(interval)
 		}
 
 		// Run concurrently
