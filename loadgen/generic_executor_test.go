@@ -462,6 +462,34 @@ func TestRunIterationsWithRateLimit(t *testing.T) {
 	})
 }
 
+func TestRunIterationsWithRateLimitAfterSaturation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		startTimes := make(chan time.Time, 3)
+		err := execute(&GenericExecutor{
+			Execute: func(_ context.Context, run *Run) error {
+				startTimes <- time.Now()
+				if run.Iteration == 1 {
+					time.Sleep(2600 * time.Millisecond)
+				}
+				return nil
+			},
+		}, RunConfiguration{
+			Iterations:             3,
+			MaxConcurrent:          1,
+			MaxIterationsPerSecond: 1,
+		})
+
+		require.NoError(t, err)
+		require.Len(t, startTimes, 3)
+		previous := <-startTimes
+		for i := 2; i <= 3; i++ {
+			start := <-startTimes
+			require.GreaterOrEqual(t, start.Sub(previous), time.Second, "gap before iteration %d", i)
+			previous = start
+		}
+	})
+}
+
 func TestRunFailureHandling(t *testing.T) {
 	t.Run("RateLimitedFailureStopsScheduling", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
