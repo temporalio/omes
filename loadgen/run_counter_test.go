@@ -33,8 +33,13 @@ func TestGenericExecutorRunCounter(t *testing.T) {
 
 		counts := counter.Snapshot()
 		require.Equal(t, RunCounts{
-			Iterations: &IterationCounts{Started: 3, Succeeded: 2, Failed: 1},
+			Iterations: &IterationCounts{Started: 3, Succeeded: 2, Failed: 1, Recovered: 2},
 			Failures:   []IterationFailure{{Iteration: 2, Attempt: 2, Error: "iteration 2 failed: iteration error"}},
+			// Iterations 1 and 3 succeeded on their second attempt; iteration 2 never recovered.
+			Recoveries: []IterationRecovery{
+				{Iteration: 1, Attempt: 2, WorkflowIDs: []string{"w---1"}, Error: "iteration error"},
+				{Iteration: 3, Attempt: 2, WorkflowIDs: []string{"w---3"}, Error: "iteration error"},
+			},
 		}, counts)
 	})
 }

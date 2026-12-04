@@ -20,6 +20,8 @@ type IterationCounts struct {
 	Started   int64 `json:"started"`
 	Succeeded int64 `json:"succeeded"`
 	Failed    int64 `json:"failed"`
+	// Recovered counts succeeded iterations that needed more than one attempt.
+	Recovered int64 `json:"recovered,omitempty"`
 }
 
 // IterationFailure describes a terminal iteration failure after retries.
@@ -27,6 +29,17 @@ type IterationFailure struct {
 	Iteration int    `json:"iteration"`
 	Attempt   int    `json:"attempt"`
 	Error     string `json:"error"`
+}
+
+// IterationRecovery describes an iteration that succeeded after failed attempts.
+type IterationRecovery struct {
+	Iteration int `json:"iteration"`
+	// Attempt is the attempt that succeeded.
+	Attempt int `json:"attempt"`
+	// WorkflowIDs are the workflow IDs of the failed attempts.
+	WorkflowIDs []string `json:"workflowIds"`
+	// Error is the error of the last failed attempt.
+	Error string `json:"error"`
 }
 
 // RunCounter counts generic executor outcomes independently of scenario callbacks.
@@ -41,6 +54,8 @@ type RunCounter struct {
 type RunCounts struct {
 	Iterations *IterationCounts
 	Failures   []IterationFailure
+	// Recoveries lists iterations that succeeded after failed attempts (bounded like Failures).
+	Recoveries []IterationRecovery
 	TimedOut   bool
 }
 
@@ -53,6 +68,14 @@ func (s *RunCounter) Snapshot() RunCounts {
 // clone copies the snapshot so callers can't alias the collector's counts or failures.
 func (s RunCounts) clone() RunCounts {
 	s.Failures = append([]IterationFailure{}, s.Failures...)
+	if s.Recoveries != nil {
+		recoveries := make([]IterationRecovery, len(s.Recoveries))
+		for i, r := range s.Recoveries {
+			r.WorkflowIDs = append([]string{}, r.WorkflowIDs...)
+			recoveries[i] = r
+		}
+		s.Recoveries = recoveries
+	}
 	if s.Iterations != nil {
 		counts := *s.Iterations
 		s.Iterations = &counts
@@ -94,6 +117,26 @@ func (s *RunCounter) iterationFinished(iteration, attempt int, err error, stoppi
 		if len(s.state.Failures) < statisticsMaxFailures {
 			s.state.Failures = append(s.state.Failures, IterationFailure{Iteration: iteration, Attempt: attempt, Error: truncate(err.Error())})
 		}
+	}
+}
+
+// iterationRecovered records a succeeded iteration that needed retries. It is called in
+// addition to iterationFinished.
+func (s *RunCounter) iterationRecovered(iteration, attempt int, workflowIDs []string, lastErr error) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.Iterations.Recovered++
+	if len(s.state.Recoveries) < statisticsMaxFailures {
+		var msg string
+		if lastErr != nil {
+			msg = truncate(lastErr.Error())
+		}
+		s.state.Recoveries = append(s.state.Recoveries, IterationRecovery{
+			Iteration: iteration, Attempt: attempt, WorkflowIDs: append([]string{}, workflowIDs...), Error: msg,
+		})
 	}
 }
 
