@@ -8,7 +8,6 @@ import (
 	"hash/fnv"
 	"math"
 	"math/rand"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -105,10 +104,6 @@ type tpsState struct {
 	// barely drops during a disruption, individual iteration latency can spike
 	// significantly. Zero means no iteration has completed yet.
 	MaxElapsedNanos int64 `json:"maxElapsedNanos"`
-	// RecoveredWorkflowIDs are the workflow IDs of failed iteration attempts that a later
-	// attempt of the same iteration recovered from. The final failed-workflow check ignores
-	// them and their descendants. Kept in the state so a resumed run still ignores them.
-	RecoveredWorkflowIDs []string `json:"recoveredWorkflowIds,omitempty"`
 }
 
 type independentLoadConfig struct {
@@ -205,9 +200,7 @@ func (t *tpsExecutor) Snapshot() any {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 
-	state := *t.state
-	state.RecoveredWorkflowIDs = slices.Clone(t.state.RecoveredWorkflowIDs)
-	return state
+	return *t.state
 }
 
 // LoadState loads the state from the provided byte slice.
@@ -381,7 +374,7 @@ func (t *tpsExecutor) Run(ctx context.Context, info loadgen.ScenarioInfo) error 
 
 	// Listen to iteration completion events to update the state.
 	info.Configuration.OnCompletion = func(ctx context.Context, run *loadgen.Run) {
-		t.updateStateOnIterationCompletion(run.Duration, run.RecoveredWorkflowIDs())
+		t.updateStateOnIterationCompletion(run.Duration)
 		info.Logger.Debugf("Completed iteration %d in %v", run.Iteration, run.Duration)
 	}
 
@@ -539,10 +532,7 @@ func (t *tpsExecutor) Run(ctx context.Context, info loadgen.ScenarioInfo) error 
 	// policy. This block is only reached when no iteration failed anyway — a
 	// tolerated failure makes ksExec.Run return a failure verdict and we return early.
 	if !info.Configuration.ContinueOnIterationFailure {
-		t.lock.Lock()
-		recoveredIDs := slices.Clone(t.state.RecoveredWorkflowIDs)
-		t.lock.Unlock()
-		if err := loadgen.VerifyNoFailedWorkflowsExcept(ctx, info, loadgen.OmesExecutionIDSearchAttribute, info.ExecutionID, recoveredIDs); err != nil {
+		if err := loadgen.VerifyNoFailedWorkflows(ctx, info, loadgen.OmesExecutionIDSearchAttribute, info.ExecutionID); err != nil {
 			tpsErrors = append(tpsErrors, err)
 		}
 	}
@@ -556,11 +546,10 @@ func (t *tpsExecutor) samplePayloadSize(rng *rand.Rand) int {
 	return int(t.config.Payload.SamplePayloadSize(rng, 256))
 }
 
-func (t *tpsExecutor) updateStateOnIterationCompletion(d time.Duration, recoveredWorkflowIDs []string) {
+func (t *tpsExecutor) updateStateOnIterationCompletion(d time.Duration) {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 	t.state.CompletedIterations += 1
-	t.state.RecoveredWorkflowIDs = append(t.state.RecoveredWorkflowIDs, recoveredWorkflowIDs...)
 	t.state.LastCompletedIterationAt = time.Now()
 	if n := d.Nanoseconds(); n > t.state.MaxElapsedNanos {
 		t.state.MaxElapsedNanos = n

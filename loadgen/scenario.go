@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -400,7 +399,7 @@ type Run struct {
 	// tracks how many attempts have been made for this iteration
 	attemptCount int
 	// failedAttemptIDs holds the workflow IDs of this iteration's failed attempts that were
-	// retried; see RecoveredWorkflowIDs.
+	// retried. If the iteration then succeeds, they are reported as a recovery.
 	failedAttemptIDs []string
 	// lastAttemptErr is the error of the most recent failed attempt.
 	lastAttemptErr error
@@ -525,14 +524,6 @@ func (r *Run) DefaultStartWorkflowOptions() client.StartWorkflowOptions {
 // DefaultKitchenSinkWorkflowOptions gets the default kitchen sink workflow info.
 func (r *Run) DefaultKitchenSinkWorkflowOptions() KitchenSinkWorkflowOptions {
 	return KitchenSinkWorkflowOptions{StartOptions: r.DefaultStartWorkflowOptions()}
-}
-
-// RecoveredWorkflowIDs returns the workflow IDs of this iteration's failed attempts that were
-// retried. After the iteration succeeds (e.g. in OnCompletion), these are the attempts a later
-// attempt recovered from: their workflows, and workflows whose ID starts with "<id>/", can be
-// excluded from failure checks such as VerifyNoFailedWorkflowsExcept.
-func (r *Run) RecoveredWorkflowIDs() []string {
-	return slices.Clone(r.failedAttemptIDs)
 }
 
 // ShouldRetry determines if another attempt should be made. It returns the backoff duration to wait

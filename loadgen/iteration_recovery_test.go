@@ -31,7 +31,6 @@ func TestExecutorRecordsRecoveredAttempts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var mu sync.Mutex
 		var attemptIDs []string
-		var recovered [][]string
 		counter := &RunCounter{}
 		err := executeInfo(&GenericExecutor{
 			Execute: func(ctx context.Context, run *Run) error {
@@ -50,16 +49,10 @@ func TestExecutorRecordsRecoveredAttempts(t *testing.T) {
 				Iterations:           1,
 				MaxIterationAttempts: 2,
 				Counter:              counter,
-				OnCompletion: func(_ context.Context, run *Run) {
-					mu.Lock()
-					defer mu.Unlock()
-					recovered = append(recovered, run.RecoveredWorkflowIDs())
-				},
 			},
 		})
 		require.NoError(t, err)
 		require.Equal(t, []string{"w-run-exec-1", "w-run-exec-1-a1"}, attemptIDs)
-		require.Equal(t, [][]string{{"w-run-exec-1"}}, recovered)
 
 		counts := counter.Snapshot()
 		require.Equal(t, &IterationCounts{Started: 1, Succeeded: 1, Recovered: 1}, counts.Iterations)
@@ -83,7 +76,6 @@ func TestExecutorDoesNotRecordRecoveryWithoutRetry(t *testing.T) {
 			{name: "every attempt fails", fail: true},
 		} {
 			counter := &RunCounter{}
-			var recovered []string
 			err := executeInfo(&GenericExecutor{
 				Execute: func(context.Context, *Run) error {
 					if tc.fail {
@@ -98,35 +90,14 @@ func TestExecutorDoesNotRecordRecoveryWithoutRetry(t *testing.T) {
 					Iterations:           1,
 					MaxIterationAttempts: 2,
 					Counter:              counter,
-					OnCompletion:         func(_ context.Context, run *Run) { recovered = run.RecoveredWorkflowIDs() },
 				},
 			})
 			require.Equal(t, tc.fail, err != nil, tc.name)
-			require.Empty(t, recovered, tc.name)
 			counts := counter.Snapshot()
 			require.Zero(t, counts.Iterations.Recovered, tc.name)
 			require.Empty(t, counts.Recoveries, tc.name)
 		}
 	})
-}
-
-func TestIsRecoveredWorkflowID(t *testing.T) {
-	recovered := map[string]struct{}{"w-run-exec-2": {}, "w-run-exec-9-a1": {}}
-	for id, want := range map[string]bool{
-		"w-run-exec-2":                            true,
-		"w-run-exec-2/child-0":                    true,
-		"w-run-exec-2/nexus-workflow-3":           true,
-		"w-run-exec-2/child-0/grandchild":         true,
-		"w-run-exec-9-a1/child-1":                 true,
-		"w-run-exec-2-a1":                         false, // the retry that recovered it
-		"w-run-exec-2-a1/child-0":                 false,
-		"w-run-exec-27":                           false, // another iteration sharing the prefix
-		"w-run-exec-27/child-0":                   false,
-		"w-run-exec-9":                            false,
-		"nexus-echo-handler-w-run-exec-2/child-0": false,
-	} {
-		require.Equal(t, want, isRecoveredWorkflowID(id, recovered), id)
-	}
 }
 
 func executeInfo(executor *GenericExecutor, info ScenarioInfo) error {
