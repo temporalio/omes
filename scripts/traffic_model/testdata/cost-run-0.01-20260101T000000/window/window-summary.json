@@ -1,0 +1,28 @@
+{
+  "window": {"start": 1767225600, "end": 1767225660, "seconds": 60},
+  "cpu": {
+    "process_cpu_s": 10,
+    "process_cpu_source": "prometheus",
+    "profile_estimate_cpu_s": 9,
+    "buckets": {"timer_queue": 50, "runtime": 20, "gc": 10, "rpc_transport": 15, "other": 5},
+    "denominators": {"timer_queue": 60, "runtime": 60}
+  },
+  "prometheus": {"queries": {
+    "workflow_starts": {"result": [{"labels": {}, "value": 90}]},
+    "workflow_closes": {"result": [{"labels": {}, "value": 80}]},
+    "actions_by_type": {"result": [{"labels": {"action_type": "command_StartTimer"}, "value": 180}]},
+    "timer_queue_latency_p95": {"result": [{"labels": {}, "value": 0.03}]},
+    "persistence_requests_by_operation": {"result": [
+      {"labels": {"service_name": "history", "operation": "GetTimerTasks"}, "value": 9},
+      {"labels": {"service_name": "history", "operation": "UpdateWorkflowExecution"}, "value": 3}
+    ]}
+  }},
+  "pg_statements": {"groups": {
+    "timer_tasks read": {"operations": "GetTimerTasks", "calls": 10, "wal_bytes": 0},
+    "executions write": {"operations": "UpdateWorkflowExecution", "calls": 4, "wal_bytes": 200},
+    "visibility": {"calls": 3, "wal_bytes": 45},
+    "transaction control": {"calls": 4, "wal_bytes": 0},
+    "capture and schema (not server load)": {"calls": 50, "wal_bytes": 0}
+  }},
+  "storage": {"bytes_delta": 14400, "rows_delta": 10, "tables": {}}
+}

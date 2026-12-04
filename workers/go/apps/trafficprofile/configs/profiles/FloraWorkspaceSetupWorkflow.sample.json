@@ -1,0 +1,7 @@
+{"type": "FloraWorkspaceSetupWorkflow", "variant": "sample", "span_ms": 323239, "input_bytes": 624, "run_timeout_ms": 2100000,
+ "external": [],
+ "params": {"activity": {"duration_ms": 22038, "input_bytes": 624, "output_bytes": 3024,
+   "fail_attempts": 1, "fail_mode": "heartbeat_timeout", "heartbeat_interval_ms": 60000,
+   "start_to_close_ms": 1800000, "schedule_to_close_ms": 2100000, "heartbeat_timeout_ms": 300000,
+   "retry_initial_ms": 1000, "retry_backoff": 2, "retry_max_interval_ms": 100000, "retry_max_attempts": 2},
+  "result_bytes": 3024}}

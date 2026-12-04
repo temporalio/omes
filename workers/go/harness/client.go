@@ -23,6 +23,8 @@ type ClientConfig struct {
 	TLS        *tls.Config
 	Logger     *zap.SugaredLogger
 	Metrics    *metrics.Metrics
+	// ExecutionID, when set, is added as the OmesExecutionID search attribute on workflow starts.
+	ExecutionID string
 }
 
 type ClientFactory func(ClientConfig) (sdkclient.Client, error)
@@ -65,6 +67,9 @@ func BuildSDKClientOptions(config ClientConfig) sdkclient.Options {
 	options.ConnectionOptions.TLS = config.TLS
 	if config.APIKey != "" {
 		options.Credentials = sdkclient.NewAPIKeyStaticCredentials(config.APIKey)
+	}
+	if config.ExecutionID != "" {
+		options.Interceptors = append(options.Interceptors, &executionIDInterceptor{executionID: config.ExecutionID, logger: logger})
 	}
 	return options
 }

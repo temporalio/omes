@@ -233,6 +233,9 @@ func TestProjectInitPassesRunMetadataToHandler(t *testing.T) {
 		len(capturedConfig.TLS.Certificates) != 0 {
 		t.Fatalf("unexpected client config: %+v", capturedConfig)
 	}
+	if capturedConfig.ExecutionID != "exec-id" {
+		t.Fatalf("client config execution ID = %q, want exec-id", capturedConfig.ExecutionID)
+	}
 	if initContext.Run.RunID != "run-id" ||
 		initContext.Run.ExecutionID != "exec-id" ||
 		initContext.TaskQueue != "task-queue" ||

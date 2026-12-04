@@ -100,6 +100,7 @@ func (s *projectServiceServer) Init(ctx context.Context, request *api.InitReques
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
+	config.ExecutionID = request.GetExecutionId()
 
 	client, err := s.clientFactory(config)
 	if err != nil {

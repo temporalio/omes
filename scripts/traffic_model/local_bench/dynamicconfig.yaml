@@ -1,0 +1,13 @@
+# Raise the default persistence and frontend limits so the laptop, not a rate limiter, is the bottleneck.
+history.persistenceMaxQPS:
+  - value: 45000
+frontend.persistenceMaxQPS:
+  - value: 10000
+matching.persistenceMaxQPS:
+  - value: 10000
+frontend.rps:
+  - value: 20000
+frontend.namespaceRPS:
+  - value: 20000
+frontend.enableServerVersionCheck:
+  - value: false

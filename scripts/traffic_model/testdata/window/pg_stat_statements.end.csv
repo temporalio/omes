@@ -1,0 +1,6 @@
+datname,queryid,calls,rows,total_exec_time,shared_blks_hit,shared_blks_read,shared_blks_written,wal_bytes,query
+temporal,1,30,30,15.0,300,2,3,5000,"UPDATE executions SET next_event_id = $1 WHERE shard_id = $2"
+temporal,2,8,80,3.0,16,0,0,0,"SELECT visibility_timestamp, task_id, data, data_encoding FROM timer_tasks WHERE shard_id = $1"
+temporal,3,4,4,1.0,8,0,2,800,"INSERT INTO timer_tasks (shard_id, visibility_timestamp, task_id, data, data_encoding) VALUES ($1, $2, $3, $4, $5)"
+temporal,4,2,2,0.5,0,0,0,0,"SELECT 1 FROM mystery"
+temporal,5,1,40,0.2,0,0,0,0,"SELECT relname, pg_total_relation_size(relid) AS bytes, n_live_tup FROM pg_stat_user_tables"

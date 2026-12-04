@@ -1,0 +1,321 @@
+{
+ "source": "automations-us-prod",
+ "mode": "smoke",
+ "seed": 1,
+ "time_scale": 0.001,
+ "records_path": "/Users/timli/code/omes/.claude/worktrees/trafficprofile/smoke-out/automations-us-prod.records.jsonl",
+ "schedule": [
+  "AutomationProcessor.sample",
+  "ChatGPTAutomationPaidWorkflow.sample",
+  "DotDreamerWorkflow.sample",
+  "DotAutomationWorkflow.sample",
+  "ChatGPTAutomationFreeWorkflow.sample",
+  "AutomationEmojiGenerationWorkflow.sample"
+ ],
+ "profiles": {
+  "AutomationProcessor.sample": {
+   "type": "AutomationProcessor",
+   "variant": "sample",
+   "span_ms": 222296106,
+   "input_bytes": 3628,
+   "run_timeout_ms": 0,
+   "external": [],
+   "params": {
+    "startup_timer_ms": 20000,
+    "long_timers_ms": [
+     86400000,
+     86400000
+    ],
+    "jitter_ms": 49466065,
+    "load": {
+     "duration_ms": 1200,
+     "input_bytes": 240,
+     "output_bytes": 2412,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 3600000,
+     "retry_max_attempts": 36
+    },
+    "loads": 1,
+    "sync": {
+     "duration_ms": 47,
+     "input_bytes": 2688,
+     "output_bytes": 120,
+     "start_to_close_ms": 60000,
+     "schedule_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000
+    },
+    "status": {
+     "duration_ms": 197,
+     "input_bytes": 120,
+     "output_bytes": 2392,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 3
+    },
+    "dispatch": {
+     "duration_ms": 6100,
+     "input_bytes": 3628,
+     "output_bytes": 76,
+     "start_to_close_ms": 1800000,
+     "heartbeat_timeout_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 1
+    },
+    "final": {
+     "duration_ms": 475,
+     "input_bytes": 120,
+     "output_bytes": 88,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 3
+    },
+    "result_bytes": 76
+   }
+  },
+  "ChatGPTAutomationPaidWorkflow.sample": {
+   "type": "ChatGPTAutomationPaidWorkflow",
+   "variant": "sample",
+   "span_ms": 70894,
+   "input_bytes": 436,
+   "run_timeout_ms": 0,
+   "external": [],
+   "params": {
+    "startup_local_ms": 3700,
+    "timer_ms": 20000,
+    "loads": [
+     {
+      "duration_ms": 373,
+      "input_bytes": 240,
+      "output_bytes": 1992,
+      "start_to_close_ms": 60000,
+      "retry_initial_ms": 1000,
+      "retry_backoff": 2,
+      "retry_max_interval_ms": 3600000,
+      "retry_max_attempts": 36
+     },
+     {
+      "duration_ms": 488,
+      "input_bytes": 240,
+      "output_bytes": 1996,
+      "start_to_close_ms": 60000,
+      "retry_initial_ms": 1000,
+      "retry_backoff": 2,
+      "retry_max_interval_ms": 3600000,
+      "retry_max_attempts": 36
+     },
+     {
+      "duration_ms": 285,
+      "input_bytes": 240,
+      "output_bytes": 1992,
+      "start_to_close_ms": 60000,
+      "retry_initial_ms": 1000,
+      "retry_backoff": 2,
+      "retry_max_interval_ms": 3600000,
+      "retry_max_attempts": 36
+     }
+    ],
+    "status": {
+     "duration_ms": 1233,
+     "input_bytes": 120,
+     "output_bytes": 88,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 3
+    },
+    "result_bytes": 76
+   }
+  },
+  "DotDreamerWorkflow.sample": {
+   "type": "DotDreamerWorkflow",
+   "variant": "sample",
+   "span_ms": 18670090,
+   "input_bytes": 260,
+   "run_timeout_ms": 0,
+   "external": [
+    {
+     "offset_ms": 18669840,
+     "kind": "signal",
+     "name": "s1",
+     "bytes": 260
+    }
+   ],
+   "params": {
+    "startup_timer_ms": 20000,
+    "long_timer_ms": 21493418,
+    "load": {
+     "duration_ms": 351,
+     "input_bytes": 248,
+     "output_bytes": 8172,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 3600000,
+     "retry_max_attempts": 36
+    },
+    "loads": 1,
+    "result_bytes": 76
+   }
+  },
+  "DotAutomationWorkflow.sample": {
+   "type": "DotAutomationWorkflow",
+   "variant": "sample",
+   "span_ms": 72692570,
+   "input_bytes": 244,
+   "run_timeout_ms": 0,
+   "external": [
+    {
+     "offset_ms": 0,
+     "kind": "signal",
+     "name": "s1",
+     "bytes": 244
+    }
+   ],
+   "params": {
+    "startup_timer_ms": 20000,
+    "jitter_ms": 72665581,
+    "load": {
+     "duration_ms": 431,
+     "input_bytes": 240,
+     "output_bytes": 2452,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 3600000,
+     "retry_max_attempts": 36
+    },
+    "loads": 1,
+    "sync": {
+     "duration_ms": 86,
+     "input_bytes": 2728,
+     "output_bytes": 120,
+     "start_to_close_ms": 60000,
+     "schedule_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000
+    },
+    "status": {
+     "duration_ms": 557,
+     "input_bytes": 120,
+     "output_bytes": 2420,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 3
+    },
+    "dispatch": {
+     "duration_ms": 4738,
+     "input_bytes": 3656,
+     "output_bytes": 76,
+     "start_to_close_ms": 1800000,
+     "heartbeat_timeout_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 1
+    },
+    "final": {
+     "duration_ms": 356,
+     "input_bytes": 120,
+     "output_bytes": 88,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 3
+    },
+    "result_bytes": 76
+   }
+  },
+  "ChatGPTAutomationFreeWorkflow.sample": {
+   "type": "ChatGPTAutomationFreeWorkflow",
+   "variant": "sample",
+   "span_ms": 65300,
+   "input_bytes": 440,
+   "run_timeout_ms": 0,
+   "external": [],
+   "params": {
+    "startup_local_ms": 30,
+    "timer_ms": 20000,
+    "loads": [
+     {
+      "duration_ms": 337,
+      "input_bytes": 240,
+      "output_bytes": 1940,
+      "start_to_close_ms": 60000,
+      "retry_initial_ms": 1000,
+      "retry_backoff": 2,
+      "retry_max_interval_ms": 3600000,
+      "retry_max_attempts": 36
+     },
+     {
+      "duration_ms": 590,
+      "input_bytes": 240,
+      "output_bytes": 1940,
+      "start_to_close_ms": 60000,
+      "retry_initial_ms": 1000,
+      "retry_backoff": 2,
+      "retry_max_interval_ms": 3600000,
+      "retry_max_attempts": 36
+     },
+     {
+      "duration_ms": 3442,
+      "input_bytes": 240,
+      "output_bytes": 1940,
+      "start_to_close_ms": 60000,
+      "retry_initial_ms": 1000,
+      "retry_backoff": 2,
+      "retry_max_interval_ms": 3600000,
+      "retry_max_attempts": 36
+     }
+    ],
+    "status": {
+     "duration_ms": 339,
+     "input_bytes": 120,
+     "output_bytes": 88,
+     "start_to_close_ms": 60000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 3
+    },
+    "result_bytes": 76
+   }
+  },
+  "AutomationEmojiGenerationWorkflow.sample": {
+   "type": "AutomationEmojiGenerationWorkflow",
+   "variant": "sample",
+   "span_ms": 1611,
+   "input_bytes": 144,
+   "run_timeout_ms": 900000,
+   "external": [],
+   "params": {
+    "activity": {
+     "duration_ms": 1453,
+     "input_bytes": 144,
+     "output_bytes": 104,
+     "start_to_close_ms": 120000,
+     "schedule_to_close_ms": 900000,
+     "retry_initial_ms": 1000,
+     "retry_backoff": 2,
+     "retry_max_interval_ms": 100000,
+     "retry_max_attempts": 2
+    },
+    "result_bytes": 104
+   }
+  }
+ }
+}

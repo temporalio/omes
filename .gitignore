@@ -35,3 +35,9 @@ workers/**/project-build-*/
 tsconfig.tsbuildinfo
 
 temporal-omes
+
+# trafficprofile local smoke output
+smoke-out/
+
+# trafficprofile local benchmark raw output (summaries go in docs/namespace-traffic-benchmark-log.md)
+bench-out/

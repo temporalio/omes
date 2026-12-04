@@ -1,12 +1,23 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import AsyncMock, create_autospec, patch
+from unittest.mock import ANY, AsyncMock, create_autospec, patch
 
 import grpc  # type: ignore[import]
 from grpc import aio as grpc_aio
 from temporalio import workflow
+from temporalio.api.workflowservice.v1 import (
+    SignalWithStartWorkflowExecutionResponse,
+    StartWorkflowExecutionResponse,
+)
 from temporalio.client import Client
+from temporalio.common import (
+    SearchAttributeKey,
+    SearchAttributePair,
+    TypedSearchAttributes,
+)
+from temporalio.converter import decode_typed_search_attributes
+from temporalio.service import ConnectConfig, RPCError, RPCStatusCode, ServiceClient
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -220,6 +231,7 @@ class HarnessProjectTests(unittest.IsolatedAsyncioTestCase):
             tls_key_path="/tmp/key.pem",
             tls_server_name="server.local",
             disable_host_verification=True,
+            interceptors=(ANY,),
         )
         client_factory.assert_awaited_once_with(config)
         init_handler.assert_awaited_once()
@@ -334,3 +346,113 @@ class HarnessProjectTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(error.exception.status_code, grpc.StatusCode.INTERNAL)
         self.assertEqual(error.exception.details, "execute handler failed: bad execute")
+
+
+class ExecutionIDTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.execution_id_key = SearchAttributeKey.for_keyword("OmesExecutionID")
+        self.other_key = SearchAttributeKey.for_keyword("Other")
+        self.attributes = TypedSearchAttributes(
+            [SearchAttributePair(self.other_key, "other")]
+        )
+        self.service = await ServiceClient.connect(
+            ConnectConfig(target_host="localhost:7233", lazy=True)
+        )
+
+        async def capture_client(client: Client, _: project.ProjectInitContext) -> None:
+            self.client = client
+
+        server = project.ProjectServiceServer(
+            project.ProjectHandlers(execute=AsyncMock(), init=capture_client),
+            default_client_factory,
+        )
+        with patch.object(ServiceClient, "connect", return_value=self.service):
+            await server.Init(
+                make_init_request(
+                    connect_options=api_pb2.ConnectOptions(
+                        namespace="default", server_address="localhost:7233"
+                    )
+                ),
+                make_servicer_context(),
+            )
+
+    async def test_start_merges_typed_search_attributes(self) -> None:
+        with patch.object(
+            self.service.workflow_service,
+            "start_workflow_execution",
+            new=AsyncMock(return_value=StartWorkflowExecutionResponse(run_id="run")),
+        ) as rpc:
+            await self.client.start_workflow(
+                "Echo",
+                id="workflow",
+                task_queue="queue",
+                search_attributes=self.attributes,
+            )
+
+        (request,) = rpc.call_args.args
+        attributes = decode_typed_search_attributes(request.search_attributes)
+        self.assertEqual(attributes.get(self.execution_id_key), "exec-id")
+        self.assertEqual(attributes[self.other_key], "other")
+        self.assertNotIn(self.execution_id_key, self.attributes)
+
+    async def test_rejected_attribute_retries_once_and_disables_tagging(self) -> None:
+        rejection = RPCError(
+            "Namespace default has no mapping defined for search attribute OmesExecutionID",
+            RPCStatusCode.INVALID_ARGUMENT,
+            b"",
+        )
+        with patch.object(
+            self.service.workflow_service,
+            "start_workflow_execution",
+            new=AsyncMock(
+                side_effect=[
+                    rejection,
+                    StartWorkflowExecutionResponse(run_id="first"),
+                    StartWorkflowExecutionResponse(run_id="second"),
+                ]
+            ),
+        ) as rpc, self.assertLogs("harness", level="WARNING") as logs:
+            for workflow_id in ("first", "second"):
+                await self.client.start_workflow(
+                    "Echo",
+                    id=workflow_id,
+                    task_queue="queue",
+                    search_attributes=self.attributes,
+                )
+
+        requests = [call.args[0] for call in rpc.call_args_list]
+        self.assertEqual(
+            [req.workflow_id for req in requests], ["first", "first", "second"]
+        )
+        self.assertEqual(
+            [decode_typed_search_attributes(req.search_attributes) for req in requests],
+            [
+                TypedSearchAttributes(
+                    [
+                        SearchAttributePair(self.other_key, "other"),
+                        SearchAttributePair(self.execution_id_key, "exec-id"),
+                    ]
+                ),
+                self.attributes,
+                self.attributes,
+            ],
+        )
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("OmesExecutionID", logs.output[0])
+
+    async def test_signal_with_start_is_tagged(self) -> None:
+        with patch.object(
+            self.service.workflow_service,
+            "signal_with_start_workflow_execution",
+            new=AsyncMock(
+                return_value=SignalWithStartWorkflowExecutionResponse(run_id="run")
+            ),
+        ) as rpc:
+            await self.client.start_workflow(
+                "Echo", id="workflow", task_queue="queue", start_signal="wake"
+            )
+
+        (request,) = rpc.call_args.args
+        self.assertEqual(request.signal_name, "wake")
+        attributes = decode_typed_search_attributes(request.search_attributes)
+        self.assertEqual(attributes.get(self.execution_id_key), "exec-id")

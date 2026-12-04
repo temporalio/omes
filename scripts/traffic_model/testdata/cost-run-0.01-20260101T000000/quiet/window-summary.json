@@ -1,0 +1,4 @@
+{
+  "window": {"start": 1767225480, "end": 1767225540, "seconds": 60},
+  "cpu": {"process_cpu_s": null, "cpu_per_s": 0.05, "buckets": {"runtime": 20, "membership": 10}}
+}

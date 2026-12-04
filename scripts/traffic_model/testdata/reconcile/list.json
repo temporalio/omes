@@ -1,0 +1,38 @@
+[
+  {
+    "type": {
+      "name": "AutomationProcessor"
+    },
+    "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+  },
+  {
+    "type": {
+      "name": "DotAutomationWorkflow"
+    },
+    "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+  },
+  {
+    "type": {
+      "name": "DotDreamerWorkflow"
+    },
+    "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+  },
+  {
+    "type": {
+      "name": "ChatGPTAutomationPaidWorkflow"
+    },
+    "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+  },
+  {
+    "type": {
+      "name": "ChatGPTAutomationFreeWorkflow"
+    },
+    "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+  },
+  {
+    "type": {
+      "name": "AutomationEmojiGenerationWorkflow"
+    },
+    "status": "WORKFLOW_EXECUTION_STATUS_COMPLETED"
+  }
+]

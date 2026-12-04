@@ -5,6 +5,7 @@ import sys
 from collections.abc import Sequence
 
 from apps.helloworld.app import app as helloworld_app
+from apps.trafficprofile.app import app as trafficprofile_app
 from apps.worker.app import app as worker_app
 from harness import App, run
 
@@ -13,6 +14,7 @@ DEFAULT_APP_NAME = "worker"
 registry: dict[str, App] = {
     DEFAULT_APP_NAME: worker_app,
     "helloworld": helloworld_app,
+    "trafficprofile": trafficprofile_app,
 }
 
 
