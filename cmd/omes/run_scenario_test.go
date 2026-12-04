@@ -68,6 +68,14 @@ func TestValidateInputClassifiesBadInputAsUsageErrors(t *testing.T) {
 			wantMsg: "--export-result-interval must not be negative",
 		},
 		{
+			name: "invalid history export filter",
+			mutate: func(r *scenarioRunner) {
+				r.exportHistoriesDir = "histories"
+				r.exportHistoriesFilter = "faild"
+			},
+			wantMsg: `--export-histories-filter "faild"`,
+		},
+		{
 			name:    "option without equals",
 			mutate:  func(r *scenarioRunner) { r.scenarioOptions = []string{"novalue"} },
 			wantMsg: `--option "novalue" is not in key=value format`,
@@ -121,6 +129,18 @@ func TestValidateInputAcceptsGoodInput(t *testing.T) {
 	info := &loadgen.ScenarioInfo{ScenarioName: "throughput_stress", Options: options}
 	if got := info.OptionDuration("sleep-time"); got != 3*time.Second {
 		t.Errorf("sleep-time: want 3s, got %v", got)
+	}
+}
+
+func TestValidateInputAcceptsHistoryExportFilters(t *testing.T) {
+	for _, filter := range []string{"all", "failed", "terminated", "failed,terminated", "terminated,failed"} {
+		t.Run(filter, func(t *testing.T) {
+			r := newRunner("throughput_stress")
+			r.exportHistoriesDir = "histories"
+			r.exportHistoriesFilter = filter
+			_, _, err := r.validateInput()
+			require.NoError(t, err)
+		})
 	}
 }
 
