@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import os
 import unittest
+from contextlib import suppress
 from unittest.mock import ANY, AsyncMock, create_autospec, patch
 
 import grpc  # type: ignore[import]
@@ -94,6 +97,82 @@ def make_execute_request(
 
 
 class HarnessProjectTests(unittest.IsolatedAsyncioTestCase):
+    async def test_project_server_large_init_requires_benchmark_opt_in(self) -> None:
+        env_key = "OMES_BENCH_LARGE_PROJECT_REQUESTS"
+        create_server = grpc_aio.server
+        connect_options = api_pb2.ConnectOptions(
+            namespace="default", server_address="127.0.0.1:1"
+        )
+        mib = 1024 * 1024
+        for opt_in, payload_bytes, accepted in (
+            (False, 5 * mib, False),
+            (True, 16 * mib - 256, True),
+            (True, 16 * mib, False),
+        ):
+            with (
+                self.subTest(opt_in=opt_in, payload_bytes=payload_bytes),
+                patch.dict(os.environ),
+            ):
+                if opt_in:
+                    os.environ[env_key] = "1"
+                else:
+                    os.environ.pop(env_key, None)
+
+                port = asyncio.get_running_loop().create_future()
+
+                def server_with_test_port(**kwargs):
+                    server = create_server(**kwargs)
+                    add_insecure_port = server.add_insecure_port
+
+                    def bind_loopback(_):
+                        assigned_port = add_insecure_port("127.0.0.1:0")
+                        port.set_result(assigned_port)
+                        return assigned_port
+
+                    server.add_insecure_port = bind_loopback
+                    return server
+
+                config_json = b'"' + b"x" * payload_bytes + b'"'
+                request = make_init_request(
+                    connect_options=connect_options, config_json=config_json
+                )
+                client_factory = AsyncMock(return_value=make_client())
+                init_handler = AsyncMock()
+                handlers = project.ProjectHandlers(
+                    execute=AsyncMock(), init=init_handler
+                )
+                with patch.object(
+                    grpc_aio, "server", side_effect=server_with_test_port
+                ):
+                    serving = asyncio.create_task(
+                        project._serve(handlers, client_factory, 0)
+                    )
+                    try:
+                        test_port = await asyncio.wait_for(port, timeout=5)
+                        async with grpc_aio.insecure_channel(
+                            f"127.0.0.1:{test_port}"
+                        ) as channel:
+                            stub = api_pb2_grpc.ProjectServiceStub(channel)
+                            call = stub.Init(request, timeout=5, wait_for_ready=True)
+                            if accepted:
+                                await call
+                                init_handler.assert_awaited_once()
+                                assert init_handler.await_args is not None
+                                _, init_context = init_handler.await_args.args
+                                self.assertEqual(init_context.config_json, config_json)
+                            else:
+                                with self.assertRaises(grpc_aio.AioRpcError) as error:
+                                    await call
+                                self.assertEqual(
+                                    error.exception.code(),
+                                    grpc.StatusCode.RESOURCE_EXHAUSTED,
+                                )
+                                init_handler.assert_not_awaited()
+                    finally:
+                        serving.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await serving
+
     async def test_project_server_executes_workflow_against_real_temporal_server(
         self,
     ) -> None:

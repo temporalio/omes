@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -166,7 +167,12 @@ class ProjectServiceServer(api_pb2_grpc.ProjectServiceServicer):
 async def _serve(
     handlers: ProjectHandlers, client_factory: ClientFactory, port: int
 ) -> None:
-    server = grpc_aio.server()
+    options = (
+        (("grpc.max_receive_message_length", 16 * 1024 * 1024),)
+        if os.getenv("OMES_BENCH_LARGE_PROJECT_REQUESTS") == "1"
+        else ()
+    )
+    server = grpc_aio.server(options=options)
     api_pb2_grpc.add_ProjectServiceServicer_to_server(
         ProjectServiceServer(handlers, client_factory), server
     )

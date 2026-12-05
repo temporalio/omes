@@ -31,7 +31,7 @@ arms=(stock spec)
 sources=(automations-us-prod flora-us-prod)
 local_env=(env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}")
 temporal_cli=("${local_env[@]}" temporal --disable-config-env --disable-config-file --namespace default --color never --command-timeout 15s)
-run_env=("${local_env[@]}" UV_NO_SYNC=1 UV_NO_ENV_FILE=1 PYTHONDONTWRITEBYTECODE=1)
+run_env=("${local_env[@]}" UV_NO_SYNC=1 UV_NO_ENV_FILE=1 PYTHONDONTWRITEBYTECODE=1 OMES_BENCH_LARGE_PROJECT_REQUESTS=1)
 # Resolve the local Docker context and keep host-local reads off inherited proxies.
 unset DOCKER_HOST DOCKER_CONTEXT
 export NO_PROXY='*' no_proxy='*'
