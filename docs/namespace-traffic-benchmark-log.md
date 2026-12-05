@@ -287,3 +287,25 @@ Plan: `docs/superpowers/plans/2026-12-04-speculative-side-by-side.md`. Two arms 
 | 23:19:26 PST | 6.2–6.3 Start pilot | Confirmed the protected worktree had no active scenario. Launched `side_by_side.sh 20 0.001 600000 10` from `db2cb5d` in a detached session with a one-hour timeout, supervisor PID 50942. Artifacts are in `bench-out/side-by-side-0.001-20261204T231920`. Snapshot 00 completed for both arms. The measured window is 23:29:26–23:39:26 PST. |
 | 23:19 PST | 6.4 Live pilot startup checks | All four drivers recorded successful starts. Stock workers 51455 and 51456 had only `TRAFFICPROFILE_WFT_SLOTS=8000` among the benchmark variables. Spec workers 51463 and 51460 also had lease 0 and heartbeat interval 1 s. The resolved worker config and all four omes Prometheus target checks passed. First-start skew by source was 0.020 s for Automations and 0.235 s for Flora. |
 | 23:23 PST | Prepare main-run validity analysis | Added an optional comparison of every adjacent five-minute snapshot and first-to-last ratios. The three-argument pilot invocation retains its existing report on valid input. Independent review by gpt-6.2-sol found three gaps. Added checks for duplicate timestamps and malformed Postgres CSV, and included the informational solo baseline ratios. All 13 comparator tests passed, including the 06–120 main window. |
+| 23:39–23:41 PST | 6.5 Validate completed pilot | Both 601-second measurement snapshots closed with 2,890 stock and 2,889 spec starts, 0.035% apart. First starts were 0.091 s apart. All ten workflow types appeared in both visibility reports. Both history summaries regenerated from 120 histories. Spec had fewer completed workflow tasks per start and zero eager activities during measurement. The dynamic config SHA-256 matched at launch and end. The launcher verified both cleanup batches and exited valid. |
+| 23:41 PST | 6.6 Review and record the pilot | Independent review by gpt-6.2-sol, high, standard, passed all Task 6 checks. No blocking findings. Both arms had 64 failed Orbit VM workflows and no successful Flora closes. Spec had 47 eager activities before the measurement window. The measured database growth of 240 MiB projects to about 14.0 GiB over ten hours. See [the pilot report](trafficprofile-side-by-side-pilot.md). |
+
+#### Pilot headline per start (minutes 10–20)
+
+| Metric | Stock | Spec | Spec vs stock (Δ%) |
+| --- | ---: | ---: | ---: |
+| persistence.total | 33.7744 | 18.4361 | -45.4% |
+| persistence.UpdateWorkflowExecution | 8.75502 | 3.05469 | -65.1% |
+| persistence.CreateWorkflowExecution | 1 | 1 | +0.0% |
+| persistence.AppendHistoryNodes | 0 | 0 | — |
+| wft.completed | 2.92111 | 1.01419 | -65.3% |
+| wft.polls | 2.92076 | 1.01281 | -65.3% |
+| activity.polls | 0.0155709 | 0.017307 | +11.1% |
+| activity.eager | 1.03668 | 0 | -100.0% |
+| pg.temporal.xact_commit | 90.326 | 53.8387 | -40.4% |
+| pg.temporal.rows_written | 58.9896 | 28.1443 | -52.3% |
+| pg.table.temporal.executions.n_tup_upd | 8.74567 | 3.05746 | -65.0% |
+| pg.wal_bytes | 108895 | 106619 | -2.1% |
+| pg.temporal.bytes | 16162.9 | 13511.6 | -16.4% |
+| pg.temporal_visibility.bytes | 29539.4 | 27825.6 | -5.8% |
+| server_cpu_s | 0.0422249 | 0.0294012 | -30.4% |
