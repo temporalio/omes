@@ -4,7 +4,7 @@ import argparse
 import csv
 import json
 from datetime import datetime
-from math import isfinite
+from math import isclose, isfinite
 from pathlib import Path
 from typing import Optional
 
@@ -38,6 +38,11 @@ HEADLINE = (
     "pg.table.temporal.executions.n_tup_upd", "pg.wal_bytes",
     "pg.temporal.bytes", "pg.temporal_visibility.bytes", "server_cpu_s",
 )
+INTERVAL_METRICS = {
+    "persistence_per_start": "persistence.total",
+    "wft_completed_per_start": "wft.completed",
+}
+INTERVAL_CHANGE_LIMIT = 0.10
 
 
 def _difference(arm, key, before, after):
@@ -51,8 +56,17 @@ def _difference(arm, key, before, after):
 def _postgres(snap_dir, label):
     counts = {}
     for file, prefix, identity, fields in PG_FIELDS:
-        with (snap_dir / f"{file}.{label}.csv").open(encoding="utf-8", newline="") as source:
-            for row in csv.DictReader(source):
+        path = snap_dir / f"{file}.{label}.csv"
+        required = set((*identity, *fields))
+        with path.open(encoding="utf-8", newline="") as source:
+            reader = csv.DictReader(source)
+            missing = required.difference(reader.fieldnames or ())
+            if missing:
+                raise ValueError(f"{path.name} missing columns {', '.join(sorted(missing))}")
+            for row in reader:
+                absent = sorted(field for field in required if row[field] is None)
+                if absent:
+                    raise ValueError(f"{path.name} line {reader.line_num} missing values for {', '.join(absent)}")
                 group = ".".join([prefix, *(row[field] for field in identity)])
                 for field in fields:
                     value = row[field]
@@ -144,6 +158,11 @@ def render(
     *, first_start: Optional[dict[str, Optional[float]]] = None,
 ) -> str:
     """Render both arms and their validity checks as Markdown."""
+    lines = ["# Stock vs spec", "", "## Validity", ""]
+    lines.extend(["**Failed**", "", *(f"- {check}" for check in failed)] if failed else ["**Passed**"])
+    if any(arm not in arms for arm in ARMS):
+        return "\n".join([*lines, "", "Full-window comparison unavailable.", ""])
+
     stock, spec = (arms[arm] for arm in ARMS)
     first_start = first_start or {}
     timestamps = [ts for ts in first_start.values() if ts is not None and isfinite(ts)]
@@ -152,8 +171,6 @@ def render(
         ts - earliest if ts is not None and isfinite(ts) else float("nan")
         for ts in (first_start.get(arm) for arm in ARMS)
     ]
-    lines = ["# Stock vs spec", "", "## Validity", ""]
-    lines.extend(["**Failed**", "", *(f"- {check}" for check in failed)] if failed else ["**Passed**"])
     lines.extend(["", "| Metric | Stock | Spec |", "| --- | ---: | ---: |"])
     for key in ("starts", "closes.completed", "closes.failed", "closes.timed_out", "closes.terminated"):
         lines.append(_row(key, stock.get(key, 0), spec.get(key, 0)))
@@ -201,16 +218,97 @@ def render(
     return "\n".join(lines) + "\n"
 
 
+def _interval_ratios(counts):
+    return {ratio: _per_start(counts, counts[key]) for ratio, key in INTERVAL_METRICS.items()}
+
+
 def series(snap_dir: Path, labels: list[str]) -> list[dict[str, float]]:
     """Return ratios for consecutive label pairs, using NaN for zero starts."""
-    intervals = []
-    for start, end in zip(labels, labels[1:]):
-        counts = load_arm(snap_dir, start, end)
-        intervals.append({
-            "persistence_per_start": _per_start(counts, counts["persistence.total"]),
-            "wft_completed_per_start": _per_start(counts, counts["wft.completed"]),
-        })
-    return intervals
+    return [_interval_ratios(load_arm(snap_dir, start, end)) for start, end in zip(labels, labels[1:])]
+
+
+def _check_intervals(out, labels, failed):
+    arms = {}
+    for arm in ARMS:
+        ends = {}
+        for start, end in zip(labels, labels[1:]):
+            context = f"{arm}: snapshots {start}–{end}"
+            try:
+                counts = load_arm(out / arm / "snap", start, end)
+            except (OSError, ValueError) as error:
+                failed.append(f"{context}: {str(error).removeprefix(f'{arm}: ')}")
+                continue
+            if counts["window_s"] <= 0:
+                failed.append(f"{context}: elapsed time must be positive")
+                continue
+            if not isfinite(counts["starts"]) or counts["starts"] <= 0:
+                failed.append(f"{context}: starts must be positive and finite")
+                continue
+
+            ratios = _interval_ratios(counts)
+            for ratio, value in ratios.items():
+                if not isfinite(value):
+                    failed.append(f"{context}: {INTERVAL_METRICS[ratio]} / starts is not finite")
+                    ratios[ratio] = None
+            if start == labels[0] or end == labels[-1]:
+                ends[start] = ratios
+
+        first = ends.get(labels[0], {})
+        last = ends.get(labels[-2], {})
+        trends = {}
+        for ratio, key in INTERVAL_METRICS.items():
+            a, b = first.get(ratio), last.get(ratio)
+            change = None
+            if a is not None and b is not None:
+                if a == b:
+                    change = 0.0
+                elif a:
+                    change = (b - a) / a
+                if change is None or not isfinite(change):
+                    change = None
+                    failed.append(f"{arm}: {key} / starts has undefined relative change ({_format(a)} to {_format(b)})")
+                elif abs(change) > INTERVAL_CHANGE_LIMIT and not isclose(abs(change), INTERVAL_CHANGE_LIMIT):
+                    failed.append(f"{arm}: {key} / starts changed {change:+.1%} (limit ±{INTERVAL_CHANGE_LIMIT:.0%})")
+            trends[ratio] = {"first": a, "last": b, "relative_change": change}
+        arms[arm] = trends
+
+    return {
+        "first_labels": labels[:2],
+        "last_labels": labels[-2:],
+        "relative_change_limit": INTERVAL_CHANGE_LIMIT,
+        "arms": arms,
+    }
+
+
+def _render_interval_check(check, stock):
+    first = "–".join(check["first_labels"])
+    last = "–".join(check["last_labels"])
+    lines = [
+        "", "## Interval validity", "",
+        f"First and last five-minute slices. Relative change limit ±{check['relative_change_limit']:.0%}.",
+        "",
+        f"| Arm | Metric | First ({first}) | Last ({last}) | Relative change |",
+        "| --- | --- | ---: | ---: | ---: |",
+    ]
+    for arm, trends in check["arms"].items():
+        for ratio, row in trends.items():
+            first = row["first"] if row["first"] is not None else "—"
+            last = row["last"] if row["last"] is not None else "—"
+            change = row["relative_change"]
+            lines.append(_row(
+                arm, f"{INTERVAL_METRICS[ratio]} / starts", first, last,
+                f"{change:+.1%}" if change is not None else "—",
+            ))
+    if stock:
+        lines.extend([
+            "", "## Earlier solo baseline", "",
+            "The earlier run used SDK 1.31.0 and default worker slots and cache.",
+            "", "| Metric | Stock measured window | Earlier solo run |",
+            "| --- | ---: | ---: |",
+            _row("Persistence requests per start", _per_start(stock, stock["persistence.total"]), "37.0"),
+            _row("Workflow tasks completed per start", _per_start(stock, stock["wft.completed"]), "3.09"),
+        ])
+    return "\n".join(lines) + "\n"
 
 
 def _first_start(arm_dir, sources):
@@ -244,18 +342,46 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("start", help="first snapshot label")
     parser.add_argument("end", help="last snapshot label")
+    parser.add_argument(
+        "--check-intervals", action="store_true",
+        help="validate consecutive five-minute snapshots and the first-to-last change",
+    )
     args = parser.parse_args()
 
-    try:
-        arms = {arm: load_arm(args.out / arm / "snap", args.start, args.end) for arm in ARMS}
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"{parser.prog}: {error}\n")
+    start, end = args.start, args.end
+    if args.check_intervals:
+        if not all(label.isascii() and label.isdecimal() for label in (start, end)):
+            parser.error("--check-intervals requires numeric snapshot labels")
+        first, last = int(start), int(end)
+        if first >= last:
+            parser.error("--check-intervals requires an end label greater than the start label")
+        labels = [f"{index:02d}" for index in range(first, last + 1)]
+        start, end = labels[0], labels[-1]
+
+    arms = {}
+    failed = []
+    for arm in ARMS:
+        try:
+            arms[arm] = load_arm(args.out / arm / "snap", start, end)
+        except (OSError, ValueError) as error:
+            if not args.check_intervals:
+                parser.exit(1, f"{parser.prog}: {error}\n")
+            failed.append(f"{arm}: full window {start}–{end}: {str(error).removeprefix(f'{arm}: ')}")
+
     sources = {path.parent.name for arm in ARMS for name in ("records.jsonl", "config.json")
                for path in (args.out / arm).glob(f"*/{name}")}
     first_start = {arm: _first_start(args.out / arm, sources) for arm in ARMS}
-    failed = gates(arms, first_start)
-    (args.out / "compare.md").write_text(render(arms, failed, first_start=first_start), encoding="utf-8")
+    if len(arms) == len(ARMS):
+        failed.extend(gates(arms, first_start))
+    if args.check_intervals:
+        check = _check_intervals(args.out, labels, failed)
+
+    markdown = render(arms, failed, first_start=first_start)
     report = {"arms": arms, "first_start": first_start, "failed": failed}
+    if args.check_intervals:
+        markdown += _render_interval_check(check, arms.get("stock"))
+        report["interval_check"] = check
+    (args.out / "compare.md").write_text(markdown, encoding="utf-8")
     (args.out / "compare.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return int(bool(failed))
 

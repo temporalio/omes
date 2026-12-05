@@ -199,3 +199,133 @@ persistence_requests{{service_name="history",operation="CreateWorkflowExecution"
         self.assertEqual(result.returncode, 1, result.stderr)
         report = json.loads((self.out / "compare.json").read_text(encoding="utf-8"))
         self.assertTrue(any("spec" in reason and "missing" in reason for reason in report["failed"]))
+
+    def write_interval_run(self, start, end, *, stock_last_persistence=200, spec_last_wft=50):
+        for arm in ("stock", "spec"):
+            for index in range(start, end + 1):
+                persistence = 200 * index
+                wft = 50 * index
+                if index == end:
+                    if arm == "stock":
+                        persistence += stock_last_persistence - 200
+                    else:
+                        wft += spec_last_wft - 50
+                metrics = (
+                    f'service_requests{{service_name="frontend",operation="StartWorkflowExecution"}} {10 * index}\n'
+                    f'persistence_requests{{service_name="history",operation="CreateWorkflowExecution"}} {persistence}\n'
+                    f'service_requests{{service_name="frontend",operation="RespondWorkflowTaskCompleted"}} {wft}\n'
+                )
+                snapshot(
+                    self.out / arm / "snap", f"{index:02d}", metrics=metrics,
+                    wal_bytes=100 * index, timestamp=300 * index,
+                )
+            records = self.out / arm / "automations-us-prod" / "records.jsonl"
+            records.parent.mkdir()
+            records.write_text('{"ts":"2026-12-04T21:00:00Z","call":"start"}\n', encoding="utf-8")
+
+    def compare(self, start, end, *options):
+        return subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), str(self.out), start, end, *options],
+            capture_output=True, text=True,
+        )
+
+    def reports(self):
+        markdown = (self.out / "compare.md").read_text(encoding="utf-8")
+        report = json.loads((self.out / "compare.json").read_text(encoding="utf-8"))
+        return markdown, report
+
+    def test_interval_check_accepts_main_run_labels_and_limit_boundary(self):
+        self.write_interval_run(6, 120, stock_last_persistence=220, spec_last_wft=45)
+        result = self.compare("06", "120", "--check-intervals")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        markdown, report = self.reports()
+        self.assertEqual(report["failed"], [])
+        check = report["interval_check"]
+        self.assertEqual(check["first_labels"], ["06", "07"])
+        self.assertEqual(check["last_labels"], ["119", "120"])
+        stock = check["arms"]["stock"]["persistence_per_start"]
+        spec = check["arms"]["spec"]["wft_completed_per_start"]
+        self.assertEqual((stock["first"], stock["last"]), (20, 22))
+        self.assertEqual((spec["first"], spec["last"]), (5, 4.5))
+        self.assertAlmostEqual(stock["relative_change"], 0.10)
+        self.assertAlmostEqual(spec["relative_change"], -0.10)
+        self.assertIn("+10.0%", markdown)
+        self.assertIn("-10.0%", markdown)
+        self.assertIn("37.0", markdown)
+        self.assertIn("3.09", markdown)
+
+    def test_interval_check_reports_timestamps_and_malformed_postgres(self):
+        self.write_interval_run(6, 10)
+        duplicate = (self.snap / "time.06.txt").read_text(encoding="utf-8")
+        (self.snap / "time.07.txt").write_text(duplicate, encoding="utf-8")
+        wal = self.out / "spec" / "snap" / "pg_wal.08.csv"
+        wal.write_text("wal_records\n80\n", encoding="utf-8")
+
+        result = self.compare("06", "10", "--check-intervals")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        markdown, report = self.reports()
+        for expected in (
+            ("stock", "06–07", "elapsed time must be positive"),
+            ("spec", "07–08", "pg_wal.08.csv", "wal_bytes"),
+        ):
+            self.assertTrue(any(all(part in reason for part in expected) for reason in report["failed"]))
+        for reason in report["failed"]:
+            self.assertIn(reason, markdown)
+
+    def test_interval_check_reports_counter_reset_missing_snapshot_and_zero_starts(self):
+        self.write_interval_run(96, 103)
+        (self.snap / "pg_wal.100.csv").write_text("wal_records,wal_bytes\n0,0\n", encoding="utf-8")
+        (self.out / "spec" / "snap" / "cpu.98.txt").unlink()
+        metrics = self.snap / "metrics.98.txt"
+        previous_start = (self.snap / "metrics.97.txt").read_text(encoding="utf-8").splitlines()[0]
+        _, *other_counters = metrics.read_text(encoding="utf-8").splitlines()
+        metrics.write_text("\n".join([previous_start, *other_counters]) + "\n", encoding="utf-8")
+
+        result = self.compare("96", "103")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        markdown, report = self.reports()
+        self.assertEqual(set(report), {"arms", "first_start", "failed"})
+        self.assertNotIn("Interval validity", markdown)
+
+        result = self.compare("96", "103", "--check-intervals")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        markdown, report = self.reports()
+        for expected in (
+            ("stock", "99–100", "pg.wal_bytes went down"),
+            ("spec", "97–98", "cpu.98.txt"),
+            ("stock", "97–98", "starts must be positive"),
+        ):
+            self.assertTrue(any(all(part in reason for part in expected) for reason in report["failed"]))
+        for reason in report["failed"]:
+            self.assertIn(reason, markdown)
+        self.assertEqual(report["interval_check"]["arms"]["stock"]["persistence_per_start"]["last"], 20)
+
+    def test_interval_check_reports_trend_in_both_directions(self):
+        self.write_interval_run(6, 10, stock_last_persistence=170, spec_last_wft=60)
+        result = self.compare("06", "10", "--check-intervals")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        markdown, report = self.reports()
+        for arm, metric, first, last, change in (
+            ("stock", "persistence_per_start", 20, 17, -0.15),
+            ("spec", "wft_completed_per_start", 5, 6, 0.20),
+        ):
+            row = report["interval_check"]["arms"][arm][metric]
+            self.assertEqual((row["first"], row["last"]), (first, last))
+            self.assertAlmostEqual(row["relative_change"], change)
+            message = f"{change:+.1%}"
+            self.assertTrue(any(arm in reason and message in reason for reason in report["failed"]))
+            self.assertIn(message, markdown)
+
+    def test_interval_check_writes_reports_when_window_endpoint_is_missing(self):
+        self.write_interval_run(6, 10)
+        (self.snap / "metrics.06.txt").unlink()
+
+        result = self.compare("06", "10", "--check-intervals")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        markdown, report = self.reports()
+        self.assertTrue(any("06–07" in reason and "metrics.06.txt" in reason for reason in report["failed"]))
+        stock = report["interval_check"]["arms"]["stock"]["persistence_per_start"]
+        self.assertIsNone(stock["first"])
+        self.assertIsNone(stock["relative_change"])
+        self.assertEqual(stock["last"], 20)
+        self.assertIn("**Failed**", markdown)
