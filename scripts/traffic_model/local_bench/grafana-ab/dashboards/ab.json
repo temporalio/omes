@@ -1,0 +1,1697 @@
+{
+ "uid": "trafficprofile-ab",
+ "title": "Trafficprofile stock / spec",
+ "refresh": "10s",
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "schemaVersion": 39,
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Starts",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 0,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "orientation": "vertical",
+    "wideLayout": false,
+    "textMode": "value_and_name",
+    "colorMode": "value",
+    "graphMode": "none",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Persistence requests per start",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 4,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "noValue": "N/A"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "(((sum by (arm) (increase(persistence_requests{job=\"temporal-server\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) / on (arm) ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) > 0) or on (arm) ((0 / 0) * ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) == 0))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "orientation": "vertical",
+    "wideLayout": false,
+    "textMode": "value_and_name",
+    "colorMode": "value",
+    "graphMode": "none",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "values": false
+    }
+   },
+   "description": "Per-start values are unavailable for arms with zero starts in the selected range."
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "UpdateWorkflowExecution per start",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 8,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "noValue": "N/A"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "(((sum by (arm) (increase(persistence_requests{job=\"temporal-server\",operation=\"UpdateWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) / on (arm) ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) > 0) or on (arm) ((0 / 0) * ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) == 0))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "orientation": "vertical",
+    "wideLayout": false,
+    "textMode": "value_and_name",
+    "colorMode": "value",
+    "graphMode": "none",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "values": false
+    }
+   },
+   "description": "Per-start values are unavailable for arms with zero starts in the selected range."
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "RespondWorkflowTaskCompleted per start",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 12,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "noValue": "N/A"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "(((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=\"RespondWorkflowTaskCompleted\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) / on (arm) ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) > 0) or on (arm) ((0 / 0) * ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) == 0))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "orientation": "vertical",
+    "wideLayout": false,
+    "textMode": "value_and_name",
+    "colorMode": "value",
+    "graphMode": "none",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "values": false
+    }
+   },
+   "description": "Per-start values are unavailable for arms with zero starts in the selected range."
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Postgres rows written per start",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 16,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "noValue": "N/A"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((((sum by (arm) (increase(bench_pg_tup_inserted_total{job=\"procstat\"}[$__range]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))) + on (arm) (((sum by (arm) (increase(bench_pg_tup_updated_total{job=\"procstat\"}[$__range]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))) + on (arm) (((sum by (arm) (increase(bench_pg_tup_deleted_total{job=\"procstat\"}[$__range]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))))) / on (arm) ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) > 0) or on (arm) ((0 / 0) * ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) == 0))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "orientation": "vertical",
+    "wideLayout": false,
+    "textMode": "value_and_name",
+    "colorMode": "value",
+    "graphMode": "none",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "values": false
+    }
+   },
+   "description": "Per-start values are unavailable for arms with zero starts in the selected range."
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "WAL bytes per start",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 20,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "noValue": "N/A"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "(((sum by (arm) (increase(bench_pg_wal_bytes_total{job=\"procstat\"}[$__range]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))) / on (arm) ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) > 0) or on (arm) ((0 / 0) * ((((sum by (arm) (increase(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[$__range]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))) == 0))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": true,
+     "range": false
+    }
+   ],
+   "options": {
+    "orientation": "vertical",
+    "wideLayout": false,
+    "textMode": "value_and_name",
+    "colorMode": "value",
+    "graphMode": "none",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "values": false
+    }
+   },
+   "description": "Per-start values are unavailable for arms with zero starts in the selected range."
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Workflow starts and successful closes per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=~\"StartWorkflowExecution|SignalWithStartWorkflowExecution\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} starts",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "expr": "((sum by (arm) (rate(workflow_success{job=\"temporal-server\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} closes",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Failed, timed-out and terminated closes per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(workflow_failed{job=\"temporal-server\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} failed",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "expr": "((sum by (arm) (rate(workflow_timeout{job=\"temporal-server\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} timed out",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "C",
+     "expr": "((sum by (arm) (rate(workflow_terminate{job=\"temporal-server\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} terminated",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "Persistence requests per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 12
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(persistence_requests{job=\"temporal-server\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "UpdateWorkflowExecution per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 12
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(persistence_requests{job=\"temporal-server\",operation=\"UpdateWorkflowExecution\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Persistence requests per second by operation (top 8 per arm)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 20
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "(((sum by (arm, operation) (rate(persistence_requests{job=\"temporal-server\"}[1m]))) and on (arm, operation) topk by (arm) (8, sum by (arm, operation) (increase(persistence_requests{job=\"temporal-server\"}[$__range] @ end())))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) label_replace((0 * max by (arm) (up{job=\"temporal-server\"} == 1)), \"operation\", \"idle\", \"arm\", \".+\")",
+     "legendFormat": "{{arm}} {{operation}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 12,
+   "type": "timeseries",
+   "title": "Workflow tasks completed and failed per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 20
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=\"RespondWorkflowTaskCompleted\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} completed",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "expr": "((sum by (arm) (rate(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=\"RespondWorkflowTaskFailed\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} failed",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 13,
+   "type": "timeseries",
+   "title": "Activity polls and eager dispatches per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 28
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(poll_success{job=\"temporal-server\",service_name=\"matching\",task_type=\"Activity\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} matching polls",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "expr": "((sum by (arm) (rate(activity_eager_execution{job=\"temporal-server\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} eager dispatches",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 14,
+   "type": "timeseries",
+   "title": "Postgres commits and rows written per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 28
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(bench_pg_xact_commit_total{job=\"procstat\"}[1m]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))",
+     "legendFormat": "{{arm}} commits",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "expr": "((sum by (arm) (rate(bench_pg_tup_inserted_total{job=\"procstat\"}[1m]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))",
+     "legendFormat": "{{arm}} inserted",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "C",
+     "expr": "((sum by (arm) (rate(bench_pg_tup_updated_total{job=\"procstat\"}[1m]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))",
+     "legendFormat": "{{arm}} updated",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "D",
+     "expr": "((sum by (arm) (rate(bench_pg_tup_deleted_total{job=\"procstat\"}[1m]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))",
+     "legendFormat": "{{arm}} deleted",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 15,
+   "type": "timeseries",
+   "title": "Executions table updates per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 36
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(bench_pg_table_writes_total{job=\"procstat\",relname=\"executions\",kind=\"upd\"}[1m]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 16,
+   "type": "timeseries",
+   "title": "Postgres WAL bytes per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 36
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(bench_pg_wal_bytes_total{job=\"procstat\"}[1m]))) and on (arm) (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"}))) or on (arm) (0 * (max by (arm) (up{job=\"procstat\"} == 1) and on (arm) count by (arm) (bench_pg_xact_commit_total{job=\"procstat\"})))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 17,
+   "type": "timeseries",
+   "title": "Worker heartbeats per second",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 44
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (rate(service_requests{job=\"temporal-server\",service_name=\"frontend\",operation=\"RecordWorkerHeartbeat\"}[1m]))) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 18,
+   "type": "timeseries",
+   "title": "Matching backlog by task type",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 44
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((sum by (arm) (approximate_backlog_count{job=\"temporal-server\",service_name=\"matching\",task_type=\"Activity\"})) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} Activity",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "expr": "((sum by (arm) (approximate_backlog_count{job=\"temporal-server\",service_name=\"matching\",task_type=\"Workflow\"})) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} Workflow",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "C",
+     "expr": "((sum by (arm) (approximate_backlog_count{job=\"temporal-server\",service_name=\"matching\",task_type=\"Nexus\"})) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"temporal-server\"} == 1))",
+     "legendFormat": "{{arm}} Nexus",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 19,
+   "type": "timeseries",
+   "title": "Persistence latency p95 by operation (top 5 per arm)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 52
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "(((histogram_quantile(0.95, sum by (arm, operation, le) (rate(persistence_latency_bucket{job=\"temporal-server\"}[1m]))) >= 0) and on (arm, operation) topk by (arm) (5, histogram_quantile(0.95, sum by (arm, operation, le) (rate(persistence_latency_bucket{job=\"temporal-server\"}[$__range] @ end()))) >= 0)) and on (arm) max by (arm) (up{job=\"temporal-server\"} == 1)) or on (arm) label_replace((0 * max by (arm) (up{job=\"temporal-server\"} == 1)), \"operation\", \"idle\", \"arm\", \".+\")",
+     "legendFormat": "{{arm}} {{operation}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "description": "The idle series marks a healthy arm with no latency observations in the last minute."
+  },
+  {
+   "id": 20,
+   "type": "timeseries",
+   "title": "Server and worker CPU (cores) and resident memory",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 52
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "axisPlacement": "left",
+      "axisLabel": "CPU (cores)"
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^stock( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "blue"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/^spec( |$)/"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "orange"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "/ RSS$/"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "bytes"
+       },
+       {
+        "id": "custom.axisPlacement",
+        "value": "right"
+       },
+       {
+        "id": "custom.axisLabel",
+        "value": "Resident memory"
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "(sum by (arm) (rate(bench_process_cpu_seconds_total{job=\"procstat\",proc=\"temporal-server\"}[1m]))) and on (arm) (sum by (arm) (bench_process_resident_bytes{job=\"procstat\",proc=\"temporal-server\"})) and on (arm) max by (arm) (up{job=\"procstat\"} == 1)",
+     "legendFormat": "{{arm}} server CPU",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "expr": "((sum by (arm) (rate(bench_process_cpu_seconds_total{job=\"procstat\",proc=\"worker\"}[1m]))) and on (arm) max by (arm) (up{job=\"procstat\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"procstat\"} == 1))",
+     "legendFormat": "{{arm}} worker CPU",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "C",
+     "expr": "(sum by (arm) (bench_process_resident_bytes{job=\"procstat\",proc=\"temporal-server\"})) and on (arm) max by (arm) (up{job=\"procstat\"} == 1)",
+     "legendFormat": "{{arm}} server RSS",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "D",
+     "expr": "((sum by (arm) (bench_process_resident_bytes{job=\"procstat\",proc=\"worker\"})) and on (arm) max by (arm) (up{job=\"procstat\"} == 1)) or on (arm) (0 * max by (arm) (up{job=\"procstat\"} == 1))",
+     "legendFormat": "{{arm}} worker RSS",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prom"
+     },
+     "instant": false,
+     "range": true
+    }
+   ],
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  }
+ ],
+ "tags": [
+  "trafficprofile"
+ ]
+}

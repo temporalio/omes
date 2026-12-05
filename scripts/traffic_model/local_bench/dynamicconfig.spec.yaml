@@ -1,0 +1,21 @@
+# Raise the default persistence and frontend limits so the laptop, not a rate limiter, is the bottleneck.
+history.persistenceMaxQPS:
+  - value: 45000
+frontend.persistenceMaxQPS:
+  - value: 10000
+matching.persistenceMaxQPS:
+  - value: 10000
+frontend.rps:
+  - value: 20000
+frontend.namespaceRPS:
+  - value: 20000
+frontend.enableServerVersionCheck:
+  - value: false
+# Speculative-execution prototype: worker heartbeats carry Workflow Task leases.
+frontend.WorkerHeartbeatsEnabled:
+  - value: true
+frontend.WorkerCommandsEnabled:
+  - value: true
+# realtime_speculative.sh speculates waits up to 10 min; the default cap (10m) would end those leases.
+history.workflowTaskMaxLeaseDuration:
+  - value: 15m

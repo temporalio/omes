@@ -1,0 +1,14 @@
+# One fresh database per Compose project, with the same settings as compose.spec.yml.
+services:
+  postgres:
+    image: postgres:16.8
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+    command: >
+      postgres -c max_connections=600 -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all -c shared_buffers=1GB -c track_io_timing=on
+    ports: ["${PG_PORT:?}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+volumes:
+  pgdata:
