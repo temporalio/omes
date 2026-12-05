@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'usage: %s stock|spec up|run|down|env [--raw]|exporter|psql DB SQL\n' "$0" >&2
+  printf 'usage: %s stock|spec up|run|down|env [--raw]|exporter|psql DB SQL|disk-free\n' "$0" >&2
   exit 2
 }
 
@@ -73,6 +73,9 @@ case "$2" in
   psql)
     [[ $# -eq 4 ]] || usage
     exec "${psql[@]}" -d "$3" --csv -c "$4"
+    ;;
+  disk-free)
+    "${compose[@]}" exec -T postgres df -Pk /var/lib/postgresql/data | awk 'NR == 2 { print $4 }'
     ;;
   *) usage ;;
 esac

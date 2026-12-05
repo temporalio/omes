@@ -309,3 +309,9 @@ Plan: `docs/superpowers/plans/2026-12-04-speculative-side-by-side.md`. Two arms 
 | pg.temporal.bytes | 16162.9 | 13511.6 | -16.4% |
 | pg.temporal_visibility.bytes | 29539.4 | 27825.6 | -5.8% |
 | server_cpu_s | 0.0422249 | 0.0294012 | -30.4% |
+
+#### Ten-hour main run
+
+| time | step | result |
+|---|---|---|
+| 23:42 PST | 7.1 Main-run protections and preflight | The pilot had no running workflows after cleanup. The two Postgres containers reported 15.76 GiB free on their shared Docker filesystem. The pilot measured 14.0 GiB of projected database growth over ten hours. The launcher now runs interval validation on full-length runs and checks free space before launch and at every snapshot. It stops owned workloads if available space falls below 2 GiB. Cleanup resumes after an interrupted batch submission. Bash syntax, all 13 comparator tests, and the free-space boundary checks passed. |

@@ -150,7 +150,6 @@ terminate_runs() {
   local i base count query queue queue_list address output attempt deadline
   local batch_addresses=() batch_queries=()
   (( ! terminated )) || return 0
-  terminated=1
   for (( i=0; i<${#drivers[@]}; i++ )); do
     queue=${queues[i]}
     address=${addresses[i]}
@@ -206,6 +205,7 @@ terminate_runs() {
       sleep 15
     done
   done
+  terminated=1
 }
 
 check_final_hash() {
@@ -357,6 +357,18 @@ print(json.dumps(sorted(WorkerConfig.__annotations__)))
 PY
 }
 
+check_storage() {
+  local arm kib
+  for arm in "${arms[@]}"; do
+    kib=$(gtimeout --kill-after=2s 10s "$here/arm_server.sh" "$arm" disk-free) ||
+      fail "could not check $arm Postgres disk headroom"
+    [[ "$kib" =~ ^[0-9]+$ ]] || fail "$arm Postgres reported an invalid free disk value"
+    log "$arm Postgres volume free space: $kib KiB"
+    # Reserve space for both clusters' WAL and cleanup on a shared Docker filesystem.
+    (( kib >= 2 * 1024 * 1024 )) || fail "$arm Postgres has less than 2 GiB free"
+  done
+}
+
 check_idle
 command -v gtimeout >/dev/null || fail "gtimeout is required to bound snapshots"
 for arm in "${arms[@]}"; do
@@ -376,6 +388,12 @@ spec_metrics=${ARM_METRICS%/metrics}
 prom_ready temporal-server "${stock_metrics##*:}" "${spec_metrics##*:}" ||
   fail "Prometheus must scrape both temporal-server targets"
 log "Server environment, SDK pins and Prometheus preflight passed"
+
+comparison_options=()
+if (( mins >= 90 )); then
+  comparison_options+=(--check-intervals)
+  check_storage
+fi
 
 bin="$out/omes-bin"
 GOFLAGS= go build -o "$bin" ./cmd/omes || fail "could not build omes"
@@ -500,6 +518,9 @@ finish_snapshot() {
   (( failed == 0 )) || fail "snapshot $label failed"
   snapshots=()
   log "Captured snapshot $label for both arms"
+  if (( ${#comparison_options[@]} )); then
+    check_storage
+  fi
 }
 
 check_drivers() {
@@ -641,7 +662,8 @@ for index in 0 1; do
   "$here/per_type.sh" "$arm" "$out/$arm" "${queues[@]:index * ${#sources[@]}:${#sources[@]}}" || summary_failed=1
 done
 terminate_runs
-python3 "$here/compare_arms.py" "$out" "$(printf '%02d' "$((warm / 5))")" "$(printf '%02d' "$((mins / 5))")" ||
+python3 "$here/compare_arms.py" "$out" "$(printf '%02d' "$((warm / 5))")" "$(printf '%02d' "$((mins / 5))")" \
+  "${comparison_options[@]+"${comparison_options[@]}"}" ||
   fail "comparison failed, see $out/compare.md if available"
 (( summary_failed == 0 )) || fail "per-type reporting failed"
 (( ! cleanup_failed )) || fail "workflow cleanup was incomplete"
