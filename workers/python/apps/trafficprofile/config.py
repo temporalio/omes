@@ -54,6 +54,10 @@ class ProjectConfig:
     time_scale: float = 0
     records_path: str = ""
     schedule: list[str] = field(default_factory=list)
+    # Opt in to speculative activities and timers; workers also need TRAFFICPROFILE_WFT_LEASE.
+    speculative: bool = False
+    # With speculative: only waits up to this long (scaled ms) are speculative; 0 = no limit.
+    speculative_max_ms: int = 0
     profiles: dict[str, Profile] = field(default_factory=dict)
 
 

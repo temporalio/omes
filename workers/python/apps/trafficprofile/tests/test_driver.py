@@ -141,6 +141,7 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         first, second, third = self.client.start_workflow.await_args_list
         self.assertEqual(first.args[0], WORKFLOW)
         self.assertEqual(first.args[1].time_scale, 0.001)
+        self.assertFalse(first.args[1].speculative)
         self.assertEqual(first.args[1].params, {"result_bytes": 5})
         self.assertEqual(len(b64decode(first.args[1].padding, validate=True)), 4)
         self.assertEqual(first.kwargs["id"], f"e1-{WORKFLOW}-0")

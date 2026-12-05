@@ -4,6 +4,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import Any
 
 from temporalio.client import (
@@ -141,7 +142,16 @@ def _build_runtime(prom_listen_address: str | None) -> Runtime:
                 )
             ),
         ),
+        **_heartbeat_kwargs(),
     )
+
+
+def _heartbeat_kwargs() -> dict[str, timedelta]:
+    # Workflow Task leases need worker heartbeats well inside the task timeout (SDK default 60 s).
+    seconds = os.getenv("OMES_WORKER_HEARTBEAT_INTERVAL_S")
+    if not seconds:
+        return {}
+    return {"worker_heartbeat_interval": timedelta(seconds=float(seconds))}
 
 
 @dataclass(frozen=True)

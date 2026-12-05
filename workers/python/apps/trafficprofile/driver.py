@@ -13,6 +13,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from harness import ProjectExecuteContext, ProjectInitContext
 
+from . import api
 from .activity import random_bytes
 from .api import Input, scaled, scaled_floor_1s
 from .config import Profile, ProjectConfig, parse_config
@@ -25,6 +26,10 @@ class Driver:
 
     async def init(self, _client: Client, context: ProjectInitContext) -> None:
         config = parse_config(context.config_json)
+        if config.speculative and not api.SPECULATIVE_SUPPORTED:
+            raise ValueError(
+                "speculative needs the sdk-python speculative-execution branch"
+            )
         path = Path(config.records_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         _append(path, "")
@@ -39,7 +44,13 @@ class Driver:
         workflow_id = f"{context.run.execution_id}-{profile.type}-{context.iteration}"
         path = Path(config.records_path)
         scale = config.time_scale
-        workflow_input = Input(scale, profile.params, random_bytes(profile.input_bytes))
+        workflow_input = Input(
+            scale,
+            profile.params,
+            random_bytes(profile.input_bytes),
+            speculative=config.speculative,
+            speculative_max_ms=config.speculative_max_ms,
+        )
         external = sorted(profile.external, key=lambda entry: entry.offset_ms)
         start_signal = (
             external.pop(0)

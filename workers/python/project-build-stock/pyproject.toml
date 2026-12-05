@@ -1,0 +1,20 @@
+# Prepared omes program for the stock SDK, the baseline arm of side_by_side.sh (same Python as project-build-speculative).
+[project]
+name = "python-program-stock"
+version = "0.1.0"
+requires-python = "~=3.11.0"
+dependencies = ["omes", "temporalio==1.37.0"]
+
+[tool.uv.sources]
+omes = { path = "../", editable = true }
+# The omes package points temporalio at the speculative-execution git branch; pin the PyPI release here.
+temporalio = { index = "pypi" }
+
+[tool.uv]
+# Replaces omes's own temporalio requirement too, so its git source no longer applies.
+override-dependencies = ["temporalio==1.37.0"]
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+explicit = true
