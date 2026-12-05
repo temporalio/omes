@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf 'usage: %s stock|spec up|run|down|env|exporter|psql DB SQL\n' "$0" >&2
+  printf 'usage: %s stock|spec up|run|down|env [--raw]|exporter|psql DB SQL\n' "$0" >&2
   exit 2
 }
 
@@ -64,7 +64,11 @@ case "$2" in
     exec python3 "$here/procstat_exporter.py"
     ;;
   env)
-    printf '%s\n' "${server_env[@]}" | sed -E 's/^([^=]+_PORT)=.*/\1=<port>/; s/^(PROMETHEUS_ENDPOINT=.*:)[0-9]+$/\1<port>/' | LC_ALL=C sort
+    case "${3:-}" in
+      --raw) printf '%s\n' "${server_env[@]}" | LC_ALL=C sort ;;
+      '') printf '%s\n' "${server_env[@]}" | sed -E 's/^([^=]+_PORT)=.*/\1=<port>/; s/^(PROMETHEUS_ENDPOINT=.*:)[0-9]+$/\1<port>/' | LC_ALL=C sort ;;
+      *) usage ;;
+    esac
     ;;
   psql)
     [[ $# -eq 4 ]] || usage
