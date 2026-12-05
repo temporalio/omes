@@ -105,3 +105,180 @@ Cell `s-timli-oai-benchtest` (AWS us-west-2, template `v5-aws-prerelease`), name
 | ~13:00 | `ct scaffold environment create … --omes-image-tag go-fde9262` (dry run checked first; the first dry run still had the `<sha>-go-<sdkver>` placeholder) | Workflow `scaffold-v1/CreateCellTestEnvironment/aws/794038256379/us-west-2/s-timli-oai-benchtest` started |
 | ~13:10 | local `ct` command exited 1 | Not a cell failure: `admintools` on control cell `s-a6001` restarted and cut the `kubectl exec` stream that `workflow execute` waits on. Workflow still running; do not re-run `create` |
 | 13:45 | status check | `CreateCell` still waiting on control-plane request `DeployDataPlaneCell` (`in_progress`, started 21:03:36 UTC) |
+
+## Speculative execution
+
+Branch `trafficprofile-speculative`, worktree `.t3/worktrees/omes/trafficprofile-speculat-926673b0ae41897c`, base `45303ae`. Nothing committed. The prototype is `klassenq/speculative-execution` in Server, API, Core and sdk-python: activities and timers marked `try_execute_locally=True` may run on the worker before the Workflow Task commits; `use_workflow_task_lease=True` lets one Workflow Task outlive its timeout.
+
+### Setup
+
+- **Server:** `temporalio/temporal@1f76b45` built with `CGO_ENABLED=0 go build ./cmd/server` in `~/code/spec/temporal`. Config `~/code/spec/data/server.yaml` is `config/development-sqlite-file.yaml` with every port moved off the benchmark server's: frontend gRPC 7333, HTTP 7343, history 7334, matching 7335, worker 7339, membership 7033–7039, metrics 8100, pprof 8036; SQLite files `~/code/spec/data/spec.db` and `spec-vis.db`; 1 history shard. Dynamic config = `development-sql.yaml` + `frontend.WorkerHeartbeatsEnabled`, `frontend.WorkerCommandsEnabled`, `frontend.enableServerVersionCheck: false`, Nexus callback template on 7343. Started with `nohup nice -n 5 ./temporal-server --config-file ~/code/spec/data/server.yaml --allow-no-auth start`; namespace `default` and `OmesExecutionID` registered with `--address 127.0.0.1:7333`.
+- **SDK:** `uv add 'temporalio @ git+https://github.com/temporalio/sdk-python.git@d57cfcf3cfe6b14d2e0093a8633224e3c3db401c'` in `workers/python` (temporalio 1.37.0 from source; Rust 1.100 via Homebrew `rustup`, `RUSTUP_TOOLCHAIN=1.100`; build 3 min 23 s). The branch requires Python ≥ 3.11, so `requires-python` moved from `~=3.10.0` to `~=3.11.0` in `workers/python` and `workers/python/harness` (the Python image is already 3.11).
+- **omes and Python 3.11:** omes generates its Python programs with `requires-python = "~=3.10"` (`features/sdkbuild/python.go`), which cannot install the branch. Runs use a prepared program instead, `workers/python/project-build-speculative/` (git-ignored by `project-build-*`; Python 3.11, the SDK pin and `omes` editable), passed as `--dir-name project-build-speculative --option prebuilt-project-dir=…`.
+- **Switch (opt-in, off by default):**
+  - `"speculative": true` at the top of the project config (`config.py`) → the driver sets `Input.speculative` → `decode_params` stores it in a context var → `start_activity` passes `try_execute_locally`, `new_timer` sets the SDK's timer options. `version()` (zero-length local activity) and `run_local_activity` are untouched. Off: same commands as before; the only change is a `"speculative": false` field (~20 bytes) in each workflow input.
+  - Worker: `TRAFFICPROFILE_WFT_LEASE=<s>` (0 = server cap, 10 min) turns on `use_workflow_task_lease` and `max_workflow_task_lease_duration`; unset = stock worker. `OMES_WORKER_HEARTBEAT_INTERVAL_S` (harness) sets the Runtime's worker heartbeat interval; leases need heartbeats well inside the 10 s task timeout and the SDK default is 60 s. Speculative runs use `TRAFFICPROFILE_WFT_LEASE=0 OMES_WORKER_HEARTBEAT_INTERVAL_S=1`.
+  - Timers: the only public route is `workflow.sleep(…, try_execute_locally=True)`, which issues its command a loop turn later and would reorder commands against the Go reference; `new_timer` instead sets the SDK's private `_TimerOptionsCtxVar` around `call_later` (marked `shortcut:` in `api.py`).
+- **Scripts:** `scripts/traffic_model/speculative_counts.py` (per-type events, workflow tasks, and activities/timers resolved inside their own Workflow Task, from exported histories); `local_bench/run_speculative.sh` + `spec_window.py` (a copy of `run.sh` for 7333: metrics and server CPU snapshots at the window edges, then stop omes and terminate the run's open workflows; `run.sh` untouched).
+
+### Steps
+
+| Time | Step | Result |
+|---|---|---|
+| 15:14 | server branch cloned and built | `temporal-server` 1f76b45 |
+| 15:16 | server started on 7333 (metrics 8100, pprof 8036, SQLite file) | namespace and `OmesExecutionID` registered |
+| 15:17 | `brew install rustup`; `rustup toolchain install 1.100 --profile minimal` | rustc 1.100.1 |
+| 15:18 | `uv add` SDK at d57cfcf3 | built and installed; Python 3.11 bump |
+| 15:18 | app tests, harness tests, mypy | 7 app test modules failed to import: the branch's `nexus.temporal_operation` drops the `ctx` parameter and `TemporalStartOperationContext`. Fixed `nexus_service.py` (request ID from `nexus.info().request_id`). Then 39 app tests (34 + 5 new in `test_speculative.py`), 13 harness tests, mypy over all 40 worker modules: pass |
+| 15:19 | doc `demo.py` against 7333 | run 1 "Workflow Tasks completed: 2" (worker heartbeat not yet registered, as the doc says), run 2 "Workflow Tasks completed: 1" |
+| 15:19 | first smoke | failed: omes-built program pins Python ~=3.10, `apps` not importable. Fixed with the prepared program |
+| 15:20 | smoke Automations, baseline | exit 0 (3 min 44 s) |
+| 15:24 | smokes Flora baseline, Automations speculative, Flora speculative (parallel) | all exit 0 by 15:30. Core logs `TMPRL1104 Workflow task duration exceeded 5 seconds` for leased tasks (expected) |
+| 15:32 | 0.1% comparison started: `run_speculative.sh <source> 0.001 base|spec 600 600 10`, four runs back to back | see below |
+| 15:50 | user: repeat the real-time run (`LANGUAGE=python realtime.sh 90 0.001`, started 15:12:48 on the 7233 server) with speculation | Decisions (user): matched Postgres; start after the user's run ends; speculate short waits only; speculation-on run only, compared with the user's run (server de3cfe9d + temporalio 1.31 vs the branch builds: a confound) |
+| 15:55 | `local_bench/spec_server.sh up`: Postgres 16.8 on 5433 (compose project `trafficprofile-spec`, own volume, same settings as `compose.yml`), schema from the branch source | created; the user's Postgres on 5432 untouched |
+| 15:58 | user: speculation cut-off 10 min | `speculative_max_ms` (config and `Input`) added: with `speculative`, only activities and timers whose scaled wait is ≤ the limit are marked; an activity's wait includes its failing attempts (`fail_after_ms`, or `heartbeat_timeout_ms` for `heartbeat_timeout`), so Root Recovery (26 min failing attempt) stays on the server and Setup (22 s + 5 min heartbeat timeout) is speculative. Lease cap raised to 15m on this server (`history.workflowTaskMaxLeaseDuration` in `dynamicconfig.spec.yaml`). Snapshot's 599 s and 485 s timers are all under the cut-off, so each live Snapshot (~5,300 by minute 90) holds a leased task, a workflow-task slot and a cache entry for the whole wait: `TRAFFICPROFILE_WFT_SLOTS=8000` sets `max_concurrent_workflow_tasks` and `max_cached_workflows` (SDK defaults: slots from the tuner, cache 1,000). 41 app tests pass, mypy clean |
+| 16:00 | `realtime_speculative.sh` (copy of `realtime.sh` for 7333; prom ports 9191/9193; `capture.sh` with `COMPOSE_FILE`/`PPROF_PORT` overrides; metrics + server CPU snapshots and worker RSS per minute) and a launcher queued | launches once the 4×20 batch and the user's `realtime.sh` have both exited: stops the SQLite server, starts `spec_server.sh run` (128 shards, connection limits and dynamic config as `server.sh`, plus the two speculative keys and the 15m lease cap), registers `default` and `OmesExecutionID`, reruns `demo.py`, then `realtime_speculative.sh 90 0.001 600000` |
+
+### Smoke (plan 4c.5 commands with `--language python`, `--server-address 127.0.0.1:7333`)
+
+Structural counts (`history_counts.py`) are identical with and without speculation for all ten types: activities, timers started/fired/canceled, markers, signals, updates, max attempt, all COMPLETED. Event totals and Workflow Tasks drop.
+
+`in task` = resolved before its own Workflow Task committed (speculative). `server` = everything else; in a speculative run that is a handoff. Activity dispatch through matching = `poll_success{task_type="Activity"}` per task queue; every other activity was eager (`activity_eager_execution`) or speculative.
+
+| Type | Events base → spec | WFT/run base → spec | Activities in task (spec) | Timers fired in task (spec) | Handoffs (spec): act + timer | Duration base → spec |
+|---|---|---|---|---|---|---|
+| AutomationEmojiGenerationWorkflow | 11 → 8 | 2 → 1 | 1/1 | – | 0 | 0.03 → 0.07 s |
+| ChatGPTAutomationPaidWorkflow | 58 → 37 | 8 → 1 | 4/4 | 3/3 | 0 | 3.08 → 0.16 s |
+| ChatGPTAutomationFreeWorkflow | 58 → 37 | 8 → 1 | 4/4 | 3/3 | 0 | 3.08 → 0.16 s |
+| AutomationProcessor | 93 → 69 | 10 → 2 | 5/5 | 3/4 | 0 + 1 | 223.4 → 222.4 s |
+| DotAutomationWorkflow | 82 → 64 | 8 → 2 | 5/5 | 1/2 | 0 + 1 | 73.8 → 72.8 s |
+| DotDreamerWorkflow | 46 → 40 | 4 → 2 | 1/1 | 1/1 | 0 | 18.7 → 18.7 s |
+| FloraWorkspaceSnapshotWorkflow | 823 → 382 | 149 → 2 | 74/74 | 73/74 | 0 + 1 | 360.8 → 360.4 s |
+| OrbitVmOnDemandWorkflow | 311 → 281 | 50 → 40 | 11/34 | 5/10 | 23 + 5 | 156.3 → 156.3 s |
+| FloraWorkspaceSetupWorkflow | 11 → 11 | 2 → 2 | 0/1 | – | 1 + 0 | 4.3 → 9.3 s |
+| OrbitRootRecoveryWorkflow | 11 → 11 | 2 → 2 | 0/1 | – | 1 + 0 | 16.8 → 16.8 s |
+
+Activity tasks dispatched through matching, per smoke run: Automations 0 → 0 (baseline: all 20 activities eager); Flora 3 → 3 (the second attempts of Setup and Root Recovery, and one VM retry). Eager dispatches: Automations 20 → 0, Flora 110 → 25 (the 25 handed-off activities). Workflow tasks added to matching: Automations 47 → 16, Flora 203 → 37.
+
+Notes:
+- Paid and Free: the baseline's 3.08 s is the server's ~1 s floor on sub-second timers (see 15:05 above); speculative timers fire on the worker at 21–51 ms for a 20 ms timer. At compressed scales speculation therefore also shortens these types' lifetimes and open inventory, not only their task count.
+- Snapshot's 74 timer/activity cycles fit in one leased task (6 min < 10 min server cap); the remaining Workflow Task is the signal's.
+- VM: every update (6) and the updates' release ends the leased task: History notifies the worker, the task completes, and in-flight speculative activities are adopted. Speculation still removes 10 of 50 tasks.
+- Setup and Root Recovery (attempt 1 fails, attempt 2 succeeds): the speculative attempt-1 failure is not retried on the worker; the task stayed open for 8.0 s (Core's `TMPRL1104` reports `workflow_task_duration=8001`) and then handed the idle retry to the server, which dispatched it through matching. Setup took 5 s longer; no saving. These were the first tasks after worker start, so the lease may not yet have been granted.
+
+### 0.1% comparison on the SQLite server (`run_speculative.sh … 600 600 10`)
+
+Each run: 10 min warm-up, 10 min window, chains compressed to 10 min (`--chain-minutes 10`), then omes stopped and open workflows terminated. Speculative runs: every activity and timer speculative (`speculative_max_ms` 0), `TRAFFICPROFILE_WFT_LEASE=0` (server cap 10 min), SDK default workflow-task slots and cache. Window values from `spec_window.py` (server metrics on :8100 and `ps` CPU of the server process).
+
+| Run | Starts in window | Closes | Server CPU | CPU ms / close | Persistence req / start | WFT completed / start | Activity polls (matching) | Eager activities |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Automations base (15:32) | 1,291 | 1,302 | 76.9 s | 59.1 | 49.5 | 8.19 | 0 | 5,085 |
+| Automations spec (15:52) | 111 | 109 | 38.5 s | 353 | 41.1 | 0.98 | 0 | 0 |
+| Flora base (16:12) | 1,600 | 1,581 | 525.1 s | 332 | 272.6 | 57.02 | 1,017 | 45,674 |
+| Flora spec (16:32) | 413 | 2 | 44.3 s | (22,130) | 22.0 | 0.20 | 3 | 66 |
+
+**The speculative runs stalled; their per-start numbers are not comparable.** Start rates fell to 9% (Automations) and 26% (Flora) of target: omes reached max-concurrent (766 and 777 iterations open at cooldown) because the worker stopped making progress. Cause: with every wait speculative, each workflow sitting in a long scaled timer (Processor's 24 h timers ≈ 4 min at this scale, Snapshot's 8–10 min timers ≈ 25 s, Dreamer's 6 h timer) keeps its leased Workflow Task, and with it a workflow-task slot and cache entry, for the whole wait (up to the 10 min lease cap). Once the default slots are held by sleeping workflows, new and resumed workflows wait for a slot. Core logged `TMPRL1104 Workflow task duration exceeded 5 seconds` throughout. This is the limit the real-time run addresses with the `speculative_max_ms` cut-off and `TRAFFICPROFILE_WFT_SLOTS`. The Workflow Task count per start (8.19 → 0.98, 57.0 → 0.20) and persistence per start (49.5 → 41.1, 272.6 → 22.0) still show the direction, but the spec mix is skewed toward the workflows that did start and are mid-wait.
+
+- 16:52 batch done. 16:53: the user's session started a second `realtime.sh 90 0.001` at 16:48:21 (`realtime-python-0.001-20261204T164821`); per the user's decision the speculative real-time run waits until it exits (~18:30).
+
+### Real-time run with speculation (`realtime_speculative.sh 90 0.001 600000`)
+
+| Time | Step | Result |
+|---|---|---|
+| 17:27 | launcher restarted | the first launcher hit the 90 min background-task limit while waiting (nothing had started); restarted with a 2 h limit |
+| 18:21 | user's second `realtime.sh` exited | SQLite server stopped; `spec_server.sh run` (Postgres 5433, 128 shards); `default` and `OmesExecutionID` registered; `demo.py`: "Workflow Tasks completed: 2" then "1" |
+| 18:21:55 | `realtime_speculative.sh 90 0.001 600000` started | task queues `omes-rts-automations-182155`, `omes-rts-flora-182155`. Window 18:51:55–19:51:55. First 100 s: Automations 2.11 starts/s (target 2.149), Flora 2.62 (target 2.667), no failed starts, workers ~70 MB each |
+| 18:33 | health check | 2.2 and 2.7 starts/s, no failures; open 1,162 / 1,861; workers 183 / 98 MB |
+| 18:43 | health check: 24 failed `OrbitVmOnDemandWorkflow` updates ("workflow execution already completed") | 87 of 97 VM workflows **failed**: the startup poll activity hit its 180 s **ScheduleToStart** timeout (`retryState` TIMEOUT). Flora had completed 0 workflows (Setup should complete ~0.9/s after 5 min); Automations 744. Matching on the Flora queue: 100 activity tasks dispatched (`poll_success`), backlog 2,819 |
+| 18:47 | same check on the user's baseline (7233, read-only count queries, after that run ended) | `omes-rt-flora-151248`: **all 345 VM workflows Failed, 0 Setup Completed**. Not caused by speculation. Likely cause, common to both runs: Setup's first attempt (`fail_mode: heartbeat_timeout`) waits in `activity.wait_for_cancelled()` without heartbeating, so after the server's 5 min heartbeat timeout the worker never learns the attempt is over and keeps its activity slot (until `start_to_close` 30 min at most). At ~0.9 Setup starts/s the Flora worker's activity slots (the 100 dispatches suggest a default of 100) fill within minutes; every other Flora activity queues and VM's polls time out. Compressed runs hid this (1 s heartbeat floor). Automations is unaffected. Fix for a rerun of both: raise `--max-concurrent-activities` for the Flora worker, or end the `heartbeat_timeout` attempt locally after `heartbeat_timeout_ms` |
+| 18:52 | run stopped (my misreading: the user asked to start a run now, and I took that as restart-with-fix after their answer; the user did not want this run stopped) | script, drivers, workers and project servers killed at 18:52:03, open workflows terminated. The window had just begun (18:51:55), so it has no window data; 30 min of load and records remain in the run directory |
+| 18:55 | fix: `heartbeat_timeout` attempts end themselves | `activity.py`: the failing attempt waits for cancellation at most `heartbeat_timeout + 1 s`, then fails with retryable `HeartbeatTimeout` (server's timeout lands first; a speculative attempt is retried on the worker). Test added; 42 app tests pass, mypy clean. Not yet run |
+| 18:54:55 | user: new 90-min run **without** the fix (same code as the stopped run, comparable with the user's baseline) | fix saved to `bench-out/heartbeat-fix.patch` and `activity.py`/`test_activity.py` restored; `realtime_speculative.sh 90 0.001 600000` started, queues `omes-rts-automations-185455`, `omes-rts-flora-185455`, window 19:24:55–20:24:55; first 100 s: 212 / 263 starts, no failures |
+
+#### Stopped run (18:21:55–18:52:03): first 30 min against the user's baseline's first 30 min
+
+Both runs start from an empty server, so these are warm-up totals, not steady state. Baseline = `realtime-python-0.001-20261204T151248` on 7233 (server de3cfe9d, temporalio 1.31), `increase(…[30m])` at 15:42:48 from the bench Prometheus; speculative = counters on 8100 at 18:51:55 since server start (18:21:3x; server CPU includes ~20 s of startup and the demo). Flora is broken in both (VM workflows fail on activity-slot starvation, see 18:47).
+
+| First 30 min | Baseline (no speculation) | Speculative (≤ 10 min waits) | Change |
+|---|---:|---:|---:|
+| Starts | 8,667 | 8,665 | — |
+| Closes | 1,039 | 1,052 | — |
+| Server CPU | 463.2 s | 294.1 s | −37% |
+| Server CPU per start | 53.4 ms | 33.9 ms | −37% |
+| Persistence requests | 281,824 | 158,311 | −44% |
+| Persistence requests per start | 32.5 | 18.3 | −44% |
+| Workflow tasks completed | 24,265 | 8,116 | −67% |
+| Workflow tasks per start | 2.80 | 0.94 | −67% |
+| Activity tasks via matching | 134 | 154 | |
+| Eager activity dispatches | 8,794 | 52 | |
+
+Speculative run starts by type: Automations 3,882 (Processor 1,779, Paid 867, Dreamer 727, Dot 276, Free 137, Emoji 96), Flora 4,819 (Snapshot 1,740, Setup 1,628, Root Recovery 1,326, VM 125); 109 VM updates failed ("workflow execution already completed"). Worker RSS peaked at 345 MB. Worker CPU was not captured for the speculative run (the procstat exporter tracks the 7233 processes).
+
+#### Real-time run 2 (18:54:55–20:25:10): measured window against the user's baseline
+
+Window = minutes 30–90 in both: baseline 15:42:48–16:42:48 (`realtime-python-0.001-20261204T151248`, 7233, server de3cfe9d, temporalio 1.31; server counters from the bench Prometheus, process CPU from `bench_process_cpu_seconds_total`), speculative 19:24:55–20:24:55 (`realtime-spec-0.001-20261204T185455`, 7333, branch builds, `speculative_max_ms` 600000; counters from :8100, process CPU from `ps`). Postgres figures from each run's `pg_stat_statements` and `pg_sizes` snapshots at the window ends (same image and settings, separate containers). Same code as the user's run apart from speculation; Flora broken in both (activity-slot starvation, 18:47). Open at stop: 8,311 / 7,489 (baseline) and 8,313 / 7,488 (speculative).
+
+| Window (60 min) | Baseline | Speculative | Change |
+|---|---:|---:|---:|
+| Starts | 17,336 | 17,337 | — |
+| Closes | 2,229 | 2,227 | — |
+| Server CPU | 1,896.6 s (0.53 cores) | 802.1 s (0.22 cores) | −58% |
+| Server CPU per start | 109.4 ms | 46.3 ms | −58% |
+| Persistence requests per start | 37.0 | 21.7 | −41% |
+| Workflow tasks completed per start | 3.09 | 1.18 | −62% |
+| Activity tasks via matching | 706 | 695 | −2% |
+| Eager activity dispatches | 17,886 | 0 | |
+| Postgres statements | 2,240,412 | 1,304,548 | −42% |
+| Postgres execution time | 66.7 s | 74.1 s | +11% |
+| Postgres WAL | 2,278 MB | 2,203 MB | −3% |
+| Storage growth | 289.5 MB | 238.2 MB | −18% |
+| Worker CPU | 1,847 s | not captured | |
+
+- Server CPU and persistence calls fall with the Workflow Task count; WAL barely moves: the same history events are written, now in fewer, larger transactions (fewer statements, slightly more execution time).
+- Confounds: server build and SDK version differ besides speculation; Flora's mix is distorted in both runs by the starved activity slots.
+- `realtime_speculative.sh` exited before its summary: the Flora terminate batch hit "Max concurrent batch operations" and `pipefail` stopped the script. Terminated by hand and summarized with `spec_window.py`; the workers survived the process-group kill (as in the user's run) and were killed by name.
+- **Correction (checked after the user asked where the baseline came from): the worker cache differs too.** The baseline (run 1) ran the committed 45303ae worker: Python's default 1,000-workflow cache against ~8k open workflows per queue. That cost 6,458 frontend `GetWorkflowExecutionHistory` calls in its window (full-history refetches after eviction). The speculative run set `TRAFFICPROFILE_WFT_SLOTS=8000` (cache 8,000) and had 0. Part of the −58% CPU and −41% persistence is therefore the cache, not speculation. The user fixed the cache (10,000) and activity slots (3,000) at 16:48, after run 1.
+- The user's run 2 (`realtime-python-0.001-20261204T164821`, window 17:18:21–18:18:21) has 0 refetches, but it is not comparable with this run either: its Flora is healthy (8,086 closes against 2,229; 104,198 WFT completed, 6.01 per start; 1,229,572 persistence requests, 70.9 per start; 50,454 eager dispatches; server 1,249 CPU-s, workers 760 CPU-s), while this run had Flora starved. A matched comparison needs a speculative rerun with `--worker-max-concurrent-activities 3000` and a 10,000 cache, compared against run 2.
+
+### Side-by-side (stock / spec)
+
+Plan: `docs/superpowers/plans/2026-12-04-speculative-side-by-side.md`. Two arms at the same time: stock = server de3cfe9d + temporalio 1.37.0 (PyPI); spec = server 1f76b45 + SDK d57cfcf (1.37.0 tag + 23 commits, 0 behind). The requested server pins differ in ancestry, toolchain and dependencies as recorded below. Same worker settings and one shared dynamic config file.
+
+| time | step | result |
+|---|---|---|
+| 2026-12-04 | stock SDK program `workers/python/project-build-stock` (Python ~=3.11.0, `temporalio==1.37.0`) | First `uv sync` installed the **git branch** as "1.37.0": the `omes` path dependency's `[tool.uv.sources]` git entry wins over the program's pin, and a root `temporalio = { index = "pypi" }` source alone does not override it. Fixed with `[tool.uv] override-dependencies = ["temporalio==1.37.0"]` plus the explicit PyPI index. Verified: lock source `registry = "https://pypi.org/simple"`, no `direct_url.json`, `start_activity` has no `try_execute_locally`. `import apps.registry` works (Nexus decorator warns: 2 annotated params, the branch signature). Workflows still pass `try_execute_locally` unconditionally, so the stock worker needs plan Task 1 before it can run. |
+| 2026-12-04 | 1.1 Write compatibility tests | Added activity keyword omission, timer options omission and early unsupported-SDK rejection to `workers/python/apps/trafficprofile/tests/test_speculative.py`. |
+| 2026-12-04 | 1.2 Observe compatibility failures | Three failures before the fix: unexpected activity keyword, timer options `TypeError`, and driver initialization did not raise. Bare `uv run pytest` hit a local shim with no pytest binary, so used `uv run --with pytest python -m pytest` with the same test selection. |
+| 2026-12-04 | 1.3 Share the worker code | Added the SDK signature check and conditional activity/timer options in `api.py`, rejected unsupported configs in `driver.py` before it writes records, and moved the Nexus handler import inside `apps/worker/app.py`'s worker constructor. |
+| 2026-12-04 | 1.4 Branch SDK and harness | Branch app: 45 passed, 10 subtests passed, including the worker config test from Step 1.6. Harness: 13 passed. Bare mypy could not import pytest, so ran `uv run --with pytest --with mypy python -m mypy apps/trafficprofile`: clean across 28 source files. |
+| 2026-12-04 | 1.5 Stock SDK | `uv sync` completed and registry import printed `1.37.0` without the earlier Nexus warning. Lock source is `registry = "https://pypi.org/simple"`. Stock app: 41 passed, 4 SDK-specific tests skipped, 10 subtests passed, including the worker config test and unsupported-SDK rejection. Both worker programs use Python 3.11.16. |
+| 2026-12-04 | 1.6 Resolved worker configuration | Logging test failed first because no matching stdout line existed. `app.py` now prints the resolved configuration as JSON once per Worker. The test uses a real Worker with the bridge stubbed and verifies 8,000 workflow slots and cache entries. Steps 1.4 and 1.5 covered the new test on both SDKs. An offline check with both prepared SDK programs confirmed 8,000 slots and cache entries, 100 activities, 5 workflow pollers and 5 activity pollers. The logged common fields were identical and only the four listed lease/speculation fields appeared on spec alone. |
+| 2026-12-04 | 1.7 Record shared worker results | Recorded the compatibility changes, SDK pins, command adjustments and suite counts above. |
+| 2026-12-04 | Task 1 review gate | gpt-6.2-sol, high, standard. Two findings addressed: provisioned pytest explicitly in the verification commands, and recorded the files and test counts. Sandbox check confirmed opt-in scheduling and a local version marker on both SDKs. Reruns passed on both SDKs, harness and mypy. |
+| 2026-12-04 | 2.1 Copy the stock server tree | Copied the read-only devserver source into `~/code/spec/stock` excluding .git. The copied binary reports Temporal 1.33.0 and .sha `de3cfe9d19c05030674e27f95026287911e43d8b`. Spec source is `1f76b4542d05dbeca64e6f132a8f482f4b1e15a7` and its binary also reports 1.33.0. |
+| 2026-12-04 | 2.2 Write arm setup | Added `arm_env.sh`, `compose.arms.yml`, and `arm_server.sh`. Both Bash syntax checks passed. Sourcing the settings for spec prints `127.0.0.1:7533 5435`. Compose resolves Postgres 16.8 at 5434 and 5435, with separate project names and fresh volumes. |
+| 2026-12-04 | 2.3 Bring up the arms | Confirmed PID 14774 and its executable before sending TERM on 7333. Retired only Compose project `trafficprofile-spec`, with its pgdata volume retained. Created `tp-stock` and `tp-spec` on fresh volumes. Started both servers with nohup and new process sessions after the command runner reaped the first bare background launch. Logs are `~/code/spec/data/{stock,spec}-{up,server}.log`. |
+| 2026-12-04 | 2.4 Verify the servers | Both SERVING. Exact persistence sample counts were 49 stock and 56 spec at check time. Both processes have the same absolute dynamic config path, gauges reported dynamic_config_update_failure=0, normalized env diff was empty, and the other frontend PID was still 76380. Stock warned on `history.workflowtaskmaxleaseduration`. Stock and spec logged 15 and 3 transient shard-initialization errors respectively, all within the first second. No recurring errors during verification. |
+| 2026-12-04 | 2.5 Record ports and SHA | Stock PID 8768: frontend 7433/7443, metrics 8400, pprof 8436, Postgres 5434. Spec PID 6854: frontend 7533/7543, metrics 8500, pprof 8536, Postgres 5435. Binaries and SHAs in 2.1. Internal frontend ports are configured for both arms and unused by the default Temporal service set. |
+| 2026-12-04 | Task 2 review gate | gpt-6.2-sol, high, standard. Six findings addressed. Verified and explicitly pinned the retired Compose project with its volume retained, cleared inherited server config/service selectors, confirmed fresh arm volumes, validated both schema versions (1.19/1.15) and pg_stat_statements, used retry-safe schema setup, checked exact counters and dynamic config gauges, and fixed config resolution after caller cwd changes. Re-ran syntax, env/path, health, schema and volume checks. |
+| 2026-12-04 | 3.1 Exercise the dashboard self-check | Generator self-check failed before implementation with NameError as expected. |
+| 2026-12-04 | 3.2 Generate the dashboard | `make_dashboard_ab.py` writes valid `grafana-ab/dashboards/ab.json` with 6 stat panels and 14 time-series panels. All 33 targets aggregate by arm; JSON generation and parsing completed quietly. |
+| 2026-12-04 | 3.3 Parameterize the exporter | Exporter argv self-check passes with both a simulated unset env and tp-stock settings. In the live probe at 9999, stock emitted 39 bench samples including selected Temporal CPU and `executions` updates. The probe was stopped. No live exporter was started with defaults. |
+| 2026-12-04 | 3.4 Bring up and verify the monitoring targets | Started exporters via nohup in new process sessions, PIDs 10256 (9495) and 10257 (9595). `tp-monitor` started on loopback (Prometheus 9290, Grafana 3100). Prometheus has one up temporal-server and procstat target per arm; both omes targets per arm are down pending a run. Grafana API and dashboard route returned 200. The protected 9090/3000 listeners stayed on the same Docker PID 31468. |
+| 2026-12-04 | 3.5 Inspect the Grafana dashboard | Opened `/d/trafficprofile-ab` in the browser. Both arms render in all 20 panels, including separate N/A values when zero starts make the five ratios undefined. All 33 live queries executed successfully. Verified stock blue/spec orange in the legend and no No data on the time series. |
+| 2026-12-04 | 3.6 Launcher hook | Deferred with Task 6 as specified. The current Prometheus query `count by (arm)(up{job="temporal-server"}==1)` returns both arms. |
+| 2026-12-04 | 3.7 Record monitor files and ports | `compose.monitor.yml`, `prometheus.ab.yml`, `grafana-ab/`, `make_dashboard_ab.py`, `procstat_exporter.py`, and arm exporter settings provide http://localhost:3100/d/trafficprofile-ab. Monitor startup and exporter logs are in `~/code/spec/data/`. |
+| 2026-12-04 | Task 3 review gate | gpt-6.2-sol, high, standard. Four findings addressed: suppressed unscoped driver samples in arm mode, removed server-process zero fallback, displayed separate N/A fields in idle ratio panels, and ranked top-N operations over the selected range. Re-ran both self-checks, live probe (39 samples), all 33 queries, top-N range checks, target and HTTP checks, and all 20 browser panels. Exporters now run as stock PID 13054 and spec PID 13063. |
+| 2026-12-04 | 4.1 Write per-arm snapshots | Added executable `snap_arm.sh ARM DIR LABEL` with arm-scoped metrics, listener CPU time, epoch and four Postgres CSVs. The script stages results so acquisition failures publish no files. `bash -n` passed. |
+| 2026-12-04 | 4.2 Verify live snapshots | Stock snapshot had all seven non-empty files. Its table CSV has one header, 43 table rows across temporal and temporal_visibility, and all three required relations. A mocked failed scrape left an existing snapshot file unchanged and published no new files. |
+| 2026-12-04 | Task 4 review gate | gpt-6.2-sol, high, standard. Three findings addressed. Publication rollback restored all seven previous files when a WAL move was forced to fail, colliding directories were rejected, and header-only table CSVs were rejected. Re-ran Bash syntax and the live seven-file check, including both databases and required tables. |
+| 2026-12-04 | 5.1 Check retained metric names | Ran the plan's grep on the retained real metrics. Confirmed matching poll_success task_type values Activity and Workflow, frontend service_requests operations, history workflow close counters, and activity_eager_execution. |
+| 2026-12-04 | Binary provenance audit | Both binaries embed the requested SHAs. `git cat-file -p` shows the direct parent of spec 1f76b45 is `f0d313442c0d6ced4e1ade7e68aa82e9dc58abe1`, disproving the plan's one-commit comparison to stock de3cfe9d. Stock uses Go 1.27.3 and spec uses Go 1.27.4. Their go.mod files also differ in non-prototype dependencies, including the OpenTelemetry metrics exporter, x/sync and x/text. Spec embeds `vcs.modified=true`; its tracked source is currently clean. The requested binaries remain running. A matched server baseline is needed before attributing Task 6 or 7 results solely to speculation. |
+| 2026-12-04 | 5.2 Write comparison fixtures | Added eight unittest cases covering all requested assertions plus matching labels, schema size shrinkage, grouped-counter resets, zero starts and CLI report behavior. |
+| 2026-12-04 | 5.3 Observe failing import | `python3 -m unittest test_compare_arms -v` failed with expected ModuleNotFoundError before the implementation existed. |
+| 2026-12-04 | 5.4 Implement comparison | `compare_arms.py` reads seven-file snapshots, checks deltas and start validity, and writes compare.md and compare.json. CLI check read real idle snapshots and retained both output files on gate failure. In scratch fixtures, 100 paired starts passed and 13 seconds of first-start skew failed while still writing both reports. |
+| 2026-12-04 | 5.5 Run comparison tests | Ran all eight tests successfully on Python 3.9.6. No workload was launched. |
+| 2026-12-04 | Task 5 review gate | gpt-6.2-sol, high, standard. Two findings addressed. Counter checks now retain the full Prometheus label set before aggregation, and first-start skew uses the first start or signal-with-start record in each source instead of the first generic call. Both regressions failed before the fix and passed afterward. All eight tests and the CLI smoke checks passed, and the legacy spec_window output still matches all 11 retained fields. |
+| 2026-12-04 | 6 pilot prerequisites | Both arms reported SERVING, and Prometheus saw both server and procstat targets up. The normalized server env diff was empty. Both listening PIDs used the same absolute dynamic config path. The four omes scrape ports were free, and a loopback HTTP probe reached the host from the Prometheus container. Verified both installed SDK sources and Python 3.11.16. Go CLI tests and all eight comparison tests passed. The model suite passed 14 of 15 tests. The existing smoke fixture assertion differed only in the absolute `records_path` for this worktree. Both measured schedules used an explicit path and included all ten workflow types across the two sources. |
+| 2026-12-04 | 6 register benchmark namespace | The two fresh servers contained only `temporal-system`. Created and verified `default` with identical 72-hour retention on 7433 and 7533. Both traffic sources use this Temporal namespace and separate task queues, matching the baseline setup. |
