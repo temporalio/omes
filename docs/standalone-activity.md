@@ -38,3 +38,24 @@ A hard driver timeout stops waiting; started activities may continue until their
 The completion summary reports successful activities/sec including drain time. Standard iteration
 counters, `omes_execute_histogram` latency metrics, and `--export-result-file` results correspond to
 activities in this scenario.
+
+## Experimental server-side fan-out
+
+Use a test cell with `activity.enableCollectionFanout` enabled. The workload uses the same
+`payload` Activity and worker in both modes. Keep `--option eager-start=false` for this comparison.
+
+| `--option fanout-batch-size` | `--max-iterations-per-second` | Offered items/sec |
+| --- | ---: | ---: |
+| Unset | 100 | 100 |
+| `100` | 1 | 100 |
+| `10` | 10 | 100 |
+
+In fan-out mode each iteration submits one collection and waits for its per-item outcomes. Match
+the input and output sizes, timeouts, and worker settings across modes. Fan-out limits the encoded
+start request to 512 KiB and each encoded result to 8 KiB. The rate limit applies
+per driver, so divide the iteration rate across drivers. Use the server's successful Activity
+completions to compare steady throughput. The OMES summary and
+`omes_standalone_activity_items_total` report item counts. Submitted counts include driver retry
+attempts. Completed and failed counts use each iteration’s final outcome, and failed counts
+include items without a confirmed result when the iteration fails. OMES iteration metrics
+and exports count batches in fan-out mode.

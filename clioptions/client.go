@@ -14,6 +14,10 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -126,13 +130,7 @@ func (c *ClientOptions) Dial(metrics *metrics.Metrics, logger *zap.SugaredLogger
 	clientOptions.Logger = NewZapAdapter(logger.Desugar())
 	clientOptions.MetricsHandler = metrics.NewHandler()
 
-	var authHeader string
-	if c.AuthHeader == "" {
-		authHeader = os.Getenv(AUTH_HEADER_ENV_VAR)
-	} else {
-		authHeader = c.AuthHeader
-	}
-	if authHeader != "" {
+	if authHeader := c.authorizationHeader(); authHeader != "" {
 		clientOptions.HeadersProvider = newHeadersProvider(map[string]string{
 			"Authorization": authHeader,
 		})
@@ -146,6 +144,33 @@ func (c *ClientOptions) Dial(metrics *metrics.Metrics, logger *zap.SugaredLogger
 	}
 	logger.Infof("Client connected to %s, namespace: %s", c.Address, c.Namespace)
 	return client, nil
+}
+
+// DialGRPC uses the same transport and authorization settings as the SDK client.
+func (c *ClientOptions) DialGRPC() (*grpc.ClientConn, error) {
+	tlsCfg, err := c.loadTLSConfig()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load TLS config: %w", err)
+	}
+	transport := insecure.NewCredentials()
+	if tlsCfg != nil {
+		transport = credentials.NewTLS(tlsCfg)
+	}
+	options := []grpc.DialOption{grpc.WithTransportCredentials(transport)}
+	if authHeader := c.authorizationHeader(); authHeader != "" {
+		options = append(options, grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, response any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+			ctx = metadata.AppendToOutgoingContext(ctx, "authorization", authHeader)
+			return invoke(ctx, method, req, response, conn, opts...)
+		}))
+	}
+	return grpc.NewClient(c.Address, options...)
+}
+
+func (c *ClientOptions) authorizationHeader() string {
+	if c.AuthHeader != "" {
+		return c.AuthHeader
+	}
+	return os.Getenv(AUTH_HEADER_ENV_VAR)
 }
 
 func OmesDataConverter() converter.DataConverter {
