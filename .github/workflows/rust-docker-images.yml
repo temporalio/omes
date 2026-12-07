@@ -10,6 +10,10 @@ env:
 on:
   workflow_call:
     inputs:
+      lang:
+        description: Worker language whose SDK compiles natively, so each arch builds on its own runner
+        type: string
+        default: rust
       sdk-repo-ref:
         description: Git ref of SDK repo to use to build (overrides "sdk-version")
         required: false
@@ -42,7 +46,7 @@ on:
 
 jobs:
   publish-dockerhub:
-    name: Publish rust (${{ matrix.arch }}) to Docker Hub
+    name: Publish ${{ inputs.lang }} (${{ matrix.arch }}) to Docker Hub
     strategy:
       fail-fast: false
       matrix:
@@ -102,20 +106,21 @@ jobs:
 
       - name: Build and push to Docker Hub
         env:
-          IMAGE_TAG_ARGS: ${{ inputs.sdk-repo-ref && format('--image-tag rust-{0}', inputs.docker-tag-ext) || ''}}
+          IMAGE_TAG_ARGS: ${{ inputs.sdk-repo-ref && format('--image-tag {0}-{1}', inputs.lang, inputs.docker-tag-ext) || ''}}
           TAG_LATEST_ARGS: ${{ inputs.as-latest && '--tag-as-latest' || ''}}
           VERSION_ARGS: ${{ inputs.sdk-repo-ref && '--version checked-out-sdk/' || (inputs.sdk-version && format('--version {0}', inputs.sdk-version) || '') }}
           ARCH: ${{ matrix.arch }}
+          WORKER_LANG: ${{ inputs.lang }}
         run: |
           # Optional argument strings intentionally expand into flag/value pairs.
           # shellcheck disable=SC2086
           go run ./cmd/dev build-push-worker-image \
-          --language rust \
+          --language "$WORKER_LANG" \
           --platform "linux/$ARCH" \
           --repo-prefix temporaliotest \
           --push-by-digest --metadata-file "$RUNNER_TEMP/image.json" \
-          --cache-from "type=gha,scope=omes-rust-$ARCH,version=2" \
-          --cache-to "type=gha,scope=omes-rust-$ARCH,version=2,mode=max,ignore-error=true" \
+          --cache-from "type=gha,scope=omes-$WORKER_LANG-$ARCH,version=2" \
+          --cache-to "type=gha,scope=omes-$WORKER_LANG-$ARCH,version=2,mode=max,ignore-error=true" \
           $VERSION_ARGS \
           $IMAGE_TAG_ARGS \
           $TAG_LATEST_ARGS
@@ -138,13 +143,13 @@ jobs:
       - name: Upload Rust image metadata
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
-          name: rust-image-${{ inputs.docker-tag-ext || inputs.sdk-version || 'default' }}-${{ matrix.arch }}
+          name: ${{ inputs.lang }}-image-${{ inputs.docker-tag-ext || inputs.sdk-version || 'default' }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/rust-${{ matrix.arch }}.json
           if-no-files-found: error
           retention-days: 1
 
   publish-rust-manifest:
-    name: Publish Rust multiarch tags
+    name: Publish ${{ inputs.lang }} multiarch tags
     needs: publish-dockerhub
     if: inputs.do-push && !github.event.pull_request.head.repo.fork
     runs-on: ubuntu-latest
@@ -153,13 +158,13 @@ jobs:
       - name: Download Rust AMD64 image metadata
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: rust-image-${{ inputs.docker-tag-ext || inputs.sdk-version || 'default' }}-amd64
+          name: ${{ inputs.lang }}-image-${{ inputs.docker-tag-ext || inputs.sdk-version || 'default' }}-amd64
           path: ${{ runner.temp }}/rust-manifests
 
       - name: Download Rust ARM64 image metadata
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: rust-image-${{ inputs.docker-tag-ext || inputs.sdk-version || 'default' }}-arm64
+          name: ${{ inputs.lang }}-image-${{ inputs.docker-tag-ext || inputs.sdk-version || 'default' }}-arm64
           path: ${{ runner.temp }}/rust-manifests
 
       - name: Set up Docker Buildx

@@ -26,6 +26,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     app = registry.get(args.app)
     if app is None:
         raise SystemExit(f"unknown Python worker app {args.app!r}")
+    if args.app == "trafficprofile" and remaining[:1] == ["worker"]:
+        from apps.trafficprofile import outage
+        from apps.trafficprofile.activity import activity_telemetry
+
+        if outage.enabled():
+            raise SystemExit(
+                outage.supervise_worker(sys.argv[1:] if argv is None else argv)
+            )
+        with activity_telemetry():
+            run(app, remaining)
+        return
 
     run(app, remaining)
 

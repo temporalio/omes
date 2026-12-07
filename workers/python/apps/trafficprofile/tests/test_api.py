@@ -1,4 +1,5 @@
 import asyncio
+import os
 import unittest
 import zlib
 from datetime import timedelta
@@ -70,6 +71,15 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(result(500), payload[:500])
         self.assertGreaterEqual(len(zlib.compress(payload)), len(payload))
         self.assertEqual(result(0), b"")
+
+    def test_minimum_attempts_preserves_unlimited_and_higher_limits(self) -> None:
+        with patch.dict(os.environ, {"TRAFFICPROFILE_MIN_ATTEMPTS": "4"}):
+            for configured, expected in ((0, 0), (1, 4), (5, 5)):
+                with self.subTest(configured=configured):
+                    options = activity_options(
+                        1, ActivitySpec(retry_max_attempts=configured)
+                    )
+                    self.assertEqual(options["retry_policy"].maximum_attempts, expected)
 
     def test_version_is_a_zero_length_local_activity(self) -> None:
         with patch(

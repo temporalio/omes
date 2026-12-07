@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 from base64 import b64encode
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -110,6 +111,16 @@ def activity_options(scale: float, spec: ActivitySpec) -> ActivityOptions:
     if start_to_close is None and schedule_to_close is None:
         start_to_close = DEFAULT_ACTIVITY_TIMEOUT
 
+    attempts = spec.retry_max_attempts
+    if attempts > 0:
+        # The benchmark sets the same override on every worker that can replay these workflows.
+        with workflow.unsafe.sandbox_unrestricted():
+            minimum = os.environ.get("TRAFFICPROFILE_MIN_ATTEMPTS", "")
+        try:
+            attempts = max(attempts, int(minimum)) if minimum else attempts
+        except ValueError:
+            pass
+
     return {
         "start_to_close_timeout": start_to_close,
         "schedule_to_close_timeout": schedule_to_close,
@@ -119,7 +130,7 @@ def activity_options(scale: float, spec: ActivitySpec) -> ActivityOptions:
             or _ONE_SECOND,
             backoff_coefficient=spec.retry_backoff or 2.0,
             maximum_interval=scaled_floor_1s(spec.retry_max_interval_ms, scale) or None,
-            maximum_attempts=spec.retry_max_attempts,
+            maximum_attempts=attempts,
         ),
     }
 

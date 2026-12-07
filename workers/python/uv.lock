@@ -90,7 +90,7 @@ requires-dist = [
     { name = "grpcio", specifier = ">=1.60.0,<2" },
     { name = "prometheus-client", specifier = ">=0.16.0,<0.17" },
     { name = "python-json-logger", specifier = ">=2.0.7,<3" },
-    { name = "temporalio", git = "https://github.com/temporalio/sdk-python.git?rev=d57cfcf3cfe6b14d2e0093a8633224e3c3db401c" },
+    { name = "temporalio", git = "https://github.com/temporalio/sdk-python.git?rev=b2525c340ec4dfeaec94d033c045fe62eed8c04c" },
 ]
 
 [package.metadata.requires-dev]
@@ -198,7 +198,7 @@ requires-dist = [
     { name = "harness", editable = "harness" },
     { name = "prometheus-client", specifier = ">=0.16.0,<0.17" },
     { name = "python-json-logger", specifier = ">=2.0.7,<3" },
-    { name = "temporalio", git = "https://github.com/temporalio/sdk-python.git?rev=d57cfcf3cfe6b14d2e0093a8633224e3c3db401c" },
+    { name = "temporalio", git = "https://github.com/temporalio/sdk-python.git?rev=b2525c340ec4dfeaec94d033c045fe62eed8c04c" },
 ]
 
 [package.metadata.requires-dev]
@@ -262,7 +262,7 @@ wheels = [
 [[package]]
 name = "temporalio"
 version = "1.37.0"
-source = { git = "https://github.com/temporalio/sdk-python.git?rev=d57cfcf3cfe6b14d2e0093a8633224e3c3db401c#d57cfcf3cfe6b14d2e0093a8633224e3c3db401c" }
+source = { git = "https://github.com/temporalio/sdk-python.git?rev=b2525c340ec4dfeaec94d033c045fe62eed8c04c#b2525c340ec4dfeaec94d033c045fe62eed8c04c" }
 dependencies = [
     { name = "nexus-rpc" },
     { name = "protobuf" },

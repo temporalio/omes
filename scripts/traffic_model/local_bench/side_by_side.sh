@@ -1,5 +1,14 @@
 #!/usr/bin/env bash
 # side_by_side.sh [MINUTES=90] [SCALE=0.001] [MAX_MS=600000] [WARM_MIN=30]
+# WORKERS_PER_SOURCE (default 1): workers sharing each source's queue in each arm.
+# OUTAGE_AVAILABILITY (unset = off): per-worker availability, with 2 * WORKERS_PER_SOURCE * (1 - A) < 1.
+# OUTAGE_DOWNTIMES_S (default 30,180,300): comma-separated seconds, sampled uniformly per outage.
+# OUTAGE_MODE (default kill): kill and restart, or stop and resume (SIGSTOP/SIGCONT).
+# OUTAGE_SEED (default 1): both arms use the same schedule, with one worker down at a time.
+# MIN_ATTEMPTS (unset = off): floor on finite activity retry limits in both arms.
+# SPEC_WFT_LEASE (default 0): spec Workflow Task lease in seconds per attempt, 0 = server's 15 min cap.
+# Sets TRAFFICPROFILE_ACTIVITY_COUNTS_DIR per source for 5 s activity_counts-<source>-w<k>.jsonl snapshots.
+# Sets TRAFFICPROFILE_ACTIVITY_TIMES_DIR per source for activity_times-<source>-w<k>.jsonl batches every 5 s.
 set -euo pipefail
 set -m
 
@@ -22,6 +31,29 @@ max_ms=$((10#$max_ms))
 (( mins > warm && mins % 5 == 0 && warm % 5 == 0 )) || usage
 [[ "$scale" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$ ]] || usage
 python3 -c 'import math, sys; x = float(sys.argv[1]); sys.exit(not (math.isfinite(x) and x > 0))' "$scale" || usage
+outage_availability="${OUTAGE_AVAILABILITY:-}"
+outage_downtimes="${OUTAGE_DOWNTIMES_S:-30,180,300}"
+outage_mode="${OUTAGE_MODE:-kill}"
+outage_seed="${OUTAGE_SEED:-1}"
+workers_per_source="${WORKERS_PER_SOURCE:-1}"
+min_attempts="${MIN_ATTEMPTS:-}"
+spec_wft_lease="${SPEC_WFT_LEASE:-0}"
+[[ "$workers_per_source" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "need WORKERS_PER_SOURCE to be a positive integer" >&2; exit 2; }
+[[ -z "$min_attempts" || "$min_attempts" =~ ^[1-9][0-9]*$ ]] || { echo "need MIN_ATTEMPTS to be a positive integer" >&2; exit 2; }
+[[ "$outage_mode" == kill || "$outage_mode" == stop ]] || { echo "need OUTAGE_MODE=kill or stop" >&2; exit 2; }
+python3 -c 'import sys; from datetime import timedelta; seconds = float(sys.argv[1]); timedelta(seconds=seconds); sys.exit(seconds < 0)' \
+  "$spec_wft_lease" 2>/dev/null || { echo "need SPEC_WFT_LEASE to be a nonnegative duration in seconds" >&2; exit 2; }
+if [[ -n "$outage_availability" ]]; then
+  python3 -c '
+import math, sys
+a, n, downtimes = sys.argv[1:]
+a = float(a)
+sys.exit(not (0 < 2 * int(n) * (1 - a) < 1 and all(math.isfinite(d) and d > 0 for d in map(float, downtimes.split(",")))))
+' "$outage_availability" "$workers_per_source" "$outage_downtimes" 2>/dev/null || {
+    echo "need 0 < 2 * WORKERS_PER_SOURCE * (1 - OUTAGE_AVAILABILITY) < 1 and positive finite OUTAGE_DOWNTIMES_S" >&2
+    exit 2
+  }
+fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
@@ -29,6 +61,13 @@ source "$here/arm_env.sh"
 cd "$repo"
 arms=(stock spec)
 sources=(automations-us-prod flora-us-prod)
+instances=()
+for src in "${sources[@]}"; do
+  for (( worker=0; worker<workers_per_source; worker++ )); do
+    instances+=("$src-w$worker")
+  done
+done
+outage_fleet=$(IFS=,; printf '%s' "${instances[*]}")
 local_env=(env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}")
 temporal_cli=("${local_env[@]}" temporal --disable-config-env --disable-config-file --namespace default --color never --command-timeout 15s)
 run_env=("${local_env[@]}" UV_NO_SYNC=1 UV_NO_ENV_FILE=1 PYTHONDONTWRITEBYTECODE=1 OMES_BENCH_LARGE_PROJECT_REQUESTS=1)
@@ -45,6 +84,8 @@ start_hash=
 hash_checked=0
 owner=
 drivers=()
+worker_pids=()
+worker_logs=()
 programs=()
 addresses=()
 queues=()
@@ -86,7 +127,7 @@ leave_critical() {
 
 owned_groups() {
   local candidates pid pgid kind environment cwd
-  local tracked="${drivers[*]} ${snapshots[*]-}"
+  local tracked="${drivers[*]} ${worker_pids[*]-} ${snapshots[*]-}"
   candidates=$(ps -axww -o pid=,pgid=,command= | awk -v tracked="$tracked" -v repo="$repo" '
     BEGIN {
       n = split(tracked, ids, " ")
@@ -133,7 +174,7 @@ stop_runs() {
   signal_runs TERM || return 1
   sleep 15
   signal_runs KILL || return 1
-  for pid in "${drivers[@]}" "${snapshots[@]+"${snapshots[@]}"}"; do
+  for pid in "${drivers[@]}" "${worker_pids[@]+"${worker_pids[@]}"}" "${snapshots[@]+"${snapshots[@]}"}"; do
     wait "$pid" 2>/dev/null || true
   done
   groups=$(owned_groups) || return 1
@@ -143,7 +184,7 @@ stop_runs() {
     [[ -z "$groups" ]] || return 1
   fi
   stopped=1
-  log "Stopped owned drivers and application processes"
+  log "Stopped owned drivers, workers and application processes"
 }
 
 terminate_runs() {
@@ -475,24 +516,49 @@ for (( i=0; i<${#queues[@]}; i++ )); do
   src_index=$((i % ${#sources[@]}))
   directory=${directories[i]}
   program=${programs[i]}
-  settings=(-u TRAFFICPROFILE_WFT_LEASE -u OMES_WORKER_HEARTBEAT_INTERVAL_S)
+  settings=(TRAFFICPROFILE_WFT_SLOTS=8000 OMES_AB_OWNER="$owner"
+    TRAFFICPROFILE_ACTIVITY_COUNTS_DIR="$directory" TRAFFICPROFILE_ACTIVITY_TIMES_DIR="$directory")
   if [[ "$ARM_SPEC" == 1 ]]; then
-    settings=(TRAFFICPROFILE_WFT_LEASE=0 OMES_WORKER_HEARTBEAT_INTERVAL_S=1)
+    settings+=(TRAFFICPROFILE_WFT_LEASE="$spec_wft_lease" OMES_WORKER_HEARTBEAT_INTERVAL_S=1)
   fi
+  if [[ -n "$min_attempts" ]]; then
+    settings+=(TRAFFICPROFILE_MIN_ATTEMPTS="$min_attempts")
+  fi
+  if [[ -n "$outage_availability" ]]; then
+    # Same seed and start in both arms; outages begin after the 120 s startup checks.
+    settings+=(TRAFFICPROFILE_OUTAGE_AVAILABILITY="$outage_availability" TRAFFICPROFILE_OUTAGE_DOWNTIMES_S="$outage_downtimes"
+      TRAFFICPROFILE_OUTAGE_MODE="$outage_mode"
+      TRAFFICPROFILE_OUTAGE_START=$((t0 + 120)) TRAFFICPROFILE_OUTAGE_SEED="$outage_seed"
+      TRAFFICPROFILE_OUTAGE_INSTANCES="$outage_fleet")
+  fi
+  worker_options=(--language python --app trafficprofile --run-id "${queues[i]#omes-}"
+    --server-address "${addresses[i]}" --dir-name "$program"
+    --worker-max-concurrent-activities 1000 --worker-max-concurrent-workflow-pollers 5 --worker-max-concurrent-activity-pollers 5)
   critical=1
-  "${run_env[@]}" TRAFFICPROFILE_WFT_SLOTS=8000 OMES_AB_OWNER="$owner" env "${settings[@]}" \
-    "$bin" run-scenario-with-worker --scenario project --language python --app trafficprofile \
-    --run-id "${queues[i]#omes-}" --max-iterations-per-second "${rates[src_index]}" --max-concurrent "${concurrency[src_index]}" \
+  "${run_env[@]}" "${settings[@]}" TRAFFICPROFILE_OUTAGE_INSTANCE="${sources[src_index]}-w0" \
+    "$bin" run-scenario-with-worker "${worker_options[@]}" --scenario project \
+    --max-iterations-per-second "${rates[src_index]}" --max-concurrent "${concurrency[src_index]}" \
     --duration "${mins}m" --timeout "$((mins + 10))m" --continue-on-iteration-failure \
-    --prom-listen-address "127.0.0.1:$((ARM_PROM_BASE + 2 * src_index))" --server-address "${addresses[i]}" \
-    --dir-name "$program" --option "prebuilt-project-dir=$repo/workers/python/$program" \
-    --worker-max-concurrent-activities 100 --worker-max-concurrent-workflow-pollers 5 --worker-max-concurrent-activity-pollers 5 \
+    --prom-listen-address "127.0.0.1:$((ARM_PROM_BASE + 2 * src_index))" \
+    --option "prebuilt-project-dir=$repo/workers/python/$program" \
     --option language=python --option project-name=trafficprofile --option "project-config-file=$directory/config.json" \
     > "$directory/omes.log" 2>&1 &
   drivers+=("$!")
   leave_critical
+  for (( worker=1; worker<workers_per_source; worker++ )); do
+    worker_log="$directory/worker-w$worker.log"
+    critical=1
+    # The project config belongs to the driver. Worker-only processes need the same program and queue.
+    "${run_env[@]}" "${settings[@]}" TRAFFICPROFILE_OUTAGE_INSTANCE="${sources[src_index]}-w$worker" \
+      "$bin" run-worker "${worker_options[@]}" > "$worker_log" 2>&1 &
+    worker_pids+=("$!")
+    worker_logs+=("$worker_log")
+    leave_critical
+  done
 done
-log "T0=$t0, launched ${queues[*]}"
+log "T0=$t0, launched ${queues[*]} with WORKERS_PER_SOURCE=$workers_per_source MIN_ATTEMPTS=${min_attempts:-unset} SPEC_WFT_LEASE=$spec_wft_lease"
+[[ -z "$outage_availability" ]] ||
+  log "Worker outages from $((t0 + 120)): availability $outage_availability per worker, downtimes_s=$outage_downtimes mode=$outage_mode seed=$outage_seed fleet=$outage_fleet"
 log "Dashboard: http://localhost:3100/d/trafficprofile-ab?from=$((t0 * 1000))&to=$(((t0 + mins * 60) * 1000))"
 
 start_snapshot() {
@@ -523,7 +589,7 @@ finish_snapshot() {
   fi
 }
 
-check_drivers() {
+check_processes() {
   local i code phase=${1:-running}
   for (( i=0; i<${#drivers[@]}; i++ )); do
     if ! kill -0 "${drivers[i]}" 2>/dev/null; then
@@ -535,49 +601,72 @@ check_drivers() {
       fail "${queues[i]} driver exited early (status $code), see ${directories[i]}/omes.log"
     fi
   done
+  for (( i=0; i<${#worker_pids[@]}; i++ )); do
+    if ! kill -0 "${worker_pids[i]}" 2>/dev/null; then
+      code=0
+      wait "${worker_pids[i]}" || code=$?
+      fail "worker exited early (status $code), see ${worker_logs[i]}"
+    fi
+  done
 }
 
 check_workers() {
-  python3 - "$out" "${directories[@]}" <<'PY'
+  python3 - "$out" "$workers_per_source" "$spec_wft_lease" "${directories[@]}" <<'PY'
 import difflib
 import json
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 out = Path(sys.argv[1])
-directories = list(map(Path, sys.argv[2:]))
+workers = int(sys.argv[2])
+lease_seconds = float(sys.argv[3])
+lease = timedelta(seconds=lease_seconds).total_seconds() if lease_seconds > 0 else None
+directories = list(map(Path, sys.argv[4:]))
 prefix = "trafficprofile worker config: "
 configs = {}
 for directory in directories:
-    with (directory / "omes.log").open(errors="replace") as log:
-        for line in log:
-            if not line.startswith(prefix) or not line.endswith("\n"):
-                continue
-            config = json.loads(line[len(prefix):])
-            if directory in configs:
-                sys.exit(f"{directory}: multiple worker configurations")
-            (directory / "worker_config.json").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
-            configs[directory] = config
-if len(configs) != len(directories):
+    for worker in range(workers):
+        stem = "omes" if worker == 0 else f"worker-w{worker}"
+        log_path = directory / f"{stem}.log"
+        if not log_path.exists():
+            continue
+        key = (directory, worker)
+        with log_path.open(errors="replace") as log:
+            for line in log:
+                if not line.startswith(prefix) or not line.endswith("\n"):
+                    continue
+                config = json.loads(line[len(prefix):])
+                if key in configs:
+                    sys.exit(f"{log_path}: multiple worker configurations")
+                suffix = "" if worker == 0 else f"-w{worker}"
+                (directory / f"worker_config{suffix}.json").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
+                configs[key] = config
+if len(configs) != len(directories) * workers:
     sys.exit(2)
 
 stock_keys = set(json.loads((out / "stock/sdk-worker-keys.json").read_text()))
 spec_keys = set(json.loads((out / "spec/sdk-worker-keys.json").read_text()))
 expected = {
     "max_concurrent_workflow_tasks": 8000, "max_cached_workflows": 8000,
-    "max_concurrent_activities": 100,
+    "max_concurrent_activities": 1000,
     "max_concurrent_workflow_task_polls": 5, "max_concurrent_activity_task_polls": 5,
 }
-for stock_dir, spec_dir in zip(directories[:2], directories[2:]):
-    stock, spec = (configs[d].copy() for d in (stock_dir, spec_dir))
+arm_size = len(directories) // 2
+pairs = zip(directories[:arm_size], directories[arm_size:])
+for stock_dir, spec_dir, worker in ((s, p, w) for s, p in pairs for w in range(workers)):
+    instance = f"{stock_dir.name}-w{worker}"
+    stock, spec = (configs[d, worker].copy() for d in (stock_dir, spec_dir))
     for directory, config, keys in ((stock_dir, stock, stock_keys), (spec_dir, spec, spec_keys)):
         queue = "omes-" + (directory / "run_id").read_text().strip()
         if config.pop("task_queue", None) != queue:
-            sys.exit(f"{directory}: worker started on the wrong task queue, expected {queue}")
+            sys.exit(f"{directory}: w{worker} started on the wrong task queue, expected {queue}")
         if config.keys() - keys:
-            sys.exit(f"{directory}: unexpected worker keys {sorted(config.keys() - keys)}")
-    if spec.get("use_workflow_task_lease") is not True or spec.get("max_workflow_task_lease_duration", False) is not None:
-        sys.exit(f"{spec_dir}: expected Workflow Task leasing at the server cap")
+            sys.exit(f"{directory}: w{worker} has unexpected worker keys {sorted(config.keys() - keys)}")
+    if (spec.get("use_workflow_task_lease") is not True
+            or "max_workflow_task_lease_duration" not in spec
+            or spec["max_workflow_task_lease_duration"] != lease):
+        sys.exit(f"{spec_dir}: w{worker} expected Workflow Task lease {lease!r}")
     allowed = sorted(spec.keys() & (spec_keys - stock_keys))
     for key in allowed:
         spec.pop(key)
@@ -587,13 +676,14 @@ for stock_dir, spec_dir in zip(directories[:2], directories[2:]):
         sys.exit(1)
     for key, value in expected.items():
         if stock.get(key) != value:
-            sys.exit(f"{stock_dir.name}: expected worker {key}={value!r}, got {stock.get(key)!r} in both arms")
-    print(f"{stock_dir.name}: worker configs match; allowed differences: task_queue, {', '.join(allowed)}")
+            sys.exit(f"{instance}: expected worker {key}={value!r}, got {stock.get(key)!r} in both arms")
+    print(f"{instance}: worker configs match; allowed differences: task_queue, {', '.join(allowed)}")
 PY
 }
 
 record_rss() {
   local timestamp=$1 processes i arm prefix mib
+  # Sum the Python worker processes sharing each queue, including their supervisors when enabled.
   processes=$(ps -axww -o rss=,command=)
   for (( i=0; i<${#queues[@]}; i++ )); do
     arm=${arms[i / ${#sources[@]}]}
@@ -620,7 +710,7 @@ while :; do
   now=$(date +%s)
   (( now <= t0 + 120 )) || fail "startup timed out (worker configs ready: $worker_ready); check omes logs and Prometheus targets"
   sample_if_due
-  check_drivers
+  check_processes
   if (( ! worker_ready )); then
     if check_workers; then
       worker_ready=1
@@ -630,7 +720,7 @@ while :; do
     fi
   fi
   if (( worker_ready )) && prom_ready omes "$stock_prom" "$spec_prom"; then
-    log "Worker configuration and all four Prometheus omes scrape checks passed"
+    log "All worker configurations and four Prometheus driver scrape checks passed"
     break
   fi
   sleep 2
@@ -642,7 +732,7 @@ for (( k=1; k<=mins / 5; k++ )); do
   while :; do
     now=$(date +%s)
     sample_if_due
-    check_drivers
+    check_processes
     (( now < deadline )) || break
     delay=$((deadline - now))
     (( delay <= 5 )) || delay=5
@@ -653,7 +743,7 @@ for (( k=1; k<=mins / 5; k++ )); do
   finish_snapshot "$label"
 done
 
-check_drivers finished
+check_processes finished
 stop_runs || fail "could not stop owned processes"
 check_final_hash || fail "dynamic config changed or could not be read"
 summary_failed=0

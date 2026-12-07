@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/temporalio/features/sdkbuild"
@@ -137,6 +138,9 @@ func main() {
 }
 
 func (b *Builder) buildPython(ctx context.Context, baseDir string) (sdkbuild.Program, error) {
+	if prog, err := b.buildPinnedPython(ctx, baseDir); prog != nil || err != nil {
+		return prog, err
+	}
 	// If version not provided, try to read it from pyproject.toml
 	version := b.SdkOptions.Version
 	if version == "" {
@@ -166,6 +170,58 @@ func (b *Builder) buildPython(ctx context.Context, baseDir string) (sdkbuild.Pro
 		return nil, fmt.Errorf("failed preparing: %w", err)
 	}
 	return prog, nil
+}
+
+var (
+	pythonRequiresRe  = regexp.MustCompile(`(?m)^requires-python\s*=\s*"([^"]+)"`)
+	pythonSDKSourceRe = regexp.MustCompile(`(?m)^temporalio\s*=\s*\{`)
+)
+
+// pinnedPythonProject returns a program pyproject.toml when the base project pins temporalio
+// through a [tool.uv.sources] entry (an unreleased SDK), or "" when it does not.
+func pinnedPythonProject(baseProject, dirName string) string {
+	requires := pythonRequiresRe.FindStringSubmatch(baseProject)
+	if requires == nil || !pythonSDKSourceRe.MatchString(baseProject) {
+		return ""
+	}
+	return fmt.Sprintf(`[project]
+name = "python-program-%s"
+version = "0.1.0"
+requires-python = %q
+dependencies = ["omes"]
+
+[tool.uv.sources]
+omes = { path = "../", editable = true }
+`, dirName, requires[1])
+}
+
+// buildPinnedPython builds the program on the base project's own Python range and SDK source.
+// The generic program requires Python ~=3.10 and a PyPI temporalio release, so it cannot install
+// a base project pinned to an SDK branch. uv honors the base project's sources through the path
+// dependency. Returns nil, nil when the base project does not pin the SDK.
+func (b *Builder) buildPinnedPython(ctx context.Context, baseDir string) (sdkbuild.Program, error) {
+	base, err := os.ReadFile(filepath.Join(baseDir, "pyproject.toml"))
+	if err != nil {
+		return nil, fmt.Errorf("failed reading pyproject.toml: %w", err)
+	}
+	project := pinnedPythonProject(string(base), b.DirName)
+	if project == "" {
+		return nil, nil
+	}
+	if b.SdkOptions.Version != "" {
+		b.Logger.Warnf("Ignoring Python SDK version %v: %v pins temporalio through a uv source", b.SdkOptions.Version, baseDir)
+	}
+	dir := filepath.Join(baseDir, b.DirName)
+	if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte(project), 0644); err != nil {
+		return nil, fmt.Errorf("failed writing pyproject.toml: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, "uv", "sync")
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = b.stdout, b.stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("failed installing: %w", err)
+	}
+	return sdkbuild.PythonProgramFromDir(dir)
 }
 
 func (b *Builder) buildJava(ctx context.Context, baseDir string) (sdkbuild.Program, error) {
