@@ -138,8 +138,8 @@ type tpsConfig struct {
 	IncludeStandaloneActivity                           bool
 	IncludeStandaloneActivityOperatorCommands           bool
 	StandaloneActivityOperator                          independentLoadConfig
-	IncludeNexusWorkerCallbacks               bool
-	NexusWorkerCallbacks                      independentLoadConfig
+	IncludeNexusWorkerCallbacks                         bool
+	NexusWorkerCallbacks                                independentLoadConfig
 	IncludeNexusStandaloneActivity                      bool
 	IncludeNexusWorkflowActions                         bool
 	Payload                                             *loadgen.PayloadConfig

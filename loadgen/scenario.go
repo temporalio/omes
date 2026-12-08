@@ -410,7 +410,8 @@ type Run struct {
 	// retried. If the iteration then succeeds, they are reported as a recovery.
 	failedAttemptIDs []string
 	// lastAttemptErr is the error of the most recent failed attempt.
-	lastAttemptErr error
+	lastAttemptErr    error
+	attemptWorkflowID string
 
 	kitchenSinkExecution *kitchenSinkExecution
 }
@@ -574,6 +575,7 @@ func (r *Run) executeKitchenSinkWorkflow(ctx context.Context, options *KitchenSi
 	cancelCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	r.attemptWorkflowID = executor.WorkflowOptions.ID
 	startErr := executor.Start(ctx, options.Params.WithStartAction)
 	if startErr != nil {
 		return fmt.Errorf("failed to start kitchen sink workflow: %w", startErr)
@@ -602,6 +604,10 @@ func (r *Run) executeKitchenSinkWorkflow(ctx context.Context, options *KitchenSi
 		return fmt.Errorf("kitchen sink client actions failed: %w", *clientActionsErr)
 	}
 	if executeErr != nil {
+		var closedFailure *temporal.WorkflowExecutionError
+		if executor.RecoverOriginalStart && errors.As(executeErr, &closedFailure) {
+			r.kitchenSinkExecution = nil
+		}
 		return fmt.Errorf("failed to execute kitchen sink workflow: %w", executeErr)
 	}
 	return nil

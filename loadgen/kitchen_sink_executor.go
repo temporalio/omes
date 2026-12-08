@@ -11,7 +11,7 @@ import (
 type KitchenSinkExecutor struct {
 	TestInput *kitchensink.TestInput
 
-	// RecoverOriginalStart retains the iteration request and acknowledged execution across retries.
+	// RecoverOriginalStart reuses the start request until the execution closes.
 	RecoverOriginalStart bool
 
 	// Called once on start
@@ -41,7 +41,6 @@ func (k KitchenSinkExecutor) Run(ctx context.Context, info ScenarioInfo) error {
 				}
 				return run.ExecuteKitchenSinkWorkflow(ctx, &options)
 			}
-			// Retries reuse the first attempt's request instead of constructing a new one.
 			if run.kitchenSinkExecution == nil {
 				options, err := k.iterationOptions(ctx, run)
 				if err != nil {
