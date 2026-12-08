@@ -1,0 +1,51 @@
+{
+  "_doc": [
+    "CPU buckets for Temporal server CPU profiles (step 6.1). Read by window.py.",
+    "A sample's stack is its function names, leaf first, one per line (inlined frames included), as `go tool pprof -raw` prints them.",
+    "rules are tried in order; the first rule whose pattern (Python re.search) matches anywhere in the stack assigns the sample's bucket. No match: fallback.",
+    "Order: GC first (GC work is charged to GC wherever it runs), then operation buckets (an operation's own persistence, serialization and RPC work stays with it), then generic buckets for stacks with no operation frame.",
+    "denominators maps each bucket to the queries.json queries whose summed value is its operation count over the window, or null when the bucket has no single operation."
+  ],
+  "rules": [
+    {"bucket": "gc", "pattern": "(?m)^runtime\\.(gcBgMarkWorker|gcDrain|gcAssistAlloc|gcStart|gcMarkDone|gcMarkTermination|bgsweep|bgscavenge|sweepone|deductSweepCredit|markroot)"},
+    {"bucket": "timer_queue", "pattern": "\\(\\*timerQueue(Active|Standby)TaskExecutor\\)|timerQueueTaskExecutorBase|\\(\\*sqlExecutionStore\\)\\.(getTimerTasks|rangeCompleteTimerTasks|completeTimerTask)"},
+    {"bucket": "transfer_queue", "pattern": "\\(\\*transferQueue(Active|Standby)TaskExecutor\\)|transferQueueTaskExecutorBase|\\(\\*sqlExecutionStore\\)\\.(getTransferTasks|rangeCompleteTransferTasks|completeTransferTask)"},
+    {"bucket": "history_queue_other", "pattern": "\\(\\*(visibilityQueueTaskExecutor|outboundQueue(Active|Standby)TaskExecutor|archivalQueueTaskExecutor)\\)|\\(\\*sqlExecutionStore\\)\\.(getVisibilityTasks|rangeCompleteVisibilityTasks|completeVisibilityTask|getReplicationTasks|rangeCompleteReplicationTasks|completeReplicationTask|getHistoryImmediateTasks|getHistoryScheduledTasks|rangeCompleteHistoryImmediateTasks|rangeCompleteHistoryScheduledTasks|completeHistoryImmediateTask|completeHistoryScheduledTask)|[Ss]peculativeWorkflowTaskTimeoutQueue|service/history/replication\\."},
+    {"bucket": "history_workflow_task_completed", "pattern": "_HistoryService_RespondWorkflowTask(Completed|Failed)_Handler|\\(\\*historyEngineImpl\\)\\.RespondWorkflowTask(Completed|Failed)|service/history/api/respondworkflowtask(completed|failed)\\."},
+    {"bucket": "history_workflow_task_started", "pattern": "_HistoryService_RecordWorkflowTaskStarted_Handler|\\(\\*historyEngineImpl\\)\\.RecordWorkflowTaskStarted|service/history/api/recordworkflowtaskstarted\\."},
+    {"bucket": "history_activity_task", "pattern": "_HistoryService_(RecordActivityTask\\w+|RespondActivityTask\\w+)_Handler|\\(\\*historyEngineImpl\\)\\.(RecordActivityTask\\w+|RespondActivityTask\\w+)|service/history/api/(recordactivitytask\\w+|respondactivitytask\\w+)\\."},
+    {"bucket": "history_start_signal", "pattern": "_HistoryService_(StartWorkflowExecution|SignalWorkflowExecution|SignalWithStartWorkflowExecution)_Handler|\\(\\*historyEngineImpl\\)\\.(StartWorkflowExecution|SignalWorkflowExecution|SignalWithStartWorkflowExecution)|service/history/api/(startworkflow|signalworkflow|signalwithstartworkflow)\\."},
+    {"bucket": "matching", "pattern": "go\\.temporal\\.io/server/service/matching[./]|_MatchingService_"},
+    {"bucket": "frontend", "pattern": "go\\.temporal\\.io/server/service/frontend[./]|_WorkflowService_|_OperatorService_|_AdminService_"},
+    {"bucket": "history_queue_shared", "pattern": "go\\.temporal\\.io/server/service/history/queues\\.|go\\.temporal\\.io/server/common/tasks\\."},
+    {"bucket": "history_other", "pattern": "go\\.temporal\\.io/server/service/history[./]|_HistoryService_"},
+    {"bucket": "persistence", "pattern": "(?m)go\\.temporal\\.io/server/common/persistence|^database/sql\\.|github\\.com/lib/pq|github\\.com/jackc/|github\\.com/jmoiron/sqlx"},
+    {"bucket": "membership", "pattern": "github\\.com/temporalio/(ringpop-go|tchannel-go)"},
+    {"bucket": "telemetry_export", "pattern": "(?m)github\\.com/prometheus/|github\\.com/uber-go/tally|go\\.opentelemetry\\.io/|^runtime/pprof\\.|^net/http/pprof\\."},
+    {"bucket": "serialization", "pattern": "(?m)google\\.golang\\.org/protobuf/|github\\.com/gogo/protobuf|^encoding/json\\.|go\\.temporal\\.io/server/common/codec|go\\.temporal\\.io/server/common/persistence/serialization|\\.(Marshal|Unmarshal)(VT)?$|^compress/|golang/snappy|klauspost/compress"},
+    {"bucket": "rpc_transport", "pattern": "(?m)google\\.golang\\.org/grpc|golang\\.org/x/net/http2|^net\\.|^net/http\\.|^internal/poll\\.|^crypto/tls\\."},
+    {"bucket": "runtime", "pattern": "\\A(?:(?:runtime|syscall|internal/[\\w/]+|sync|sync/atomic|_)[.(][^\\n]*(?:\\n|\\Z))+\\Z"}
+  ],
+  "fallback": "other",
+  "denominators": {
+    "gc": null,
+    "timer_queue": ["ops_timer_tasks"],
+    "transfer_queue": ["ops_transfer_tasks"],
+    "history_queue_other": ["ops_other_queue_tasks"],
+    "history_workflow_task_completed": ["ops_workflow_task_completed"],
+    "history_workflow_task_started": ["ops_workflow_task_started"],
+    "history_activity_task": ["ops_activity_task"],
+    "history_start_signal": ["ops_start_signal"],
+    "matching": ["ops_matching_dispatch"],
+    "frontend": ["ops_frontend_requests"],
+    "history_queue_shared": ["ops_history_tasks"],
+    "history_other": null,
+    "persistence": ["ops_persistence_requests"],
+    "membership": null,
+    "telemetry_export": null,
+    "serialization": null,
+    "rpc_transport": null,
+    "runtime": null,
+    "other": null
+  }
+}

@@ -1,0 +1,22 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+scrape_configs:
+  - job_name: temporal-server
+    static_configs:
+      - targets: ["host.docker.internal:8400"]
+        labels: {arm: stock}
+      - targets: ["host.docker.internal:8500"]
+        labels: {arm: spec}
+  - job_name: procstat
+    static_configs:
+      - targets: ["host.docker.internal:9495"]
+        labels: {arm: stock}
+      - targets: ["host.docker.internal:9595"]
+        labels: {arm: spec}
+  - job_name: omes
+    static_configs:
+      - targets: ["host.docker.internal:9491", "host.docker.internal:9493"]
+        labels: {arm: stock}
+      - targets: ["host.docker.internal:9591", "host.docker.internal:9593"]
+        labels: {arm: spec}

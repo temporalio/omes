@@ -26,7 +26,6 @@ class KitchenSinkNexusServiceHandler:
     @nexus.temporal_operation
     async def execute(
         self,
-        ctx: nexus.TemporalStartOperationContext,
         client: nexus.TemporalNexusClient,
         input: NexusOperationRequest,
     ) -> nexus.TemporalOperationResult[temporalio.common.RawValue]:
@@ -55,7 +54,7 @@ class KitchenSinkNexusServiceHandler:
                 return await client.start_workflow(
                     KitchenSinkWorkflow.run,
                     workflow_input,
-                    id=workflow_action.workflow_id or ctx.request_id,
+                    id=workflow_action.workflow_id or nexus.info().request_id or "",
                     task_queue=start.task_queue or None,
                     id_conflict_policy=policy,
                     execution_timeout=timedelta(minutes=60),

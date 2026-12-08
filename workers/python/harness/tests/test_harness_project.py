@@ -1,12 +1,26 @@
 from __future__ import annotations
 
+import asyncio
+import os
 import unittest
-from unittest.mock import AsyncMock, create_autospec, patch
+from contextlib import suppress
+from unittest.mock import ANY, AsyncMock, create_autospec, patch
 
 import grpc  # type: ignore[import]
 from grpc import aio as grpc_aio
 from temporalio import workflow
+from temporalio.api.workflowservice.v1 import (
+    SignalWithStartWorkflowExecutionResponse,
+    StartWorkflowExecutionResponse,
+)
 from temporalio.client import Client
+from temporalio.common import (
+    SearchAttributeKey,
+    SearchAttributePair,
+    TypedSearchAttributes,
+)
+from temporalio.converter import decode_typed_search_attributes
+from temporalio.service import ConnectConfig, RPCError, RPCStatusCode, ServiceClient
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -83,6 +97,82 @@ def make_execute_request(
 
 
 class HarnessProjectTests(unittest.IsolatedAsyncioTestCase):
+    async def test_project_server_large_init_requires_benchmark_opt_in(self) -> None:
+        env_key = "OMES_BENCH_LARGE_PROJECT_REQUESTS"
+        create_server = grpc_aio.server
+        connect_options = api_pb2.ConnectOptions(
+            namespace="default", server_address="127.0.0.1:1"
+        )
+        mib = 1024 * 1024
+        for opt_in, payload_bytes, accepted in (
+            (False, 5 * mib, False),
+            (True, 16 * mib - 256, True),
+            (True, 16 * mib, False),
+        ):
+            with (
+                self.subTest(opt_in=opt_in, payload_bytes=payload_bytes),
+                patch.dict(os.environ),
+            ):
+                if opt_in:
+                    os.environ[env_key] = "1"
+                else:
+                    os.environ.pop(env_key, None)
+
+                port = asyncio.get_running_loop().create_future()
+
+                def server_with_test_port(**kwargs):
+                    server = create_server(**kwargs)
+                    add_insecure_port = server.add_insecure_port
+
+                    def bind_loopback(_):
+                        assigned_port = add_insecure_port("127.0.0.1:0")
+                        port.set_result(assigned_port)
+                        return assigned_port
+
+                    server.add_insecure_port = bind_loopback
+                    return server
+
+                config_json = b'"' + b"x" * payload_bytes + b'"'
+                request = make_init_request(
+                    connect_options=connect_options, config_json=config_json
+                )
+                client_factory = AsyncMock(return_value=make_client())
+                init_handler = AsyncMock()
+                handlers = project.ProjectHandlers(
+                    execute=AsyncMock(), init=init_handler
+                )
+                with patch.object(
+                    grpc_aio, "server", side_effect=server_with_test_port
+                ):
+                    serving = asyncio.create_task(
+                        project._serve(handlers, client_factory, 0)
+                    )
+                    try:
+                        test_port = await asyncio.wait_for(port, timeout=5)
+                        async with grpc_aio.insecure_channel(
+                            f"127.0.0.1:{test_port}"
+                        ) as channel:
+                            stub = api_pb2_grpc.ProjectServiceStub(channel)
+                            call = stub.Init(request, timeout=5, wait_for_ready=True)
+                            if accepted:
+                                await call
+                                init_handler.assert_awaited_once()
+                                assert init_handler.await_args is not None
+                                _, init_context = init_handler.await_args.args
+                                self.assertEqual(init_context.config_json, config_json)
+                            else:
+                                with self.assertRaises(grpc_aio.AioRpcError) as error:
+                                    await call
+                                self.assertEqual(
+                                    error.exception.code(),
+                                    grpc.StatusCode.RESOURCE_EXHAUSTED,
+                                )
+                                init_handler.assert_not_awaited()
+                    finally:
+                        serving.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await serving
+
     async def test_project_server_executes_workflow_against_real_temporal_server(
         self,
     ) -> None:
@@ -220,6 +310,7 @@ class HarnessProjectTests(unittest.IsolatedAsyncioTestCase):
             tls_key_path="/tmp/key.pem",
             tls_server_name="server.local",
             disable_host_verification=True,
+            interceptors=(ANY,),
         )
         client_factory.assert_awaited_once_with(config)
         init_handler.assert_awaited_once()
@@ -334,3 +425,113 @@ class HarnessProjectTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(error.exception.status_code, grpc.StatusCode.INTERNAL)
         self.assertEqual(error.exception.details, "execute handler failed: bad execute")
+
+
+class ExecutionIDTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.execution_id_key = SearchAttributeKey.for_keyword("OmesExecutionID")
+        self.other_key = SearchAttributeKey.for_keyword("Other")
+        self.attributes = TypedSearchAttributes(
+            [SearchAttributePair(self.other_key, "other")]
+        )
+        self.service = await ServiceClient.connect(
+            ConnectConfig(target_host="localhost:7233", lazy=True)
+        )
+
+        async def capture_client(client: Client, _: project.ProjectInitContext) -> None:
+            self.client = client
+
+        server = project.ProjectServiceServer(
+            project.ProjectHandlers(execute=AsyncMock(), init=capture_client),
+            default_client_factory,
+        )
+        with patch.object(ServiceClient, "connect", return_value=self.service):
+            await server.Init(
+                make_init_request(
+                    connect_options=api_pb2.ConnectOptions(
+                        namespace="default", server_address="localhost:7233"
+                    )
+                ),
+                make_servicer_context(),
+            )
+
+    async def test_start_merges_typed_search_attributes(self) -> None:
+        with patch.object(
+            self.service.workflow_service,
+            "start_workflow_execution",
+            new=AsyncMock(return_value=StartWorkflowExecutionResponse(run_id="run")),
+        ) as rpc:
+            await self.client.start_workflow(
+                "Echo",
+                id="workflow",
+                task_queue="queue",
+                search_attributes=self.attributes,
+            )
+
+        (request,) = rpc.call_args.args
+        attributes = decode_typed_search_attributes(request.search_attributes)
+        self.assertEqual(attributes.get(self.execution_id_key), "exec-id")
+        self.assertEqual(attributes[self.other_key], "other")
+        self.assertNotIn(self.execution_id_key, self.attributes)
+
+    async def test_rejected_attribute_retries_once_and_disables_tagging(self) -> None:
+        rejection = RPCError(
+            "Namespace default has no mapping defined for search attribute OmesExecutionID",
+            RPCStatusCode.INVALID_ARGUMENT,
+            b"",
+        )
+        with patch.object(
+            self.service.workflow_service,
+            "start_workflow_execution",
+            new=AsyncMock(
+                side_effect=[
+                    rejection,
+                    StartWorkflowExecutionResponse(run_id="first"),
+                    StartWorkflowExecutionResponse(run_id="second"),
+                ]
+            ),
+        ) as rpc, self.assertLogs("harness", level="WARNING") as logs:
+            for workflow_id in ("first", "second"):
+                await self.client.start_workflow(
+                    "Echo",
+                    id=workflow_id,
+                    task_queue="queue",
+                    search_attributes=self.attributes,
+                )
+
+        requests = [call.args[0] for call in rpc.call_args_list]
+        self.assertEqual(
+            [req.workflow_id for req in requests], ["first", "first", "second"]
+        )
+        self.assertEqual(
+            [decode_typed_search_attributes(req.search_attributes) for req in requests],
+            [
+                TypedSearchAttributes(
+                    [
+                        SearchAttributePair(self.other_key, "other"),
+                        SearchAttributePair(self.execution_id_key, "exec-id"),
+                    ]
+                ),
+                self.attributes,
+                self.attributes,
+            ],
+        )
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("OmesExecutionID", logs.output[0])
+
+    async def test_signal_with_start_is_tagged(self) -> None:
+        with patch.object(
+            self.service.workflow_service,
+            "signal_with_start_workflow_execution",
+            new=AsyncMock(
+                return_value=SignalWithStartWorkflowExecutionResponse(run_id="run")
+            ),
+        ) as rpc:
+            await self.client.start_workflow(
+                "Echo", id="workflow", task_queue="queue", start_signal="wake"
+            )
+
+        (request,) = rpc.call_args.args
+        self.assertEqual(request.signal_name, "wake")
+        attributes = decode_typed_search_attributes(request.search_attributes)
+        self.assertEqual(attributes.get(self.execution_id_key), "exec-id")

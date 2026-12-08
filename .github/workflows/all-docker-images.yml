@@ -83,7 +83,8 @@ jobs:
 
   build-python-docker-images:
     if: inputs.py-version
-    uses: ./.github/workflows/docker-images.yml
+    # Native runner per arch: an SDK pinned to a git source compiles its Rust core in the image.
+    uses: ./.github/workflows/rust-docker-images.yml
     secrets: inherit
     with:
       lang: python

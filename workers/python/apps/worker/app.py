@@ -14,10 +14,11 @@ from activities import (
 )
 from harness import App, WorkerContext, default_client_factory
 from kitchen_sink import KitchenSinkWorkflow
-from nexus_service import KitchenSinkNexusServiceHandler
 
 
 def build_worker(client: Client, context: WorkerContext) -> Worker:
+    from nexus_service import KitchenSinkNexusServiceHandler
+
     return Worker(
         client,
         task_queue=context.task_queue,

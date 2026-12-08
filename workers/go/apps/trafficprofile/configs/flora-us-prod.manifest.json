@@ -1,0 +1,6 @@
+{"source": "flora-us-prod", "window_seconds": 604800, "rows": [
+  {"type": "OrbitVmOnDemandWorkflow", "runs": 38650000, "activities": 3780000000, "actions": 8020000000, "activities_per_completed_run": 97.93, "per_potential_start": {"activity": 93.61, "child_wf": 0.0, "nexus": 0.0, "signal": 0.0, "signal_with_start": 0.0, "timer": 81.37}},
+  {"type": "FloraWorkspaceSnapshotWorkflow", "runs": 588910000, "activities": 1110000000, "actions": 2660000000, "activities_per_completed_run": 1.88, "per_potential_start": {"activity": 1.68, "child_wf": 0.0, "nexus": 0.0, "signal": 0.0, "signal_with_start": 0.19, "timer": 1.28}},
+  {"type": "FloraWorkspaceSetupWorkflow", "runs": 542080000, "activities": 542070000, "actions": 1110000000, "activities_per_completed_run": 1.0, "per_potential_start": {"activity": 1.0, "child_wf": 0.0, "nexus": 0.0, "signal": 0.0, "signal_with_start": 0.0, "timer": 0.0}},
+  {"type": "OrbitRootRecoveryWorkflow", "runs": 443390000, "activities": 443390000, "actions": 932860000, "activities_per_completed_run": 1.0, "per_potential_start": {"activity": 1.0, "child_wf": 0.0, "nexus": 0.0, "signal": 0.0, "signal_with_start": 0.0, "timer": 0.0}}
+]}

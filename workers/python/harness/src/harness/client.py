@@ -2,10 +2,24 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
+from datetime import timedelta
+from typing import Any
 
-from temporalio.client import Client
+from temporalio.client import (
+    Client,
+    Interceptor,
+    OutboundInterceptor,
+    StartWorkflowInput,
+    WorkflowHandle,
+)
+from temporalio.common import (
+    SearchAttributeKey,
+    SearchAttributePair,
+    SearchAttributes,
+    TypedSearchAttributes,
+)
 from temporalio.runtime import (
     LoggingConfig,
     PrometheusConfig,
@@ -13,7 +27,68 @@ from temporalio.runtime import (
     TelemetryConfig,
     TelemetryFilter,
 )
-from temporalio.service import TLSConfig
+from temporalio.service import RPCError, RPCStatusCode, TLSConfig
+
+_EXECUTION_ID_KEY = SearchAttributeKey.for_keyword("OmesExecutionID")
+
+
+class ExecutionIDInterceptor(Interceptor):
+    def __init__(self, execution_id: str, logger: logging.Logger) -> None:
+        self._execution_id = execution_id
+        self._logger = logger
+
+    def intercept_client(self, next: OutboundInterceptor) -> OutboundInterceptor:
+        return _ExecutionIDOutbound(next, self._execution_id, self._logger)
+
+
+class _ExecutionIDOutbound(OutboundInterceptor):
+    def __init__(
+        self, next: OutboundInterceptor, execution_id: str, logger: logging.Logger
+    ) -> None:
+        super().__init__(next)
+        self._execution_id = execution_id
+        self._logger = logger
+        self._disabled = False
+
+    async def start_workflow(
+        self, input: StartWorkflowInput
+    ) -> WorkflowHandle[Any, Any]:
+        if self._disabled:
+            return await self.next.start_workflow(input)
+
+        attributes = input.search_attributes
+        tagged: TypedSearchAttributes | SearchAttributes
+        if attributes is None or isinstance(attributes, TypedSearchAttributes):
+            typed = attributes or TypedSearchAttributes.empty
+            if _EXECUTION_ID_KEY in typed:
+                return await self.next.start_workflow(input)
+            tagged = typed.updated(
+                SearchAttributePair(_EXECUTION_ID_KEY, self._execution_id)
+            )
+        else:
+            if _EXECUTION_ID_KEY.name in attributes:
+                return await self.next.start_workflow(input)
+            tagged = {**attributes, _EXECUTION_ID_KEY.name: [self._execution_id]}
+
+        try:
+            return await self.next.start_workflow(
+                replace(input, search_attributes=tagged)
+            )
+        except RPCError as error:
+            if (
+                error.status != RPCStatusCode.INVALID_ARGUMENT
+                or _EXECUTION_ID_KEY.name not in error.message
+            ):
+                raise
+            if not self._disabled:
+                self._disabled = True
+                self._logger.warning(
+                    "Namespace rejected search attribute %s; starting workflows without it: %s",
+                    _EXECUTION_ID_KEY.name,
+                    error,
+                )
+            # The server rejected the tagged request before starting the workflow.
+            return await self.next.start_workflow(input)
 
 
 def _build_tls_config(
@@ -67,7 +142,16 @@ def _build_runtime(prom_listen_address: str | None) -> Runtime:
                 )
             ),
         ),
+        **_heartbeat_kwargs(),
     )
+
+
+def _heartbeat_kwargs() -> dict[str, timedelta]:
+    # Workflow Task leases need worker heartbeats well inside the task timeout (SDK default 60 s).
+    seconds = os.getenv("OMES_WORKER_HEARTBEAT_INTERVAL_S")
+    if not seconds:
+        return {}
+    return {"worker_heartbeat_interval": timedelta(seconds=float(seconds))}
 
 
 @dataclass(frozen=True)
@@ -77,6 +161,8 @@ class ClientConfig:
     api_key: str | None
     tls: TLSConfig | None
     runtime: Runtime
+    # Custom factories should forward these to the Temporal client.
+    interceptors: Sequence[Interceptor] = ()
 
 
 ClientFactory = Callable[[ClientConfig], Awaitable[Client]]
@@ -89,6 +175,7 @@ async def default_client_factory(config: ClientConfig) -> Client:
         api_key=config.api_key,
         tls=config.tls,
         runtime=config.runtime,
+        interceptors=config.interceptors,
     )
 
 
@@ -103,6 +190,7 @@ def build_client_config(
     tls_server_name: str | None = None,
     disable_host_verification: bool = False,
     prom_listen_address: str | None = None,
+    interceptors: Sequence[Interceptor] = (),
 ) -> ClientConfig:
     return ClientConfig(
         target_host=server_address,
@@ -116,4 +204,5 @@ def build_client_config(
             disable_host_verification=disable_host_verification,
         ),
         runtime=_build_runtime(prom_listen_address),
+        interceptors=interceptors,
     )

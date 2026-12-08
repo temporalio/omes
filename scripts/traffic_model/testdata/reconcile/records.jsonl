@@ -1,0 +1,8 @@
+{"workflow_id": "test-execution-ChatGPTAutomationPaidWorkflow-1", "call": "start", "ok": true, "type": "ChatGPTAutomationPaidWorkflow"}
+{"workflow_id": "test-execution-DotAutomationWorkflow-3", "call": "start", "ok": true, "type": "DotAutomationWorkflow"}
+{"workflow_id": "test-execution-DotDreamerWorkflow-2", "call": "start", "ok": true, "type": "DotDreamerWorkflow"}
+{"workflow_id": "test-execution-ChatGPTAutomationFreeWorkflow-4", "call": "start", "ok": true, "type": "ChatGPTAutomationFreeWorkflow"}
+{"workflow_id": "test-execution-AutomationEmojiGenerationWorkflow-5", "call": "start", "ok": true, "type": "AutomationEmojiGenerationWorkflow"}
+{"workflow_id": "test-execution-AutomationProcessor-0", "call": "start", "ok": true, "type": "AutomationProcessor"}
+{"workflow_id": "test-execution-DotAutomationWorkflow-3", "call": "signal", "ok": true, "type": "DotAutomationWorkflow"}
+{"workflow_id": "test-execution-DotDreamerWorkflow-2", "call": "signal", "ok": true, "type": "DotDreamerWorkflow"}

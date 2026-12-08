@@ -1,0 +1,7 @@
+{"type": "OrbitRootRecoveryWorkflow", "variant": "sample", "span_ms": 1574479, "input_bytes": 400, "run_timeout_ms": 4500000,
+ "external": [],
+ "params": {"activity": {"duration_ms": 419, "input_bytes": 400, "output_bytes": 76,
+   "fail_attempts": 1, "fail_mode": "retryable", "fail_after_ms": 1572870, "heartbeat_interval_ms": 30000,
+   "start_to_close_ms": 3600000, "schedule_to_close_ms": 4500000, "heartbeat_timeout_ms": 60000,
+   "retry_initial_ms": 1000, "retry_backoff": 2, "retry_max_interval_ms": 100000, "retry_max_attempts": 0},
+  "result_bytes": 76}}

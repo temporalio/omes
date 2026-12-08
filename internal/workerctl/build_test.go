@@ -107,3 +107,33 @@ func TestUsePnpmInsteadOfCorepackIgnoresOtherCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestPinnedPythonProject(t *testing.T) {
+	const released = `[project]
+requires-python = "~=3.10.0"
+dependencies = [
+    "temporalio>=1.31.0,<2",
+]
+
+[tool.uv.sources]
+harness = { workspace = true }
+`
+	if got := pinnedPythonProject(released, "prepared"); got != "" {
+		t.Fatalf("released SDK: want no pinned program, got %q", got)
+	}
+
+	pinned := strings.Replace(strings.Replace(released, "~=3.10.0", "~=3.11.0", 1),
+		"harness = { workspace = true }",
+		"harness = { workspace = true }\ntemporalio = { git = \"https://github.com/temporalio/sdk-python.git\", rev = \"abc\" }", 1)
+	got := pinnedPythonProject(pinned, "prepared")
+	for _, want := range []string{
+		`name = "python-program-prepared"`,
+		`requires-python = "~=3.11.0"`,
+		`dependencies = ["omes"]`,
+		`omes = { path = "../", editable = true }`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("pinned SDK program missing %q:\n%s", want, got)
+		}
+	}
+}

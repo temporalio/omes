@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from grpc import aio as grpc_aio
 from temporalio.client import Client
 
 from harness.api import api_pb2, api_pb2_grpc
-from harness.client import ClientFactory, build_client_config
+from harness.client import ClientFactory, ExecutionIDInterceptor, build_client_config
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,9 @@ class ProjectServiceServer(api_pb2_grpc.ProjectServiceServicer):
                 tls_key_path=conn.tls_key_path,
                 tls_server_name=conn.tls_server_name or None,
                 disable_host_verification=conn.disable_host_verification,
+                interceptors=(
+                    ExecutionIDInterceptor(request.execution_id, self._logger),
+                ),
             )
         except ValueError as e:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
@@ -163,7 +167,12 @@ class ProjectServiceServer(api_pb2_grpc.ProjectServiceServicer):
 async def _serve(
     handlers: ProjectHandlers, client_factory: ClientFactory, port: int
 ) -> None:
-    server = grpc_aio.server()
+    options = (
+        (("grpc.max_receive_message_length", 16 * 1024 * 1024),)
+        if os.getenv("OMES_BENCH_LARGE_PROJECT_REQUESTS") == "1"
+        else ()
+    )
+    server = grpc_aio.server(options=options)
     api_pb2_grpc.add_ProjectServiceServicer_to_server(
         ProjectServiceServer(handlers, client_factory), server
     )

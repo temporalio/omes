@@ -1,0 +1,8 @@
+{"source": "automations-us-prod", "window_seconds": 604800, "rows": [
+  {"type": "AutomationProcessor", "runs": 589100000, "activities": 2160000000, "actions": 8080000000, "activities_per_completed_run": 3.66, "per_potential_start": {"activity": 3.96, "child_wf": 0.03, "nexus": 0.0, "signal": 0.03, "signal_with_start": 0.09, "timer": 2.34}},
+  {"type": "ChatGPTAutomationPaidWorkflow", "runs": 293930000, "activities": 1250000000, "actions": 4750000000, "activities_per_completed_run": 4.27, "per_potential_start": {"activity": 3.61, "child_wf": 0.02, "nexus": 0.0, "signal": 0.01, "signal_with_start": 0.04, "timer": 2.09}},
+  {"type": "DotDreamerWorkflow", "runs": 250460000, "activities": 835090000, "actions": 3160000000, "activities_per_completed_run": 3.33, "per_potential_start": {"activity": 2.96, "child_wf": 0.0, "nexus": 0.0, "signal": 0.08, "signal_with_start": 0.21, "timer": 1.75}},
+  {"type": "DotAutomationWorkflow", "runs": 88040000, "activities": 367120000, "actions": 1330000000, "activities_per_completed_run": 4.17, "per_potential_start": {"activity": 3.59, "child_wf": 0.0, "nexus": 0.0, "signal": 0.01, "signal_with_start": 0.15, "timer": 1.98}},
+  {"type": "ChatGPTAutomationFreeWorkflow", "runs": 47360000, "activities": 266090000, "actions": 1080000000, "activities_per_completed_run": 5.62, "per_potential_start": {"activity": 3.4, "child_wf": 0.0, "nexus": 0.0, "signal": 0.03, "signal_with_start": 0.08, "timer": 2.68}},
+  {"type": "AutomationEmojiGenerationWorkflow", "runs": 30540000, "activities": 30540000, "actions": 62270000, "activities_per_completed_run": 1.0, "per_potential_start": {"activity": 1.0, "child_wf": 0.0, "nexus": 0.0, "signal": 0.0, "signal_with_start": 0.0, "timer": 0.0}}
+]}
