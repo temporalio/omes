@@ -41,6 +41,9 @@ func (g *GenericExecutor) Run(ctx context.Context, info ScenarioInfo) error {
 	if err != nil {
 		return err
 	}
+	if info.Recovery != nil {
+		return r.runJournaled(ctx)
+	}
 	return r.Run(ctx)
 }
 
@@ -239,6 +242,7 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 
 		retryLoop:
 			for {
+				run.attemptWorkflowID = ""
 				err = g.executor.Execute(ctx, run)
 				if err != nil && g.config.HandleExecuteError != nil {
 					err = g.config.HandleExecuteError(ctx, run, err)
@@ -247,8 +251,11 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 					break
 				}
 
-				// Capture the failed attempt's workflow ID before ShouldRetry advances the attempt.
-				failedID := run.DefaultStartWorkflowOptions().ID
+				failedID := run.attemptWorkflowID
+				if failedID == "" {
+					// Capture the default before ShouldRetry advances the attempt.
+					failedID = run.DefaultStartWorkflowOptions().ID
+				}
 				backoff, retry := run.ShouldRetry(err)
 				if retry {
 					run.failedAttemptIDs = append(run.failedAttemptIDs, failedID)
