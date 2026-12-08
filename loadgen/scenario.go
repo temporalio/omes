@@ -398,6 +398,11 @@ type Run struct {
 
 	// tracks how many attempts have been made for this iteration
 	attemptCount int
+	// failedAttemptIDs holds the workflow IDs of this iteration's failed attempts that were
+	// retried. If the iteration then succeeds, they are reported as a recovery.
+	failedAttemptIDs []string
+	// lastAttemptErr is the error of the most recent failed attempt.
+	lastAttemptErr error
 }
 
 // NewRun creates a new run.
@@ -495,10 +500,20 @@ func (r *Run) TaskQueue() string {
 }
 
 // DefaultStartWorkflowOptions gets default start workflow info.
+//
+// The first attempt of an iteration uses ID w-<run>-<execution>-<iteration>. A retry appends
+// -a<N> (N = number of earlier attempts), so it never collides with workflows a failed attempt
+// left behind, e.g. a child that is still running after its parent run was lost in an MCN
+// handover. IDs derived from this one (children, Nexus workflows) change with it. When
+// IgnoreAlreadyStarted is set, retries keep the first ID so they re-attach to that workflow.
 func (r *Run) DefaultStartWorkflowOptions() client.StartWorkflowOptions {
+	id := fmt.Sprintf("w-%s-%s-%d", r.RunID, r.ExecutionID, r.Iteration)
+	if r.attemptCount > 0 && !r.Configuration.IgnoreAlreadyStarted {
+		id = fmt.Sprintf("%s-a%d", id, r.attemptCount)
+	}
 	return client.StartWorkflowOptions{
 		TaskQueue:                                TaskQueueForRun(r.RunID),
-		ID:                                       fmt.Sprintf("w-%s-%s-%d", r.RunID, r.ExecutionID, r.Iteration),
+		ID:                                       id,
 		WorkflowExecutionErrorWhenAlreadyStarted: !r.Configuration.IgnoreAlreadyStarted,
 		TypedSearchAttributes: temporal.NewSearchAttributes(
 			temporal.NewSearchAttributeKeyString(OmesExecutionIDSearchAttribute).ValueSet(r.ExecutionID),

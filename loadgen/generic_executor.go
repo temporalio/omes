@@ -215,6 +215,11 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 				case iterErr == nil:
 					run.Duration = elapsed
 					g.completed.Add(1)
+					if len(run.failedAttemptIDs) > 0 {
+						g.logger.Warnf("Iteration %v recovered on attempt %v; failed attempts %v: %v",
+							run.Iteration, run.attemptCount+1, run.failedAttemptIDs, run.lastAttemptErr)
+						g.config.Counter.iterationRecovered(run.Iteration, run.attemptCount+1, run.failedAttemptIDs, run.lastAttemptErr)
+					}
 					if g.config.OnCompletion != nil {
 						g.config.OnCompletion(ctx, run)
 					}
@@ -242,8 +247,12 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 					break
 				}
 
+				// Capture the failed attempt's workflow ID before ShouldRetry advances the attempt.
+				failedID := run.DefaultStartWorkflowOptions().ID
 				backoff, retry := run.ShouldRetry(err)
 				if retry {
+					run.failedAttemptIDs = append(run.failedAttemptIDs, failedID)
+					run.lastAttemptErr = err
 					err = fmt.Errorf("iteration %v encountered error: %w", run.Iteration, err)
 					g.logger.Error(err)
 				} else {

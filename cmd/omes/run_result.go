@@ -12,11 +12,12 @@ import (
 )
 
 type runResult struct {
-	Outcome       string                     `json:"outcome"`
-	Error         string                     `json:"error,omitempty"`
-	Iterations    *loadgen.IterationCounts   `json:"iterations"`
-	Failures      []loadgen.IterationFailure `json:"failures"`
-	ScenarioState any                        `json:"scenarioState"`
+	Outcome       string                      `json:"outcome"`
+	Error         string                      `json:"error,omitempty"`
+	Iterations    *loadgen.IterationCounts    `json:"iterations"`
+	Failures      []loadgen.IterationFailure  `json:"failures"`
+	Recoveries    []loadgen.IterationRecovery `json:"recoveries,omitempty"`
+	ScenarioState any                         `json:"scenarioState"`
 }
 
 // runEnd describes how scenario execution ended.
@@ -34,6 +35,7 @@ func newRunResult(end runEnd, counts loadgen.RunCounts, scenarioState any) runRe
 	result := runResult{
 		Iterations:    counts.Iterations,
 		Failures:      counts.Failures,
+		Recoveries:    counts.Recoveries,
 		ScenarioState: scenarioState,
 	}
 	timedOut := errors.Is(end.err, context.DeadlineExceeded)
