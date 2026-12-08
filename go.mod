@@ -22,8 +22,8 @@ require (
 	// local replace below, so a placeholder breaks their `go list -m all`/module graph.
 	// Bump this whenever workers/go/harness/api changes.
 	github.com/temporalio/omes/workers/go/harness/api v0.0.0-20260601200529-2419bd37e739
-	go.temporal.io/api v1.64.3
-	go.temporal.io/sdk v1.52.0
+	go.temporal.io/api v1.64.4
+	go.temporal.io/sdk v1.53.0
 	go.uber.org/zap v1.27.0
 	golang.org/x/mod v0.38.0
 	golang.org/x/sync v0.22.0
