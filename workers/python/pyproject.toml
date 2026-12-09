@@ -22,7 +22,7 @@ dev = [
 
 [tool.uv.sources]
 harness = { workspace = true }
-temporalio = { git = "https://github.com/temporalio/sdk-python.git", rev = "b2525c340ec4dfeaec94d033c045fe62eed8c04c" }
+temporalio = { git = "https://github.com/temporalio/sdk-python.git", rev = "be5b5c0a11a29dfae98b23cf063cbd41de072626" }
 
 [tool.uv.workspace]
 members = ["harness"]
