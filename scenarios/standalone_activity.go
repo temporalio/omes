@@ -25,6 +25,8 @@ const (
 	standaloneActivityTimeoutFlag       = "activity-timeout"
 	standaloneActivityEagerStartFlag    = "eager-start"
 	standaloneActivityFanoutFlag        = "fanout-batch-size"
+	standaloneActivityMinDurationFlag   = "activity-min-duration"
+	standaloneActivityMaxDurationFlag   = "activity-max-duration"
 )
 
 func init() {
@@ -37,6 +39,9 @@ func init() {
 			o.Duration(standaloneActivityTimeoutFlag, 30*time.Second, "Activity schedule-to-close and start-to-close timeout, including queueing.")
 			o.Bool(standaloneActivityEagerStartFlag, false, "Request eager dispatch. Explicit false selects the matching RPC path with queued dispatch.")
 			o.Int(standaloneActivityFanoutFlag, 0, "Items per experimental fan-out submission (1–100). Zero submits independent activities.")
+			o.Duration(standaloneActivityMinDurationFlag, 0, "Shortest time an eager activity runs before the driver completes it.")
+			o.Duration(standaloneActivityMaxDurationFlag, 0, "Longest time an eager activity runs before the driver completes it. "+
+				"Each activity runs a uniformly random duration between the min and max. Requires eager-start=true.")
 		},
 		ExecutorFn: func() loadgen.Executor { return &standaloneActivityExecutor{} },
 	})
@@ -47,6 +52,8 @@ type standaloneActivityExecutor struct {
 	outputBytes int32
 	timeout     time.Duration
 	batchSize   int
+	minDuration time.Duration
+	maxDuration time.Duration
 }
 
 var _ loadgen.Configurable = (*standaloneActivityExecutor)(nil)
@@ -70,6 +77,22 @@ func (e *standaloneActivityExecutor) Configure(info loadgen.ScenarioInfo) error 
 	}
 	if e.batchSize > 0 && info.OptionBool(standaloneActivityEagerStartFlag) {
 		return fmt.Errorf("%s requires %s=false", standaloneActivityFanoutFlag, standaloneActivityEagerStartFlag)
+	}
+	e.minDuration = info.OptionDuration(standaloneActivityMinDurationFlag)
+	e.maxDuration = info.OptionDuration(standaloneActivityMaxDurationFlag)
+	if e.minDuration < 0 {
+		return fmt.Errorf("%s must not be negative", standaloneActivityMinDurationFlag)
+	}
+	if e.maxDuration < e.minDuration {
+		return fmt.Errorf("%s must be at least %s", standaloneActivityMaxDurationFlag, standaloneActivityMinDurationFlag)
+	}
+	if e.maxDuration > 0 {
+		if !info.OptionUserSpecified(standaloneActivityEagerStartFlag) || !info.OptionBool(standaloneActivityEagerStartFlag) {
+			return fmt.Errorf("%s requires %s=true", standaloneActivityMaxDurationFlag, standaloneActivityEagerStartFlag)
+		}
+		if e.maxDuration >= e.timeout {
+			return fmt.Errorf("%s must be shorter than %s", standaloneActivityMaxDurationFlag, standaloneActivityTimeoutFlag)
+		}
 	}
 	e.inputBytes, e.outputBytes = int32(input), int32(output)
 	return nil

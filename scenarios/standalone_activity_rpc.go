@@ -42,6 +42,8 @@ type standaloneActivityRPC struct {
 	activityType *commonpb.ActivityType
 	input        *commonpb.Payloads
 	eager        bool
+	minDuration  time.Duration
+	maxDuration  time.Duration
 	dispatch     map[string]*standaloneActivityDispatchCounter
 }
 
@@ -70,6 +72,8 @@ func newStandaloneActivityRPC(
 		activityType: &commonpb.ActivityType{Name: activityName},
 		input:        input,
 		eager:        info.OptionBool(standaloneActivityEagerStartFlag),
+		minDuration:  info.OptionDuration(standaloneActivityMinDurationFlag),
+		maxDuration:  info.OptionDuration(standaloneActivityMaxDurationFlag),
 	}
 	if rpc.eager {
 		rpc.dispatch = make(map[string]*standaloneActivityDispatchCounter, len(standaloneActivityDispatchOutcomes))
@@ -171,6 +175,9 @@ func (r *standaloneActivityRPC) completeEagerTask(ctx context.Context, task *wor
 	if len(task.GetTaskToken()) == 0 {
 		return errors.New("eager activity task is missing its task token")
 	}
+	if err := sleepContext(ctx, r.activityDuration()); err != nil {
+		return err
+	}
 	result, err := r.eagerTaskResult(task)
 	rpcCtx, cancel := context.WithTimeout(ctx, standaloneActivityRPCTimeout)
 	defer cancel()
@@ -196,6 +203,27 @@ func (r *standaloneActivityRPC) completeEagerTask(ctx context.Context, task *wor
 		return fmt.Errorf("report eager activity completion: %w", err)
 	}
 	return nil
+}
+
+func (r *standaloneActivityRPC) activityDuration() time.Duration {
+	if r.maxDuration <= r.minDuration {
+		return r.minDuration
+	}
+	return r.minDuration + time.Duration(rand.Int63n(int64(r.maxDuration-r.minDuration)+1))
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (r *standaloneActivityRPC) eagerTaskResult(task *workflowservice.PollActivityTaskQueueResponse) (*commonpb.Payloads, error) {

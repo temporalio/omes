@@ -101,6 +101,60 @@ func TestStandaloneActivityConfigure(t *testing.T) {
 	}
 }
 
+func TestStandaloneActivityConfigureDuration(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		e := &standaloneActivityExecutor{}
+		require.NoError(t, e.Configure(standaloneActivityTestInfo(map[string]string{
+			standaloneActivityEagerStartFlag:  "true",
+			standaloneActivityTimeoutFlag:     "3m",
+			standaloneActivityMinDurationFlag: "1s",
+			standaloneActivityMaxDurationFlag: "1m",
+		})))
+		require.Equal(t, time.Second, e.minDuration)
+		require.Equal(t, time.Minute, e.maxDuration)
+	})
+	for name, tc := range map[string]struct {
+		options map[string]string
+		err     string
+	}{
+		"negative min": {
+			options: map[string]string{standaloneActivityMinDurationFlag: "-1s"},
+			err:     standaloneActivityMinDurationFlag,
+		},
+		"max below min": {
+			options: map[string]string{
+				standaloneActivityEagerStartFlag:  "true",
+				standaloneActivityMinDurationFlag: "10s",
+				standaloneActivityMaxDurationFlag: "5s",
+			},
+			err: "must be at least",
+		},
+		"eager unset": {
+			options: map[string]string{standaloneActivityMaxDurationFlag: "10s"},
+			err:     "requires eager-start=true",
+		},
+		"eager false": {
+			options: map[string]string{
+				standaloneActivityEagerStartFlag:  "false",
+				standaloneActivityMaxDurationFlag: "10s",
+			},
+			err: "requires eager-start=true",
+		},
+		"max not below timeout": {
+			options: map[string]string{
+				standaloneActivityEagerStartFlag:  "true",
+				standaloneActivityMaxDurationFlag: "30s",
+			},
+			err: "must be shorter than",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := (&standaloneActivityExecutor{}).Configure(standaloneActivityTestInfo(tc.options))
+			require.ErrorContains(t, err, tc.err)
+		})
+	}
+}
+
 func TestStandaloneActivityRun(t *testing.T) {
 	for _, sizes := range [][2]int{{1024, 4096}, {0, 0}} {
 		t.Run(fmt.Sprintf("%d-in-%d-out", sizes[0], sizes[1]), func(t *testing.T) {

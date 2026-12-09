@@ -230,6 +230,70 @@ func TestStandaloneActivityRPCCompletion(t *testing.T) {
 	}
 }
 
+func TestStandaloneActivityRPCDuration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := standaloneActivityTestInfo(map[string]string{
+			standaloneActivityEagerStartFlag:  "true",
+			standaloneActivityTimeoutFlag:     "1m",
+			standaloneActivityMinDurationFlag: "10s",
+			standaloneActivityMaxDurationFlag: "10s",
+		})
+		input, err := clioptions.OmesDataConverter().ToPayloads([]byte{1}, int32(1))
+		require.NoError(t, err)
+		started := time.Now()
+		var elapsed time.Duration
+		completed := make(chan struct{})
+		info.Client = &standaloneActivityTestClient{
+			service: &standaloneActivityRPCTestService{
+				standaloneActivityTestService: standaloneActivityTestService{supported: true},
+				start: func(context.Context, *workflowservice.StartActivityExecutionRequest) (*workflowservice.StartActivityExecutionResponse, error) {
+					return &workflowservice.StartActivityExecutionResponse{
+						RunId:   "activity-run",
+						Started: true,
+						EagerActivityTask: &workflowservice.PollActivityTaskQueueResponse{
+							TaskToken:    []byte("eager-token"),
+							ActivityType: &commonpb.ActivityType{Name: "payload"},
+							Input:        input,
+						},
+					}, nil
+				},
+				complete: func(context.Context, *workflowservice.RespondActivityTaskCompletedRequest) error {
+					elapsed = time.Since(started)
+					close(completed)
+					return nil
+				},
+			},
+			getHandle: func(options client.GetActivityHandleOptions) client.ActivityHandle {
+				return &standaloneActivityTestHandle{
+					runID: options.RunID,
+					get: func(ctx context.Context) error {
+						select {
+						case <-completed:
+							return nil
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					},
+				}
+			},
+		}
+		require.NoError(t, (&standaloneActivityExecutor{}).Run(t.Context(), info))
+		require.Equal(t, 10*time.Second, elapsed)
+	})
+}
+
+func TestStandaloneActivityRPCRandomDuration(t *testing.T) {
+	r := &standaloneActivityRPC{minDuration: time.Second, maxDuration: time.Minute}
+	seen := map[time.Duration]bool{}
+	for range 1000 {
+		d := r.activityDuration()
+		require.GreaterOrEqual(t, d, time.Second)
+		require.LessOrEqual(t, d, time.Minute)
+		seen[d] = true
+	}
+	require.Greater(t, len(seen), 1)
+}
+
 func TestStandaloneActivityRPCFallbackAndReplay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		info := standaloneActivityTestInfo(map[string]string{"eager-start": "true"})
