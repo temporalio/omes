@@ -29,7 +29,11 @@ from harness import ProjectInitContext, ProjectRunMetadata, WorkerContext
 
 
 def _capture_start_activity(
-    speculative: bool | None, max_ms: int = 0, **spec: Any
+    speculative: bool | None,
+    max_ms: int = 0,
+    *,
+    activity_kwargs: dict[str, Any] | None = None,
+    **spec: Any,
 ) -> dict[str, Any]:
     def run() -> dict[str, Any]:
         if speculative is not None:
@@ -41,7 +45,7 @@ def _capture_start_activity(
             patch("temporalio.workflow.start_activity") as start,
             patch("temporalio.workflow.random"),
         ):
-            start_activity(1, ActivitySpec(**spec))
+            start_activity(1, ActivitySpec(**spec), **(activity_kwargs or {}))
         return dict(start.call_args.kwargs)
 
     # decode_params sets a context var; keep it out of the other tests.
@@ -61,6 +65,13 @@ def _start_activity_flag(
 
 def test_start_activity_omits_flag_when_not_speculating() -> None:
     assert "try_execute_locally" not in _capture_start_activity(speculative=False)
+
+
+def test_activity_can_force_durable_scheduling_in_a_speculative_workflow() -> None:
+    captured = _capture_start_activity(
+        speculative=True, activity_kwargs={"allow_speculation": False}
+    )
+    assert "try_execute_locally" not in captured
 
 
 class SpeculativeActivityTests(unittest.TestCase):
@@ -109,7 +120,13 @@ class SpeculativeActivityTests(unittest.TestCase):
         self.assertEqual(config.speculative_max_ms, 5_000)
 
 
-async def _make_timer(speculative: bool, max_ms: int = 0, timer_ms: int = 100) -> bool:
+async def _make_timer(
+    speculative: bool,
+    max_ms: int = 0,
+    timer_ms: int = 100,
+    *,
+    allow_speculation: bool = True,
+) -> bool:
     decode_params(
         Input(1, {}, speculative=speculative, speculative_max_ms=max_ms),
         SingleActivityParams,
@@ -122,7 +139,7 @@ async def _make_timer(speculative: bool, max_ms: int = 0, timer_ms: int = 100) -
         "call_later",
         side_effect=lambda *_: seen.append(_TimerOptionsCtxVar.get()),
     ):
-        new_timer(1, timer_ms)
+        new_timer(1, timer_ms, allow_speculation=allow_speculation)
     assert _TimerOptionsCtxVar.get() is initial_options
     (options,) = seen
     return getattr(options, "try_execute_locally", False) is True
@@ -145,6 +162,9 @@ class SpeculativeTimerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await _make_timer(True))
         self.assertTrue(await _make_timer(True, max_ms=5_000, timer_ms=5_000))
         self.assertFalse(await _make_timer(True, max_ms=5_000, timer_ms=3_600_000))
+
+    async def test_timer_can_force_durable_scheduling(self) -> None:
+        self.assertFalse(await _make_timer(True, allow_speculation=False))
 
 
 def test_driver_rejects_speculative_on_stock_sdk(

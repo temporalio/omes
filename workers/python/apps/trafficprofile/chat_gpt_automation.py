@@ -53,8 +53,15 @@ async def _chat_gpt_automation(in_: Input) -> bytes:
             await api.version("p5")
             await api.version("p6")
             await api.version("p7")
+        if in_.durable_terminal_activity and i == len(params.loads) - 1:
+            # The simulated patch marker uses a Local Activity. Put it in the
+            # prefix so the terminal Activity is the checkpoint's only command.
+            await api.version("p9")
         await api.start_activity(scale, load)
 
-    await api.version("p9")
-    await api.start_activity(scale, params.status)
+    if not in_.durable_terminal_activity or not params.loads:
+        await api.version("p9")
+    await api.start_activity(
+        scale, params.status, allow_speculation=not in_.durable_terminal_activity
+    )
     return api.result(params.result_bytes)

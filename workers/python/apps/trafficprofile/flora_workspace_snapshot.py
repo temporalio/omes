@@ -36,7 +36,16 @@ class FloraWorkspaceSnapshotWorkflow:
             await api.new_timer(scale, timer_ms)
             if i == 0:
                 await api.version("p2")
-            await api.start_activity(scale, params.snapshot)
+            await api.start_activity(
+                scale,
+                params.snapshot,
+                allow_speculation=not (
+                    in_.durable_terminal_activity and i == params.cycles - 1
+                ),
+            )
 
-        # The source trace ends with this timer pending.
-        api.new_timer(scale, params.timer_ms)
+        # The source trace ends with this timer pending. Keep it a server command
+        # when benchmarking the final Activity's progress commit.
+        api.new_timer(
+            scale, params.timer_ms, allow_speculation=not in_.durable_terminal_activity
+        )

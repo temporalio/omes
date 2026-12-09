@@ -47,6 +47,8 @@ class Input:
     speculative: bool = False
     # With speculative: only waits up to this long (scaled ms) are speculative; 0 = no limit.
     speculative_max_ms: int = 0
+    # Benchmark the paid automation and Flora snapshot with a server-scheduled final Activity.
+    durable_terminal_activity: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.padding, bytes):
@@ -154,7 +156,9 @@ def _scaled_ms(ms: int, scale: float) -> int:
     return int(scaled(ms, scale) / _ONE_MILLISECOND)
 
 
-def start_activity(scale: float, spec: ActivitySpec) -> workflow.ActivityHandle[bytes]:
+def start_activity(
+    scale: float, spec: ActivitySpec, *, allow_speculation: bool = True
+) -> workflow.ActivityHandle[bytes]:
     scaled_spec = replace(
         spec,
         duration_ms=_scaled_ms(spec.duration_ms, scale),
@@ -163,7 +167,7 @@ def start_activity(scale: float, spec: ActivitySpec) -> workflow.ActivityHandle[
     )
     padding = workflow.random().randbytes(spec.input_bytes)
     speculative_options: _SpeculativeActivityOptions = {}
-    if _speculate(_activity_wait(scale, spec)):
+    if allow_speculation and _speculate(_activity_wait(scale, spec)):
         speculative_options["try_execute_locally"] = True
     return workflow.start_activity(
         ACTIVITY_NAME,
@@ -186,7 +190,7 @@ async def run_local_activity(scale: float, duration_ms: int) -> None:
 
 
 class _TimerFuture(asyncio.Future[None]):
-    def __init__(self, delay: float) -> None:
+    def __init__(self, delay: float, *, allow_speculation: bool) -> None:
         super().__init__()
         # The workflow event loop issues the durable timer command immediately.
         # shortcut: workflow.sleep(try_execute_locally=) is the only public route and would issue the
@@ -194,7 +198,7 @@ class _TimerFuture(asyncio.Future[None]):
         # var keeps the order. Switch if the SDK exposes timer options on call_later.
         token = (
             _TimerOptionsCtxVar.set(_TimerOptions(try_execute_locally=True))
-            if _speculate(timedelta(seconds=delay))
+            if allow_speculation and _speculate(timedelta(seconds=delay))
             else None
         )
         try:
@@ -210,12 +214,14 @@ class _TimerFuture(asyncio.Future[None]):
         return True
 
 
-def new_timer(scale: float, ms: int) -> asyncio.Future[None]:
+def new_timer(
+    scale: float, ms: int, *, allow_speculation: bool = True
+) -> asyncio.Future[None]:
     delay = scaled(ms, scale)
     if ms > 0:
         delay = max(delay, _ONE_MILLISECOND)
     if delay > timedelta():
-        return _TimerFuture(delay.total_seconds())
+        return _TimerFuture(delay.total_seconds(), allow_speculation=allow_speculation)
     ready = asyncio.get_running_loop().create_future()
     ready.set_result(None)
     return ready
