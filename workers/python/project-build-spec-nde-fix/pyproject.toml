@@ -1,0 +1,14 @@
+# Offline replay project. Link sdk-python to the local patched SDK checkout.
+[project]
+name = "python-program-spec-nde-fix"
+version = "0.1.0"
+requires-python = "~=3.11.0"
+dependencies = ["omes", "temporalio"]
+
+[tool.uv.sources]
+omes = { path = "../", editable = true }
+temporalio = { path = "sdk-python", editable = true }
+
+[tool.uv]
+# Replace the SDK requirement inherited from omes and harness.
+override-dependencies = ["temporalio"]
