@@ -75,7 +75,7 @@ require (
 	github.com/shirou/gopsutil/v4 v4.25.10 // indirect
 	github.com/sirupsen/logrus v1.9.1 // indirect
 	github.com/stretchr/objx v0.5.2 // indirect
-	github.com/temporalio/features v0.0.0-20261021215621-65816f37dbf1 // indirect
+	github.com/temporalio/features v0.0.0-20261111001159-50fbdc99e9bc // indirect
 	github.com/tklauser/go-sysconf v0.3.15 // indirect
 	github.com/tklauser/numcpus v0.10.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect

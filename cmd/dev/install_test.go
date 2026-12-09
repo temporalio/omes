@@ -19,7 +19,7 @@ func TestRunInstallToolsInstallsExpandedToolsAndUsesMiseExec(t *testing.T) {
 	require.Equal(t, []string{
 		"install node pnpm protoc protoc-gen-go python uv pipx:poethepoet|",
 		"exec -- npm ci|false",
-		"exec -- uv sync --python 3.10 --all-packages --all-groups|false",
+		"exec -- uv sync --python 3.11 --all-packages --all-groups|false",
 	}, lines)
 }
 
@@ -39,7 +39,7 @@ func TestInstallAllUsesBareMiseInstall(t *testing.T) {
 				"exec -- ./gradlew build --dry-run|false",
 				"where java|",
 				"exec -- npm ci|false",
-				"exec -- uv sync --python 3.10 --all-packages --all-groups|false",
+				"exec -- uv sync --python 3.11 --all-packages --all-groups|false",
 				"exec -- bundle install|false",
 				"exec -- cargo fetch --locked|false",
 			}, lines)
@@ -75,7 +75,7 @@ func TestRunInstallToolsRunsProjectSetupThroughMiseExec(t *testing.T) {
 		"exec -- go mod tidy|false",
 		"exec -- ./gradlew build --dry-run|false",
 		"where java|",
-		"exec -- uv sync --python 3.10 --all-packages --all-groups|false",
+		"exec -- uv sync --python 3.11 --all-packages --all-groups|false",
 		"exec -- npm ci|false",
 		"exec -- bundle install|false",
 	}, lines)
