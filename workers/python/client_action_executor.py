@@ -1,3 +1,4 @@
+import asyncio
 import time
 
 from temporalio.client import Client, WithStartWorkflowOperation
@@ -37,16 +38,23 @@ class ClientActionExecutor:
 
     async def _execute_client_action_set(self, action_set: ClientActionSet):
         if action_set.concurrent:
-            if self.err_on_unimplemented:
-                raise ApplicationError(
-                    "concurrent client actions are not supported", non_retryable=True
-                )
-            # Skip concurrent actions when not erroring on unimplemented
-            print("Skipping concurrent client actions (not implemented)")
-            return
-
-        for action in action_set.actions:
-            await self._execute_client_action(action)
+            tasks = [
+                asyncio.create_task(self._execute_client_action(action))
+                for action in action_set.actions
+            ]
+            try:
+                await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
+            if action_set.HasField("wait_at_end"):
+                wait = action_set.wait_at_end
+                await asyncio.sleep(wait.seconds + wait.nanos / 1_000_000_000)
+        else:
+            for action in action_set.actions:
+                await self._execute_client_action(action)
 
     async def _execute_client_action(self, action: ClientAction):
         if action.HasField("do_signal"):

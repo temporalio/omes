@@ -48,9 +48,9 @@ func (e *ClientActionsExecutor) Start(
 }
 
 func (e *ClientActionsExecutor) ExecuteClientSequence(ctx context.Context, clientSeq *ClientSequence) error {
-	for _, actionSet := range clientSeq.ActionSets {
+	for index, actionSet := range clientSeq.ActionSets {
 		if err := e.executeClientActionSet(ctx, actionSet); err != nil {
-			return err
+			return fmt.Errorf("client action set %d/%d: %w", index+1, len(clientSeq.ActionSets), err)
 		}
 	}
 	return nil

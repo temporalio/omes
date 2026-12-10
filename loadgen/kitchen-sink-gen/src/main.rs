@@ -2,7 +2,7 @@ mod protos;
 
 use crate::protos::temporal::omes::kitchen_sink::{ActivityCancellationType, ContinueAsNewAction};
 use crate::protos::temporal::{
-    api::common::v1::{Memo, Payload, Payloads},
+    api::common::v1::{Memo, Payload, Payloads, RetryPolicy},
     omes::kitchen_sink::{
         action, awaitable_choice, client_action, do_actions_update, do_query, do_signal,
         do_signal::do_signal_actions,
@@ -299,7 +299,8 @@ fn generate(args: GenerateCmd) -> Result<(), Error> {
     let context = ArbContext {
         config,
         nexus_endpoint: args.nexus_endpoint,
-        cur_workflow_state: Default::default(),
+        cur_workflow_state: stable_workflow_state(),
+        generating_initial_actions: false,
         action_set_nest_level: 0,
         next_signal_id: 0,
     };
@@ -321,13 +322,24 @@ thread_local! {
 }
 
 static WF_STATE_FIELD_VALUE: &str = "x";
+static WF_STABLE_STATE_KEY: &str = "0";
 static WF_TYPE_NAME: &str = "kitchenSink";
+
+fn stable_workflow_state() -> WorkflowState {
+    WorkflowState {
+        kvs: HashMap::from([(
+            WF_STABLE_STATE_KEY.to_string(),
+            WF_STATE_FIELD_VALUE.to_string(),
+        )]),
+    }
+}
 
 #[derive(Default)]
 struct ArbContext {
     config: GeneratorConfig,
     nexus_endpoint: String,
     cur_workflow_state: WorkflowState,
+    generating_initial_actions: bool,
     action_set_nest_level: usize,
     /// Tracks the next signal ID to assign. Signal IDs are consecutive integers starting from 0,
     /// scoped to each ClientActionSet. This counter is reset at the start of each ClientActionSet.
@@ -346,9 +358,23 @@ impl<'a> Arbitrary<'a> for TestInput {
             Some(WithStartClientAction::arbitrary(u)?)
         };
 
+        // Client actions are generated first, so cur_workflow_state may contain keys
+        // that only a later signal will set. An initial action waiting for one of
+        // those keys can block the workflow before it consumes main-queued signals.
+        ARB_CONTEXT.with_borrow_mut(|c| c.generating_initial_actions = true);
+        let workflow_input: arbitrary::Result<Option<WorkflowInput>> = u.arbitrary();
+        ARB_CONTEXT.with_borrow_mut(|c| c.generating_initial_actions = false);
+        let mut workflow_input = workflow_input?.unwrap_or_default();
+        // State snapshots generated in concurrent client actions can be applied
+        // out of order. All of them contain this key, and it is present before
+        // client actions begin, so state waits cannot depend on a later action.
+        workflow_input.initial_actions.insert(
+            0,
+            mk_action_set([action::Variant::SetWorkflowState(stable_workflow_state())]),
+        );
+
         let mut ti = Self {
-            // Input may or may not be present
-            workflow_input: u.arbitrary()?,
+            workflow_input: Some(workflow_input),
             client_sequence: None,
             with_start_action: with_start_action,
         };
@@ -595,24 +621,15 @@ impl<'a> Arbitrary<'a> for Action {
                 })
             })
         } else if chances.await_workflow_state(action_kind) {
-            let key = ARB_CONTEXT.with_borrow(|c| {
-                if c.cur_workflow_state.kvs.is_empty() {
-                    None
-                } else {
-                    let mut keys = c.cur_workflow_state.kvs.keys().collect::<Vec<_>>();
-                    keys.sort();
-                    Some(u.choose(&keys).map(|s| s.to_string()))
-                }
-            });
-            if let Some(key) = key {
+            if ARB_CONTEXT.with_borrow(|c| c.generating_initial_actions) {
+                // Initial actions must not depend on state set by a future client
+                // action, especially a signal queued for the main workflow loop.
+                action::Variant::Timer(u.arbitrary()?)
+            } else {
                 action::Variant::AwaitWorkflowState(AwaitWorkflowState {
-                    key: key?,
+                    key: WF_STABLE_STATE_KEY.to_string(),
                     value: WF_STATE_FIELD_VALUE.to_string(),
                 })
-            } else {
-                // Pick a different action if we've never set anything in state
-                let action: Action = u.arbitrary()?;
-                action.variant.unwrap()
             }
         } else if chances.upsert_memo(action_kind) {
             action::Variant::UpsertMemo(u.arbitrary()?)
@@ -665,10 +682,26 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
             91..=100 => execute_activity_action::ActivityType::Client(u.arbitrary()?),
             _ => unreachable!(),
         };
+        let is_client = matches!(
+            &activity_type,
+            execute_activity_action::ActivityType::Client(_)
+        );
 
         Ok(Self {
             activity_type: Some(activity_type),
-            start_to_close_timeout: Some(Duration::from_secs(5).try_into().unwrap()),
+            // A client activity can run a nested action sequence. Five seconds
+            // makes an otherwise successful update time out and retry forever.
+            start_to_close_timeout: Some(
+                Duration::from_secs(if is_client { 60 } else { 5 })
+                    .try_into()
+                    .unwrap(),
+            ),
+            schedule_to_close_timeout: is_client
+                .then(|| Duration::from_secs(90).try_into().unwrap()),
+            retry_policy: is_client.then(|| RetryPolicy {
+                maximum_attempts: 1,
+                ..Default::default()
+            }),
             locality: Some(locality),
             awaitable_choice: Some(u.arbitrary()?),
             ..Default::default()

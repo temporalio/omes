@@ -88,6 +88,7 @@ class KitchenSinkWorkflow:
 
         # If initial actions returned a value, return it now
         if initial_return_value is not None:
+            await workflow.wait_condition(lambda: workflow.all_handlers_finished())
             return RawValue(initial_return_value)
 
         # Run all actions from signals
@@ -95,6 +96,7 @@ class KitchenSinkWorkflow:
             action_set = await self.action_set_queue.get()
             return_value = await self.handle_action_set(action_set)
             if return_value is not None:
+                await workflow.wait_condition(lambda: workflow.all_handlers_finished())
                 return RawValue(return_value)
 
     async def handle_action_set(self, action_set: ActionSet) -> Optional[Payload]:
@@ -135,6 +137,7 @@ class KitchenSinkWorkflow:
             raise exceptions.ApplicationError(action.return_error.failure.message)
         elif action.HasField("continue_as_new"):
             args = [RawValue(i) for i in action.continue_as_new.arguments]
+            await workflow.wait_condition(lambda: workflow.all_handlers_finished())
             workflow.continue_as_new(args=args)
         elif action.HasField("timer"):
             await handle_awaitable_choice(
@@ -384,6 +387,9 @@ async def handle_awaitable_choice(
             await after_completed_fn(task)
     except (asyncio.CancelledError, exceptions.NexusOperationError):
         if not did_cancel:
+            raise
+    except exceptions.ActivityError as err:
+        if not did_cancel or not isinstance(err.cause, exceptions.CancelledError):
             raise
 
 
