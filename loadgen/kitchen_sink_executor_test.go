@@ -47,7 +47,6 @@ var (
 	}
 
 	nexusWorkflowActionUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangPython:     "no supported action set",
 		clioptions.LangJava:       "executenexusoperation is not supported",
 		clioptions.LangRuby:       "executenexusoperation is not supported",
 		clioptions.LangTypeScript: "executenexusoperation is not supported",
@@ -56,7 +55,6 @@ var (
 
 	standaloneNexusUnsupportedSDKs = map[clioptions.Language]string{
 		clioptions.LangJava:       "dostandalonenexusoperation is not supported",
-		clioptions.LangPython:     "dostandalonenexusoperation is not supported",
 		clioptions.LangRuby:       "dostandalonenexusoperation is not supported",
 		clioptions.LangTypeScript: "dostandalonenexusoperation is not supported",
 		clioptions.LangDotNet:     "dostandalonenexusoperation is not supported",
@@ -64,7 +62,6 @@ var (
 
 	standaloneActivityOperatorCommandsUnsupportedSDKs = map[clioptions.Language]string{
 		clioptions.LangJava:       "dostandaloneactivityoperatorcommands is not supported",
-		clioptions.LangPython:     "dostandaloneactivityoperatorcommands is not supported",
 		clioptions.LangRuby:       "dostandaloneactivityoperatorcommands is not supported",
 		clioptions.LangTypeScript: "dostandaloneactivityoperatorcommands is not supported",
 		clioptions.LangDotNet:     "dostandaloneactivityoperatorcommands is not supported",
@@ -184,6 +181,17 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskScheduled {"activityType":{"name":"noop"},"scheduleToCloseTimeout":"10s","scheduleToStartTimeout":"9s","startToCloseTimeout":"8s"}
 				ActivityTaskStarted
 				ActivityTaskCompleted`),
+		},
+		{
+			name: "ExecActivity/GenericNoop",
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						GenericActivity("noop", DefaultLocalActivity),
+					),
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`MarkerRecorded`),
 		},
 		{
 			name: "ExecActivity/Noop (local)",
@@ -686,7 +694,6 @@ func TestKitchenSink(t *testing.T) {
 			historyMatcher: signalIDsHistoryMatcher{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangJava:       "signal deduplication not implemented",
-				clioptions.LangPython:     "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangTypeScript: "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",
@@ -716,7 +723,6 @@ func TestKitchenSink(t *testing.T) {
 			expectedWorkflowError: "missing signal",
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangJava:       "signal deduplication not implemented",
-				clioptions.LangPython:     "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangTypeScript: "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",
@@ -747,7 +753,6 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowExecutionSignaled`),
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangJava:       "signal deduplication not implemented",
-				clioptions.LangPython:     "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangTypeScript: "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",

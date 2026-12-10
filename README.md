@@ -276,6 +276,15 @@ The fuzzer automatically creates a Nexus endpoint and generates Nexus operations
 go run ./cmd/omes run-scenario-with-worker --scenario fuzzer --iterations 1 --language go --option nexus-endpoint=my-endpoint
 ```
 
+The generated Python cases include Nexus workflow update callbacks. For the fuzzer scenario,
+the embedded dev server enables the required callback and standalone activity flags. When using an external server,
+enable `history.enableUpdateCallbacks`, `history.enableCHASMCallbacks`, and
+`history.enableCHASMSignalBacklinks` before running these cases. Generator configuration can
+opt into `enable_standalone_commands` (standalone Nexus and activity commands) and
+`enable_external_workflow_commands` (Python workflow signal and cancel commands). These
+features require the corresponding server flags; the latter is currently implemented by the
+Python worker only.
+
 By default, the scenario will spit out a `last_fuzz_run.proto` binary file containing the generated
 actions. To re-run the same set of actions, you can pass in such a file like so:
 
