@@ -402,7 +402,10 @@ type Run struct {
 	// retried. If the iteration then succeeds, they are reported as a recovery.
 	failedAttemptIDs []string
 	// lastAttemptErr is the error of the most recent failed attempt.
-	lastAttemptErr error
+	lastAttemptErr    error
+	attemptWorkflowID string
+
+	kitchenSinkExecution *kitchenSinkExecution
 }
 
 // NewRun creates a new run.
@@ -546,17 +549,25 @@ type KitchenSinkWorkflowOptions struct {
 // completion ignoring its result. Concurrently it will perform any client actions specified in
 // kitchensink.TestInput.ClientSequence
 func (r *Run) ExecuteKitchenSinkWorkflow(ctx context.Context, options *KitchenSinkWorkflowOptions) error {
-	r.Logger.Debugf("Executing kitchen sink workflow with options: %v", options)
-	cancelCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	return r.executeKitchenSinkWorkflow(ctx, options, r.newClientActionsExecutor(options))
+}
 
-	executor := &kitchensink.ClientActionsExecutor{
+func (r *Run) newClientActionsExecutor(options *KitchenSinkWorkflowOptions) *kitchensink.ClientActionsExecutor {
+	return &kitchensink.ClientActionsExecutor{
 		Client:          r.Client,
 		Namespace:       r.Namespace,
 		WorkflowOptions: options.StartOptions,
 		WorkflowType:    "kitchenSink",
 		WorkflowInput:   options.Params.GetWorkflowInput(),
 	}
+}
+
+func (r *Run) executeKitchenSinkWorkflow(ctx context.Context, options *KitchenSinkWorkflowOptions, executor *kitchensink.ClientActionsExecutor) error {
+	r.Logger.Debugf("Executing kitchen sink workflow with options: %v", options)
+	cancelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	r.attemptWorkflowID = executor.WorkflowOptions.ID
 	startErr := executor.Start(ctx, options.Params.WithStartAction)
 	if startErr != nil {
 		return fmt.Errorf("failed to start kitchen sink workflow: %w", startErr)
@@ -585,6 +596,10 @@ func (r *Run) ExecuteKitchenSinkWorkflow(ctx context.Context, options *KitchenSi
 		return fmt.Errorf("kitchen sink client actions failed: %w", *clientActionsErr)
 	}
 	if executeErr != nil {
+		var closedFailure *temporal.WorkflowExecutionError
+		if executor.RecoverOriginalStart && errors.As(executeErr, &closedFailure) {
+			r.kitchenSinkExecution = nil
+		}
 		return fmt.Errorf("failed to execute kitchen sink workflow: %w", executeErr)
 	}
 	return nil
