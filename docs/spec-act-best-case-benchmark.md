@@ -118,6 +118,27 @@ each type.
 `run.json`, `records.jsonl`, and `summary.json` include the Workflow Type for
 each case. `--all-types` uses the runner's local workers.
 
+## Run all types against the four test cells
+
+`run_cells.sh` runs `--all-types` at 0.1% of production traffic in real time
+(`--traffic-scale 0.001`, `--speculative-max-ms 60000`, the Server's lease cap)
+against the four `.e2e` namespaces: `ns-timli-stock-python`, `ns-timli-spec-1207`,
+`ns-timli-act-1208` and `ns-timli-spec-act-1208` (the `combined` arm). It
+starts one runner process per arm, each hosting its own worker, and releases
+all four at the same second, two minutes after launch. Each namespace must have
+no running workflows. The spec and spec-act cells need
+`history.workflowTaskMaxLeaseDuration` set to `15m`.
+
+```sh
+scripts/traffic_model/local_bench/run_cells.sh 7200 bench-out/cells-0p1-rt-01
+```
+
+The script uses `~/cell.crt` and `~/cell.key` unless `CERT` and `KEY` are set,
+and `uv run --project workers/python --locked python` unless `PYTHON` names an
+interpreter with the combined SDK. After the window it terminates the workflows
+still running on each arm's queue. Each `run-<arm>/window.json` holds the
+traffic window for the cell metric queries.
+
 ## Run against test-cell workers
 
 Use the same combined Python worker image in each cell, built with Python SDK

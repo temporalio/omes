@@ -296,3 +296,29 @@ def test_external_history_records_ordered_spec_and_act_evidence() -> None:
     local_without_tokens = bench.history_evidence(events, [])
     assert local_without_tokens["terminal_act_close"] is False
     assert bench.check_evidence(case, "combined", local_without_tokens)
+
+
+def test_traffic_schedule_uses_real_time_production_mix():
+    workloads = bench.cases(0.01, all_types=True, real_time=True)
+    assert {case.scale for case in workloads} == {1}
+    dreamer = next(case for case in workloads if case.name == "dot-dreamer")
+    assert [entry.offset_ms for entry in dreamer.profile.external] == [18_669_840]
+    starts = bench.traffic_schedule(0.001, 3600, workloads)
+    assert [offset for offset, _ in starts] == sorted(offset for offset, _ in starts)
+    assert starts[-1][0] < 3600
+    counts = {}
+    for _, case in starts:
+        counts[case.name] = counts.get(case.name, 0) + 1
+    # About 2.15 Automations and 2.67 Flora starts per second at 0.1%.
+    assert abs(len(starts) / 3600 - 4.82) < 0.01
+    assert "paid-4" not in counts
+    assert abs(counts["flora-74"] / 3600 - 0.974) < 0.01
+    assert counts["orbit-vm-on-demand"] > 0 and counts["emoji"] > 0
+
+
+def test_arms_flag_narrows_arm_table(monkeypatch):
+    monkeypatch.setattr(bench, "ARMS", dict(bench.ARMS))
+    args = bench.parse_args(["--arms", "spec", "--out", "x"])
+    assert list(bench.ARMS) == ["spec"] and args.start_at is None
+    with pytest.raises(SystemExit):
+        bench.parse_args(["--arms", "nope", "--out", "x"])
