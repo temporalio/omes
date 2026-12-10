@@ -64,7 +64,15 @@ async def _startup_phase(scale: float, params: _AutomationParams) -> None:
     await api.version("p18")
 
 
-async def _finish_phase(scale: float, params: _AutomationParams) -> None:
+async def _finish_markers(scale: float) -> None:
+    await api.run_local_activity(scale, 0)
+    await api.run_local_activity(scale, 0)
+    await api.version("p24")
+
+
+async def _finish_phase(
+    scale: float, params: _AutomationParams, *, durable_terminal_activity: bool
+) -> None:
     await api.run_local_activity(scale, 0)
     await api.start_activity(scale, params.status)
 
@@ -72,12 +80,16 @@ async def _finish_phase(scale: float, params: _AutomationParams) -> None:
     await _versions("p19", "p20")
     await api.run_local_activity(scale, 0)
     await _versions("p21", "p22", "p23")
+    if durable_terminal_activity:
+        # A schedule-only checkpoint can anchor the final Activity's progress commit.
+        await _finish_markers(scale)
     await api.start_activity(scale, params.dispatch)
 
-    await api.run_local_activity(scale, 0)
-    await api.run_local_activity(scale, 0)
-    await api.version("p24")
-    await api.start_activity(scale, params.final)
+    if not durable_terminal_activity:
+        await _finish_markers(scale)
+    await api.start_activity(
+        scale, params.final, allow_speculation=not durable_terminal_activity
+    )
 
 
 @register("AutomationProcessor")
@@ -91,5 +103,7 @@ class AutomationProcessor:
             await api.new_timer(scale, timer_ms)
             await api.run_local_activity(scale, 0)
         await api.new_timer(scale, params.jitter_ms)
-        await _finish_phase(scale, params)
+        await _finish_phase(
+            scale, params, durable_terminal_activity=in_.durable_terminal_activity
+        )
         return api.result(params.result_bytes)

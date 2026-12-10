@@ -1,4 +1,4 @@
-"""Run the simulated paid automation and Flora snapshot in four Temporal arms."""
+"""Compare SPEC and ACT on simulated trafficprofile workloads in four Temporal arms."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from apps.trafficprofile.api import SPECULATIVE_SUPPORTED, Input, result
 from apps.trafficprofile.chat_gpt_automation import ChatGPTAutomationPaidWorkflow
 from apps.trafficprofile.config import Profile, parse_profile
 from apps.trafficprofile.flora_workspace_snapshot import FloraWorkspaceSnapshotWorkflow
+from spec_act_workflows import ALL_WORKFLOWS
 from temporalio import activity
 from temporalio.api.enums.v1 import EventType
 from temporalio.api.history.v1 import HistoryEvent
@@ -31,7 +32,7 @@ from temporalio.api.workflowservice.v1 import (
     DescribeNamespaceRequest,
     GetSystemInfoRequest,
 )
-from temporalio.client import Client, WorkflowHistory
+from temporalio.client import Client, WorkflowHistory, WorkflowUpdateStage
 from temporalio.runtime import Runtime, TelemetryConfig
 from temporalio.service import TLSConfig
 from temporalio.worker import (
@@ -68,37 +69,77 @@ class Case:
     activities: int
     timers: int
     markers: int
+    durable_terminal_activity: bool = False
+    timers_canceled: int = 0
+    timers_pending: int = 0
+    require_signal_interruption: bool = False
+    require_act_only_progress: bool = False
 
 
-def cases(flora_scale: float) -> list[Case]:
+def registered_workflows(all_types: bool) -> Sequence[type]:
+    return ALL_WORKFLOWS if all_types else WORKFLOWS
+
+
+def cases(flora_scale: float, *, all_types: bool = False) -> list[Case]:
     def activity_deadlines(spec: dict[str, Any], scale: float) -> dict[str, Any]:
         # Core reserves 5s to run locally and 5s to flush each ACT result.
         # Give every arm the same headroom after scaling the fixture timeout.
         minimum = ceil(15_000 / scale)
+        timeouts = ("start_to_close_ms", "schedule_to_close_ms")
+        if all_types:
+            timeouts += ("heartbeat_timeout_ms",)
         return {
             **spec,
-            **{
-                key: max(spec[key], minimum)
-                for key in ("start_to_close_ms", "schedule_to_close_ms")
-                if spec.get(key)
-            },
+            **{key: max(spec[key], minimum) for key in timeouts if spec.get(key)},
         }
 
-    def load(filename: str, scale: float) -> Profile:
+    def load(
+        filename: str,
+        scale: float,
+        *,
+        span_ms: int | None = None,
+        offsets_ms: tuple[int, ...] | None = None,
+        **timings: int | list[int],
+    ) -> Profile:
         profile = parse_profile((PROFILES / f"{filename}.json").read_bytes())
-        params = profile.params.copy()
-        if "snapshot" in params:
-            params["snapshot"] = activity_deadlines(params["snapshot"], scale)
-        else:
-            params["loads"] = [
-                activity_deadlines(spec, scale) for spec in params["loads"]
-            ]
-            params["status"] = activity_deadlines(params["status"], scale)
-        return replace(profile, params=params)
+        # Dictionaries and the list-valued loads parameter hold ActivitySpecs.
+        def prepare(spec: dict[str, Any]) -> dict[str, Any]:
+            prepared = activity_deadlines(spec, scale)
+            if all_types and prepared.get("fail_attempts"):
+                prepared.update(fail_attempts=0, fail_mode="", fail_after_ms=0)
+            return prepared
 
-    return [
+        params = {}
+        for key, value in profile.params.items():
+            if isinstance(value, dict):
+                value = prepare(value)
+            elif key == "loads" and isinstance(value, list):
+                value = [prepare(spec) for spec in value]
+            params[key] = value
+        external = (
+            profile.external
+            if offsets_ms is None
+            else [
+                replace(entry, offset_ms=offset)
+                for entry, offset in zip(profile.external, offsets_ms, strict=True)
+            ]
+        )
+        return replace(
+            profile,
+            span_ms=profile.span_ms if span_ms is None else span_ms,
+            external=external,
+            params={**params, **timings},
+        )
+
+    selected = [
         Case(
-            "paid-3", load("ChatGPTAutomationPaidWorkflow.sample", 0.1), 0.1, 4, 3, 14
+            "paid-3",
+            load("ChatGPTAutomationPaidWorkflow.sample", 0.1),
+            0.1,
+            4,
+            3,
+            14,
+            durable_terminal_activity=True,
         ),
         Case(
             "paid-4",
@@ -107,6 +148,7 @@ def cases(flora_scale: float) -> list[Case]:
             5,
             4,
             15,
+            durable_terminal_activity=True,
         ),
         Case(
             "flora-74",
@@ -115,7 +157,135 @@ def cases(flora_scale: float) -> list[Case]:
             74,
             74,
             2,
+            durable_terminal_activity=True,
+            timers_pending=1,
         ),
+    ]
+    if not all_types:
+        return selected
+
+    scale = 0.1
+    orbit_scale = 0.0025
+    selected.extend(
+        [
+            Case(
+                "emoji",
+                load("AutomationEmojiGenerationWorkflow.sample", scale),
+                scale,
+                1,
+                0,
+                0,
+                require_act_only_progress=True,
+            ),
+            Case(
+                "automation-processor",
+                load(
+                    "AutomationProcessor.sample",
+                    scale,
+                    span_ms=90_000,
+                    long_timers_ms=[20_000, 20_000],
+                    jitter_ms=20_000,
+                ),
+                scale,
+                5,
+                4,
+                38,
+                durable_terminal_activity=True,
+            ),
+            Case(
+                "free-3",
+                load("ChatGPTAutomationFreeWorkflow.sample", scale),
+                scale,
+                4,
+                3,
+                14,
+                durable_terminal_activity=True,
+            ),
+            Case(
+                "dot-automation",
+                load(
+                    "DotAutomationWorkflow.sample",
+                    scale,
+                    span_ms=55_000,
+                    jitter_ms=20_000,
+                ),
+                scale,
+                5,
+                2,
+                36,
+                durable_terminal_activity=True,
+            ),
+            Case(
+                "dot-dreamer",
+                load(
+                    "DotDreamerWorkflow.sample",
+                    scale,
+                    span_ms=130_000,
+                    startup_timer_ms=2_000,
+                    # Make the interruptible wait visible before the signal arrives.
+                    long_timer_ms=120_000,
+                    offsets_ms=(25_000,),
+                ),
+                scale,
+                1,
+                1,
+                24,
+                timers_canceled=1,
+                require_signal_interruption=True,
+            ),
+            Case(
+                "flora-setup",
+                load("FloraWorkspaceSetupWorkflow.sample", scale, span_ms=25_000),
+                scale,
+                1,
+                0,
+                0,
+                require_act_only_progress=True,
+            ),
+            Case(
+                "orbit-root-recovery",
+                load("OrbitRootRecoveryWorkflow.sample", scale, span_ms=3_000),
+                scale,
+                1,
+                0,
+                0,
+                require_act_only_progress=True,
+            ),
+            Case(
+                "orbit-vm-on-demand",
+                load(
+                    "OrbitVmOnDemandWorkflow.sample",
+                    orbit_scale,
+                    span_ms=6_000_000,
+                    lifetime_timer_ms=3_800_000,
+                    idle_timer_ms=1_600_000,
+                    # Give turn 2 time to cancel turn 1's poll while keeping
+                    # maintenance loops shorter than their paired idle wait.
+                    poll_timer_ms=320_000,
+                    offsets_ms=(
+                        760_000,
+                        780_000,
+                        2_600_000,
+                        2_920_000,
+                        3_200_000,
+                        3_600_000,
+                    ),
+                ),
+                orbit_scale,
+                34,
+                10,
+                10,
+                timers_canceled=7,
+                timers_pending=1,
+                require_act_only_progress=True,
+            ),
+        ]
+    )
+    return [
+        replace(
+            case, profile=replace(case.profile, type=f"{case.profile.type}BestCase")
+        )
+        for case in selected
     ]
 
 
@@ -201,6 +371,16 @@ def history_evidence(
         for event in events
         if event.event_type == E.EVENT_TYPE_TIMER_STARTED
     }
+    canceled_timers = [
+        (event.timer_canceled_event_attributes.started_event_id, event.event_id)
+        for event in events
+        if event.event_type == E.EVENT_TYPE_TIMER_CANCELED
+    ]
+    signals = [
+        event.event_id
+        for event in events
+        if event.event_type == E.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED
+    ]
     terminal_schedule = schedules[-1]
     terminal_attributes = terminal_schedule.activity_task_scheduled_event_attributes
     terminal_completion = completed[-1]
@@ -249,8 +429,16 @@ def history_evidence(
         ),
         "timers_started": len(timers),
         "timers_fired": kinds[E.EVENT_TYPE_TIMER_FIRED],
+        "timers_canceled": len(canceled_timers),
+        "timer_canceled_after_signal": any(
+            started in timers and started < signal < canceled
+            for started, canceled in canceled_timers
+            for signal in signals
+        ),
         "markers": kinds[E.EVENT_TYPE_MARKER_RECORDED],
-        "signals": kinds[E.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED],
+        "signals": len(signals),
+        "updates_accepted": kinds[E.EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_ACCEPTED],
+        "updates_completed": kinds[E.EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_COMPLETED],
         "act_activity_results": len(progress_results),
         "terminal_durable": terminal_durable,
         "terminal_durable_schedule": terminal_durable_schedule,
@@ -271,34 +459,64 @@ def check_evidence(
     case: Case, arm: str, row: dict[str, Any], *, external_workers: bool = False
 ) -> list[str]:
     spec, act = ARMS[arm]
+    signals = sum(entry.kind != "update" for entry in case.profile.external)
+    updates = len(case.profile.external) - signals
     expected = {
         "workflow_task_failures": 0,
         "activities_scheduled": case.activities,
         "activities_completed": case.activities,
-        "speculative_timers_fired": case.timers if spec else 0,
-        "timers_started": case.timers + len(case.profile.external),
+        "activities_completed_on_first_attempt": case.activities,
+        "timers_started": case.timers + case.timers_canceled + case.timers_pending,
         "timers_fired": case.timers,
+        "timers_canceled": case.timers_canceled,
         "markers": case.markers,
-        "signals": len(case.profile.external),
-        "terminal_act_close": act,
+        "signals": signals,
+        "updates_accepted": updates,
+        "updates_completed": updates,
     }
-    if external_workers:
-        expected["activities_completed_on_first_attempt"] = case.activities
-        expected["activities_completed_before_workflow_task_checkpoint"] = (
-            case.activities - 1 if spec else 0
-        )
-        expected["terminal_durable_schedule"] = True
-    else:
+    if not external_workers:
         expected["activity_attempts"] = case.activities
-        expected["speculative_activity_attempts"] = case.activities - 1 if spec else 0
-        expected["terminal_durable"] = True
+    if case.require_signal_interruption:
+        expected["timer_canceled_after_signal"] = True
+    if case.durable_terminal_activity:
+        expected["speculative_timers_fired"] = case.timers if spec else 0
+        expected["terminal_act_close"] = act
+        if external_workers:
+            expected["activities_completed_before_workflow_task_checkpoint"] = (
+                case.activities - 1 if spec else 0
+            )
+            expected["terminal_durable_schedule"] = True
+        else:
+            expected["speculative_activity_attempts"] = (
+                case.activities - 1 if spec else 0
+            )
+            expected["terminal_durable"] = True
+    if not spec:
+        expected["speculative_timers_fired"] = 0
+        if not external_workers:
+            expected["speculative_activity_attempts"] = 0
     if not act:
         expected["act_activity_results"] = 0
-    return [
+    errors = [
         f"{key}={row[key]}, expected {value}"
         for key, value in expected.items()
         if row[key] != value
     ]
+    if (
+        spec
+        and not external_workers
+        and not case.durable_terminal_activity
+        and not row["speculative_activity_attempts"]
+    ):
+        errors.append("no speculative Activity attempt")
+    if (
+        act
+        and not spec
+        and case.require_act_only_progress
+        and not row["act_activity_results"]
+    ):
+        errors.append("no ACT Activity result")
+    return errors
 
 
 async def check_arm_capabilities(client: Client, arm: str) -> None:
@@ -326,13 +544,17 @@ async def check_arm_capabilities(client: Client, arm: str) -> None:
 
 
 def arm_worker(
-    client: Client, arm: str, queue: str, attempts: RecordActivityAttempts
+    client: Client,
+    arm: str,
+    queue: str,
+    attempts: RecordActivityAttempts,
+    workflows: Sequence[type],
 ) -> Worker:
     spec, act = ARMS[arm]
     return Worker(
         client,
         task_queue=queue,
-        workflows=WORKFLOWS,
+        workflows=workflows,
         activities=[traffic_activity],
         interceptors=[attempts],
         use_workflow_task_lease=spec,
@@ -358,6 +580,7 @@ async def execute(
     row: dict[str, Any] = {
         "arm": arm,
         "case": case.name,
+        "workflow_type": profile.type,
         "index": index,
         "workflow_id": workflow_id,
         "errors": [],
@@ -369,14 +592,16 @@ async def execute(
         payloads.randbytes(profile.input_bytes),
         speculative=spec,
         speculative_max_ms=SPECULATIVE_MAX_MS if spec else 0,
-        durable_terminal_activity=True,
+        durable_terminal_activity=case.durable_terminal_activity,
     )
-    signal = profile.external[0] if profile.external else None
-    # Include the fixture's offset-zero, no-op signal atomically in every arm.
-    if signal is not None and (
-        len(profile.external) != 1 or signal.offset_ms != 0 or signal.kind != "signal"
-    ):
-        raise ValueError(f"{case.name}: expected one offset-zero signal")
+    external = sorted(profile.external, key=lambda entry: entry.offset_ms)
+    # Deliver the offset-zero no-op signals without interrupting a leased task.
+    start_signal = (
+        external.pop(0)
+        if external and external[0].offset_ms == 0 and external[0].kind == "signal"
+        else None
+    )
+    result_bytes = profile.params.get("result_bytes")
     deadline = timedelta(seconds=case.scale * profile.span_ms / 1000 + 120)
     history = None
     try:
@@ -388,14 +613,37 @@ async def execute(
                 task_queue=queue,
                 execution_timeout=deadline,
                 task_timeout=WORKFLOW_TASK_TIMEOUT,
-                result_type=bytes if signal is None else None,
-                start_signal=signal.name if signal else None,
-                start_signal_args=[payloads.randbytes(signal.bytes)] if signal else [],
+                result_type=bytes if result_bytes is not None else None,
+                start_signal=start_signal.name if start_signal else None,
+                start_signal_args=[payloads.randbytes(start_signal.bytes)]
+                if start_signal
+                else [],
             )
+            start = monotonic()
+            updates = []
+            for entry in external:
+                await asyncio.sleep(
+                    max(0, start + case.scale * entry.offset_ms / 1000 - monotonic())
+                )
+                payload = payloads.randbytes(entry.bytes)
+                if entry.kind == "update":
+                    # Wait for acceptance to preserve message order. A handler
+                    # can finish later while the main workflow processes turns.
+                    updates.append(
+                        await handle.start_update(
+                            entry.name,
+                            payload,
+                            wait_for_stage=WorkflowUpdateStage.ACCEPTED,
+                        )
+                    )
+                else:
+                    await handle.signal(entry.name, payload)
             actual = await handle.result()
+            for update in updates:
+                await update.result()
             history = await handle.fetch_history()
             (out / f"{case.name}-{index:04d}.json").write_text(history.to_json() + "\n")
-        expected = None if signal else result(profile.params["result_bytes"])
+        expected = result(result_bytes) if result_bytes is not None else None
         if actual != expected:
             row["errors"].append("unexpected workflow result")
         attempts = evidence.attempts.pop(workflow_id, []) if evidence else None
@@ -409,15 +657,22 @@ async def execute(
 
 
 def summarize(
-    rows: list[dict[str, Any]], replay_errors: dict[str, str], *, external_workers: bool
+    rows: list[dict[str, Any]],
+    replay_errors: dict[str, str],
+    workloads: Sequence[Case],
+    *,
+    external_workers: bool,
 ) -> dict[str, Any]:
     report = {}
     for arm in ARMS:
         report[arm] = {}
-        for case in ("paid-3", "paid-4", "flora-74"):
-            subset = [row for row in rows if row["arm"] == arm and row["case"] == case]
+        for case in workloads:
+            subset = [
+                row for row in rows if row["arm"] == arm and row["case"] == case.name
+            ]
             finished = [row for row in subset if "workflow_tasks_started" in row]
-            report[arm][case] = {
+            report[arm][case.name] = {
+                "workflow_type": case.profile.type,
                 "starts_scheduled": len(subset),
                 "completed": len(finished),
                 "invalid_runs": sum(bool(row["errors"]) for row in subset),
@@ -452,7 +707,7 @@ def summarize(
                 )
                 if finished
                 else None,
-                "replay_error": replay_errors.get(f"{arm}/{case}"),
+                "replay_error": replay_errors.get(f"{arm}/{case.name}"),
             }
     return report
 
@@ -503,7 +758,8 @@ async def run(args: argparse.Namespace) -> int:
         )
     )
     await asyncio.gather(*(check_arm_capabilities(clients[arm], arm) for arm in ARMS))
-    workflows = cases(args.flora_scale)
+    workloads = cases(args.flora_scale, all_types=args.all_types)
+    workflows = registered_workflows(args.all_types)
     run_id = uuid4().hex[:12]
     prefixes = {arm: f"bestcase-{run_id}-{arm}" for arm in ARMS}
     queues = (
@@ -525,6 +781,15 @@ async def run(args: argparse.Namespace) -> int:
         "queues": queues,
         "run_id": run_id,
         "external_workers": args.external_workers,
+        "all_types": args.all_types,
+        "cases": {
+            case.name: {
+                "workflow_type": case.profile.type,
+                "source_variant": case.profile.variant,
+                "time_scale": case.scale,
+            }
+            for case in workloads
+        },
         "duration_seconds": args.duration,
         "start_interval_seconds": args.interval,
         "flora_scale": args.flora_scale,
@@ -535,7 +800,7 @@ async def run(args: argparse.Namespace) -> int:
     (args.out / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
     async with AsyncExitStack() as stack:
         for arm, evidence in attempts.items():
-            worker = arm_worker(clients[arm], arm, queues[arm], evidence)
+            worker = arm_worker(clients[arm], arm, queues[arm], evidence, workflows)
             await stack.enter_async_context(worker)
         if attempts:
             await asyncio.sleep(2)
@@ -569,12 +834,12 @@ async def run(args: argparse.Namespace) -> int:
                 tasks.extend(
                     asyncio.create_task(execute_and_record(arm, case, index))
                     for arm in ARMS
-                    for case in workflows
+                    for case in workloads
                 )
             await asyncio.sleep(max(0, start + args.duration - monotonic()))
             outcomes = await asyncio.gather(*tasks)
 
-    replayer = Replayer(workflows=WORKFLOWS)
+    replayer = Replayer(workflows=workflows)
     replay_errors = {}
     for row, history in outcomes:
         if row["index"] != 0:
@@ -588,7 +853,10 @@ async def run(args: argparse.Namespace) -> int:
 
     rows = [row for row, _ in outcomes]
     report = json.dumps(
-        summarize(rows, replay_errors, external_workers=args.external_workers), indent=2
+        summarize(
+            rows, replay_errors, workloads, external_workers=args.external_workers
+        ),
+        indent=2,
     )
     (args.out / "summary.json").write_text(report + "\n")
     print(report)
@@ -623,6 +891,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Use prestarted workers on explicit queues",
     )
     parser.add_argument(
+        "--all-types",
+        action="store_true",
+        help="Run all ten trafficprofile types under BestCase workflow names",
+    )
+    parser.add_argument(
         "--duration",
         type=int,
         default=3600,
@@ -644,6 +917,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="new directory for histories and reports",
     )
     args = parser.parse_args(argv)
+    if args.all_types and args.external_workers:
+        parser.error("--all-types requires the benchmark's local workers")
     if (
         args.duration <= 0
         or args.interval <= 0

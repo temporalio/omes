@@ -5,6 +5,8 @@ import zlib
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+from temporalio.worker._workflow_instance import _WorkflowBeingEvictedError
+
 from apps.trafficprofile.api import (
     ActivitySpec,
     activity_options,
@@ -130,6 +132,14 @@ class AsyncHelperTests(unittest.IsolatedAsyncioTestCase):
             timer = new_timer(1, 100)
             timer.cancel()
             call_later.return_value.cancel.assert_called_once_with()
+
+    async def test_timer_cancellation_during_eviction_does_not_raise(self) -> None:
+        loop = asyncio.get_running_loop()
+        with patch.object(loop, "call_later") as call_later:
+            call_later.return_value.cancel.side_effect = _WorkflowBeingEvictedError()
+            timer = new_timer(1, 100)
+            self.assertTrue(timer.cancel())
+            self.assertTrue(timer.cancelled())
 
     async def test_local_activity_runs_even_with_zero_duration(self) -> None:
         with patch(

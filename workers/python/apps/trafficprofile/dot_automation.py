@@ -21,5 +21,7 @@ class DotAutomationWorkflow:
         scale = in_.time_scale
         await _startup_phase(scale, params)
         await api.new_timer(scale, params.jitter_ms)
-        await _finish_phase(scale, params)
+        await _finish_phase(
+            scale, params, durable_terminal_activity=in_.durable_terminal_activity
+        )
         return api.result(params.result_bytes)

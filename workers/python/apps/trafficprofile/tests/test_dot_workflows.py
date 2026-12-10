@@ -31,6 +31,7 @@ class DotWorkflowTests(unittest.IsolatedAsyncioTestCase):
         workflow_type: str,
         *,
         external: Literal["profile", "none", "cancel"] = "profile",
+        durable_terminal_activity: bool = False,
     ) -> WorkflowHistory:
         profile = parse_profile(
             (GO_CONFIGS / "profiles" / f"{workflow_type}.sample.json").read_bytes()
@@ -50,7 +51,12 @@ class DotWorkflowTests(unittest.IsolatedAsyncioTestCase):
             async with worker:
                 handle = await env.client.start_workflow(
                     profile.type,
-                    Input(scale, profile.params, bytes(profile.input_bytes)),
+                    Input(
+                        scale,
+                        profile.params,
+                        bytes(profile.input_bytes),
+                        durable_terminal_activity=durable_terminal_activity,
+                    ),
                     id=profile.type,
                     task_queue=TASK_QUEUE,
                     result_type=bytes,
@@ -171,6 +177,33 @@ class DotWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 "F",
             ],
         )
+
+    async def test_best_case_terminal_activity_is_the_only_command_at_its_checkpoint(
+        self,
+    ) -> None:
+        for workflow_type in ("AutomationProcessor", "DotAutomationWorkflow"):
+            with self.subTest(workflow_type=workflow_type):
+                history = await self.run_sample(
+                    workflow_type, durable_terminal_activity=True
+                )
+                final_schedule = next(
+                    event
+                    for event in reversed(history.events)
+                    if event.event_type == ACTIVITY
+                )
+                checkpoint = (
+                    final_schedule.activity_task_scheduled_event_attributes.workflow_task_completed_event_id
+                )
+                self.assertEqual(
+                    [
+                        event.event_type
+                        for event in history.events
+                        if checkpoint < event.event_id <= final_schedule.event_id
+                        and event.event_type
+                        != EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
+                    ],
+                    [ACTIVITY],
+                )
 
     async def test_dot_dreamer_sample(self) -> None:
         self.assert_history(

@@ -15,7 +15,11 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.converter import value_to_type
 from temporalio.exceptions import ApplicationError
-from temporalio.worker._workflow_instance import _TimerOptions, _TimerOptionsCtxVar
+from temporalio.worker._workflow_instance import (
+    _TimerOptions,
+    _TimerOptionsCtxVar,
+    _WorkflowBeingEvictedError,
+)
 
 from .config import ActivitySpec
 
@@ -210,7 +214,12 @@ class _TimerFuture(asyncio.Future[None]):
     def cancel(self, msg: Any = None) -> bool:
         if not super().cancel(msg):
             return False
-        self._timer.cancel()
+        try:
+            self._timer.cancel()
+        except _WorkflowBeingEvictedError:
+            # Eviction cancels this future from Task.cancel inside the SDK's cancel-everything loop;
+            # letting this escape aborts that loop, so the eviction never completes and the slot leaks.
+            pass
         return True
 
 

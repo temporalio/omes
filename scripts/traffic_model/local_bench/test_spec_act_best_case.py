@@ -1,9 +1,151 @@
+import asyncio
 from pathlib import Path
 
 import pytest
 import spec_act_best_case as bench
 from apps.trafficprofile.config import Profile
+from temporalio import workflow
 from temporalio.api.history.v1 import HistoryEvent
+from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
+
+
+def test_all_types_selects_distinct_sandboxed_workflow_types() -> None:
+    args = bench.parse_args(["--all-types", "--out", "unused"])
+    cases = bench.cases(args.flora_scale, all_types=args.all_types)
+    assert {case.profile.type for case in cases} == {
+        "AutomationEmojiGenerationWorkflowBestCase",
+        "AutomationProcessorBestCase",
+        "ChatGPTAutomationFreeWorkflowBestCase",
+        "ChatGPTAutomationPaidWorkflowBestCase",
+        "DotAutomationWorkflowBestCase",
+        "DotDreamerWorkflowBestCase",
+        "FloraWorkspaceSetupWorkflowBestCase",
+        "FloraWorkspaceSnapshotWorkflowBestCase",
+        "OrbitRootRecoveryWorkflowBestCase",
+        "OrbitVmOnDemandWorkflowBestCase",
+    }
+
+    async def load_workflow_definitions() -> set[str | None]:
+        runner = SandboxedWorkflowRunner()
+        definitions = [
+            workflow._Definition.must_from_class(cls)
+            for cls in bench.registered_workflows(args.all_types)
+        ]
+        for definition in definitions:
+            runner.prepare_workflow(definition)
+        return {definition.name for definition in definitions}
+
+    assert asyncio.run(load_workflow_definitions()) == {
+        case.profile.type for case in cases
+    }
+    assert {case.profile.type for case in bench.cases(args.flora_scale)} == {
+        "ChatGPTAutomationPaidWorkflow",
+        "FloraWorkspaceSnapshotWorkflow",
+    }
+
+
+def test_all_types_rejects_external_workers(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit, match="2"):
+        bench.parse_args(["--all-types", "--external-workers", "--out", "unused"])
+    assert (
+        "--all-types requires the benchmark's local workers" in capsys.readouterr().err
+    )
+
+
+def test_all_types_preserves_required_messages_and_removes_injected_failures() -> None:
+    cases = {case.profile.type: case for case in bench.cases(0.0025, all_types=True)}
+    orbit = cases["OrbitVmOnDemandWorkflowBestCase"]
+    assert [entry.name for entry in orbit.profile.external] == [
+        "prepare_turn",
+        "prepare_turn",
+        "prepare_turn",
+        "track_child_turn",
+        "track_child_turn",
+        "prepare_turn",
+    ]
+    assert orbit.profile.params["poll_retry"]["fail_attempts"] == 0
+    dreamer = cases["DotDreamerWorkflowBestCase"]
+    assert [entry.name for entry in dreamer.profile.external] == ["s1"]
+    signal_offset = dreamer.profile.external[0].offset_ms
+    assert dreamer.profile.params["startup_timer_ms"] < signal_offset
+    assert signal_offset < dreamer.profile.params["long_timer_ms"]
+    setup = cases["FloraWorkspaceSetupWorkflowBestCase"]
+    assert setup.profile.params["activity"]["fail_attempts"] == 0
+    assert setup.profile.params["activity"]["duration_ms"] == 22038
+    recovery = cases["OrbitRootRecoveryWorkflowBestCase"]
+    assert (
+        recovery.profile.params["activity"]["heartbeat_timeout_ms"] * recovery.scale
+        >= 15_000
+    )
+
+
+def test_supported_cases_require_positive_feature_evidence() -> None:
+    case = next(
+        case for case in bench.cases(0.0025, all_types=True) if case.name == "emoji"
+    )
+    events = [
+        HistoryEvent(event_id=1, event_type=bench.E.EVENT_TYPE_WORKFLOW_TASK_COMPLETED),
+        HistoryEvent(
+            event_id=2,
+            event_type=bench.E.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
+            activity_task_scheduled_event_attributes={
+                "activity_id": "1",
+                "workflow_task_completed_event_id": 1,
+            },
+        ),
+        HistoryEvent(
+            event_id=3,
+            event_type=bench.E.EVENT_TYPE_ACTIVITY_TASK_STARTED,
+            activity_task_started_event_attributes={
+                "scheduled_event_id": 2,
+                "attempt": 1,
+            },
+        ),
+        HistoryEvent(
+            event_id=4,
+            event_type=bench.E.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
+            activity_task_completed_event_attributes={
+                "scheduled_event_id": 2,
+                "started_event_id": 3,
+            },
+        ),
+    ]
+    ordinary = bench.history_evidence(events, [("1", 1, False)])
+    assert bench.check_evidence(case, "stock", ordinary) == []
+    assert bench.check_evidence(case, "spec", ordinary) == [
+        "no speculative Activity attempt"
+    ]
+    assert bench.check_evidence(case, "act", ordinary) == ["no ACT Activity result"]
+    speculative = bench.history_evidence(events, [("1", 1, True)])
+    assert bench.check_evidence(case, "combined", speculative) == []
+
+
+@pytest.mark.parametrize("signal_id, interrupted", [(3, False), (5, True)])
+def test_timer_interruption_requires_the_signal_to_arrive_during_the_wait(
+    signal_id: int, interrupted: bool
+) -> None:
+    events = [
+        HistoryEvent(event_id=1, event_type=bench.E.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED),
+        HistoryEvent(
+            event_id=2,
+            event_type=bench.E.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
+            activity_task_completed_event_attributes={"scheduled_event_id": 1},
+        ),
+        HistoryEvent(event_id=4, event_type=bench.E.EVENT_TYPE_TIMER_STARTED),
+        HistoryEvent(
+            event_id=signal_id,
+            event_type=bench.E.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED,
+        ),
+        HistoryEvent(
+            event_id=6,
+            event_type=bench.E.EVENT_TYPE_TIMER_CANCELED,
+            timer_canceled_event_attributes={"started_event_id": 4},
+        ),
+    ]
+    events.sort(key=lambda event: event.event_id)
+    assert (
+        bench.history_evidence(events, [])["timer_canceled_after_signal"] is interrupted
+    )
 
 
 def test_external_worker_tls_is_resolved_per_arm(tmp_path: Path) -> None:
@@ -136,7 +278,9 @@ def test_external_history_records_ordered_spec_and_act_evidence() -> None:
             last_processed_event_id=8,
         ),
     ]
-    case = bench.Case("fixture", Profile(type="fixture"), 1, 2, 0, 0)
+    case = bench.Case(
+        "fixture", Profile(type="fixture"), 1, 2, 0, 0, durable_terminal_activity=True
+    )
 
     external = bench.history_evidence(events, None)
     assert external["activity_attempts"] is None

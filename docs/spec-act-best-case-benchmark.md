@@ -1,8 +1,10 @@
 # Local SPEC and ACT workflow benchmark
 
-The runner starts the same three workloads on four isolated task queues. Use
-four instances of the same prototype Server build, with the same persistence
-settings, to compare server metrics.
+The runner starts matching workloads on four isolated task queues. The default
+suite contains two paid automation fixtures and a Flora snapshot fixture.
+`--all-types` adds a suite covering every trafficprofile Workflow Type. Use
+four instances of the same prototype Server build with the same persistence
+settings to compare server metrics.
 
 | Arm | Speculative prefix and Workflow Task leases | ACT progress commits |
 | --- | --- | --- |
@@ -59,6 +61,7 @@ run_best_case() {
 }
 
 run_best_case --duration 1 --flora-scale 0.0025 --out bench-out/spec-act-smoke
+run_best_case --all-types --duration 1 --flora-scale 0.0025 --out bench-out/spec-act-all-types-smoke
 run_best_case --duration 3600 --interval 60 --out bench-out/spec-act-1h
 ```
 
@@ -77,6 +80,43 @@ nonzero status if an execution, evidence check, or sample replay fails.
 for each workload. On isolated servers, compare start/end deltas of
 `service_requests{operation="CommitWorkflowProgress",service_name="frontend"}`
 to verify the native RPC count.
+
+## All trafficprofile types
+
+`--all-types` registers 10 local Workflow Types with the `BestCase` suffix.
+It starts 11 fixtures in each arm, including both paid poll counts. All arms
+use the same source fixtures, payload sizes, timing and messages. The
+benchmark compresses long timers and external offsets and removes injected
+failures from Flora setup, Orbit root recovery, and Orbit VM on demand. These
+changes represent favorable execution conditions. The 15-second deadline floor
+also applies to configured Activity heartbeat timeouts in this suite.
+
+| Workflow Type | Fixture and benchmark behavior |
+| --- | --- |
+| `AutomationEmojiGenerationWorkflowBestCase` | One Activity |
+| `AutomationProcessorBestCase` | Five Activities and four short timers. The final Activity gets a schedule-only checkpoint. |
+| `ChatGPTAutomationFreeWorkflowBestCase` | Three polls and a server-scheduled status Activity |
+| `ChatGPTAutomationPaidWorkflowBestCase` | Three- and four-poll fixtures with a server-scheduled status Activity |
+| `DotAutomationWorkflowBestCase` | The no-op signal arrives with the start. Startup and jitter timers use 2-second waits, and the final Activity gets a schedule-only checkpoint. |
+| `DotDreamerWorkflowBestCase` | A post-start signal ends the workflow during the long timer wait. |
+| `FloraWorkspaceSetupWorkflowBestCase` | One successful setup Activity |
+| `FloraWorkspaceSnapshotWorkflowBestCase` | 74 timer and Activity cycles with a server-scheduled final Activity |
+| `OrbitRootRecoveryWorkflowBestCase` | One successful recovery Activity |
+| `OrbitVmOnDemandWorkflowBestCase` | 34 Activities, 18 timer starts, 10 fires, seven cancellations, and six Updates delivered in fixture order |
+
+The benchmark replays one exported history per fixture and arm and checks
+successful completion, Activity attempts, workload shape, and required
+messages. The ChatGPT automation, Flora snapshot, AutomationProcessor, and
+DotAutomation cases require an ACT close from the last Activity in ACT-enabled
+arms. AutomationProcessor and DotAutomation emit three bookkeeping markers
+before dispatch so the last Activity's checkpoint can anchor ACT. DotDreamer
+closes on its `s1` signal after canceling the pending timer. In the combined
+arm SPEC can finish an Activity before the Server schedules it, so the ACT
+progress result count can be zero. Use the reported Workflow Task counts,
+speculative attempts and timer firings, and ACT progress results to compare
+each type.
+`run.json`, `records.jsonl`, and `summary.json` include the Workflow Type for
+each case. `--all-types` uses the runner's local workers.
 
 ## Run against test-cell workers
 
