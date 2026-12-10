@@ -848,7 +848,7 @@ async def run_traffic(
                 arm,
                 started[arm],
                 failures,
-                attempts[arm],
+                attempts.get(arm),
                 args.out / arm,
             )
             for arm in ARMS
