@@ -11,6 +11,11 @@ settings, to compare server metrics.
 | `act` | Off | On |
 | `combined` | On | On |
 
+The SPEC and combined arms mark timers and eligible Activities with scaled
+waits of up to 10 seconds for speculative execution and request a maximum
+Workflow Task lease of 10 minutes. All arms use a 10-second Workflow Task
+timeout. The runner records these settings in `run.json`.
+
 The workloads use the existing three- and four-poll ChatGPT paid automation
 fixtures and the 74-cycle Flora snapshot fixture. Paid uses a 0.1 time scale
 (2-second poll intervals). Flora uses 0.01 (about six minutes to completion).
@@ -72,3 +77,44 @@ nonzero status if an execution, evidence check, or sample replay fails.
 for each workload. On isolated servers, compare start/end deltas of
 `service_requests{operation="CommitWorkflowProgress",service_name="frontend"}`
 to verify the native RPC count.
+
+## Run against test-cell workers
+
+Use the same combined Python worker image in each cell, built with Python SDK
+`cf6b9d67856a43882af5ec13f88880b4d93b0e26` and native Core
+`cf43e8fe71d794d75e0bb487510640eef7b61443`. Set
+`OMES_APP=trafficprofile` in the Python OMES container environment, or pass
+`--app trafficprofile` to `temporal-omes run-worker`. Give each arm an isolated
+namespace and task queue. OMES derives the queue as `omes-<run-id>` for a worker
+started with `--run-id <run-id>` and queue suffixes disabled.
+
+| Arm | `TRAFFICPROFILE_WFT_LEASE` | `OMES_WORKER_HEARTBEAT_INTERVAL_S` | `TRAFFICPROFILE_ACT` |
+| --- | --- | --- | --- |
+| `stock` | Unset | Unset | `0` |
+| `spec` | `600` | `1` | `0` |
+| `act` | Unset | Unset | `1` |
+| `combined` | `600` | `1` | `1` |
+
+Start the workers and confirm they are polling their queues. Run the driver
+from the OMES repository root. The locked Python project builds the same SDK
+and native Core as the worker image.
+
+```sh
+uv run --project workers/python --locked python \
+  scripts/traffic_model/local_bench/spec_act_best_case.py --external-workers \
+  --stock "$stock_address" --stock-namespace "$stock_namespace" --stock-task-queue "$stock_queue" \
+  --spec "$spec_address" --spec-namespace "$spec_namespace" --spec-task-queue "$spec_queue" \
+  --act "$act_address" --act-namespace "$act_namespace" --act-task-queue "$act_queue" \
+  --combined "$combined_address" --combined-namespace "$combined_namespace" --combined-task-queue "$combined_queue" \
+  --tls-cert-path "$cert_path" --tls-key-path "$key_path" \
+  --duration 1 --flora-scale 0.0025 --out bench-out/spec-act-cell-smoke
+```
+
+If a cell has its own mTLS credentials, pass both `--<arm>-tls-cert-path` and
+`--<arm>-tls-key-path` for that arm. `run.json` records the endpoint, namespace,
+and queue per arm. The lease value in `run.json` is the expected worker
+setting. Confirm the worker reports a 600-second lease in its resolved config
+log in the SPEC and combined arms. The driver checks Activity completions
+preceding their linked Workflow Task checkpoint for SPEC and uses workflow
+progress metadata for ACT. Worker attempt and token fields are `null` with
+`--external-workers`.

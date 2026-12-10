@@ -1,19 +1,19 @@
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from datetime import timedelta
 from importlib import import_module
 from pkgutil import iter_modules
 
+from harness import App, ProjectHandlers, WorkerContext, default_client_factory
 from temporalio.client import Client
 from temporalio.worker import (
     PollerBehaviorAutoscaling,
     PollerBehaviorSimpleMaximum,
     Worker,
 )
-
-from harness import App, ProjectHandlers, WorkerContext, default_client_factory
 
 from . import __path__
 from .activity import traffic_activity
@@ -48,12 +48,23 @@ def lease_kwargs() -> dict[str, object]:
 
 
 def build_worker(client: Client, context: WorkerContext) -> Worker:
+    kwargs = {**context.worker_kwargs, **lease_kwargs()}
+    act = os.environ.get("TRAFFICPROFILE_ACT", "")
+    option = "speculative_workflow_task_on_activity_completion"
+    if act == "0":
+        kwargs.pop(option, None)
+    elif act == "1":
+        if option not in inspect.signature(Worker).parameters:
+            raise ValueError("TRAFFICPROFILE_ACT=1 requires the Python SDK with ACT")
+        kwargs[option] = True
+    elif act:
+        raise ValueError("TRAFFICPROFILE_ACT must be 0 or 1")
     worker = Worker(
         client,
         task_queue=context.task_queue,
         workflows=[cls for _, cls in registrations],
         activities=[traffic_activity],
-        **{**context.worker_kwargs, **lease_kwargs()},  # type: ignore[arg-type]
+        **kwargs,
     )
     resolved: dict[str, str | int | float | bool | None] = {}
     for name, value in worker.config().items():

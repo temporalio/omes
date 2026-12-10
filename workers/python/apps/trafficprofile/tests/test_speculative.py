@@ -1,5 +1,6 @@
 import asyncio
 import contextvars
+import inspect
 import json
 import logging
 import os
@@ -10,10 +11,8 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
-from temporalio.client import Client
-from temporalio.worker._workflow_instance import _TimerOptionsCtxVar
-
 from apps.trafficprofile import api
+from apps.trafficprofile import app as trafficprofile_app
 from apps.trafficprofile.api import (
     ActivitySpec,
     Input,
@@ -26,6 +25,8 @@ from apps.trafficprofile.app import build_worker, lease_kwargs
 from apps.trafficprofile.config import parse_config
 from apps.trafficprofile.driver import Driver
 from harness import ProjectInitContext, ProjectRunMetadata, WorkerContext
+from temporalio.client import Client
+from temporalio.worker._workflow_instance import _TimerOptionsCtxVar
 
 
 def _capture_start_activity(
@@ -191,16 +192,36 @@ def test_driver_rejects_speculative_on_stock_sdk(
     assert not records_path.exists()
 
 
+@pytest.mark.parametrize(
+    ("act", "worker_kwargs", "enabled"),
+    [
+        ("", {}, False),
+        ("", {"speculative_workflow_task_on_activity_completion": True}, True),
+        ("0", {"speculative_workflow_task_on_activity_completion": True}, False),
+        ("1", {}, True),
+    ],
+)
 def test_worker_logs_resolved_config(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    act: str,
+    worker_kwargs: dict[str, bool],
+    enabled: bool,
 ) -> None:
+    if (
+        enabled
+        and "speculative_workflow_task_on_activity_completion"
+        not in inspect.signature(trafficprofile_app.Worker).parameters
+    ):
+        pytest.skip("requires the ACT SDK")
+    monkeypatch.setenv("TRAFFICPROFILE_ACT", act)
     monkeypatch.setenv("TRAFFICPROFILE_WFT_SLOTS", "8000")
     monkeypatch.delenv("TRAFFICPROFILE_WFT_LEASE", raising=False)
     context = WorkerContext(
         logger=logging.getLogger(__name__),
         task_queue="queue",
         err_on_unimplemented=False,
-        worker_kwargs={},
+        worker_kwargs=worker_kwargs,
     )
 
     async def make_worker() -> None:
@@ -226,6 +247,30 @@ def test_worker_logs_resolved_config(
     config = json.loads(line.removeprefix(prefix))
     assert config["max_cached_workflows"] == 8000
     assert config["max_concurrent_workflow_tasks"] == 8000
+    assert (
+        config.get("speculative_workflow_task_on_activity_completion", False) == enabled
+    )
+
+
+def test_worker_rejects_act_on_unsupported_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    class WorkerWithoutAct:
+        pass
+
+    monkeypatch.setenv("TRAFFICPROFILE_ACT", "1")
+    monkeypatch.setattr(trafficprofile_app, "Worker", WorkerWithoutAct)
+    context = WorkerContext(
+        logger=logging.getLogger(__name__),
+        task_queue="queue",
+        err_on_unimplemented=False,
+        worker_kwargs={},
+    )
+
+    async def make_worker() -> None:
+        client = await Client.connect("unused:1", lazy=True)
+        with pytest.raises(ValueError, match="TRAFFICPROFILE_ACT.*SDK"):
+            build_worker(client, context)
+
+    asyncio.run(make_worker())
 
 
 class LeaseTests(unittest.TestCase):
