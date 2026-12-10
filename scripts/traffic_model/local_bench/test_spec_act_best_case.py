@@ -44,12 +44,17 @@ def test_all_types_selects_distinct_sandboxed_workflow_types() -> None:
     }
 
 
-def test_all_types_rejects_external_workers(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit, match="2"):
-        bench.parse_args(["--all-types", "--external-workers", "--out", "unused"])
-    assert (
-        "--all-types requires the benchmark's local workers" in capsys.readouterr().err
-    )
+def test_worker_app_registers_every_best_case_type() -> None:
+    import apps.trafficprofile.app  # noqa: F401  (imports every workflow module)
+    from apps.trafficprofile.api import registrations
+
+    registered = dict(registrations)
+    for cls in bench.registered_workflows(all_types=True):
+        name = workflow._Definition.must_from_class(cls).name
+        assert registered.get(name) is cls
+    args = bench.parse_args(["--all-types", "--external-workers", "--out", "unused"]
+        + [flag for arm in bench.ARMS for flag in (f"--{arm}-task-queue", f"q-{arm}")])
+    assert args.all_types and args.external_workers
 
 
 def test_all_types_preserves_required_messages_and_removes_injected_failures() -> None:

@@ -27,7 +27,7 @@ from apps.trafficprofile.api import SPECULATIVE_SUPPORTED, Input, result
 from apps.trafficprofile.chat_gpt_automation import ChatGPTAutomationPaidWorkflow
 from apps.trafficprofile.config import Profile, parse_profile
 from apps.trafficprofile.flora_workspace_snapshot import FloraWorkspaceSnapshotWorkflow
-from spec_act_workflows import ALL_WORKFLOWS
+from apps.trafficprofile.best_case import ALL_WORKFLOWS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import model  # noqa: E402
@@ -1218,8 +1218,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     # shortcut: narrows the module-level arm table in place; pass arms explicitly if this grows.
     for arm in set(ARMS) - set(arms):
         del ARMS[arm]
-    if args.all_types and args.external_workers:
-        parser.error("--all-types requires the benchmark's local workers")
     if args.traffic_scale is not None and not (
         args.all_types and 0 < args.traffic_scale <= 1
     ):

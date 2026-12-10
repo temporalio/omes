@@ -116,28 +116,40 @@ progress result count can be zero. Use the reported Workflow Task counts,
 speculative attempts and timer firings, and ACT progress results to compare
 each type.
 `run.json`, `records.jsonl`, and `summary.json` include the Workflow Type for
-each case. `--all-types` uses the runner's local workers.
+each case. `--all-types` works with the runner's local workers or with `--external-workers`.
 
 ## Run all types against the four test cells
 
 `run_cells.sh` runs `--all-types` at 0.1% of production traffic in real time
 (`--traffic-scale 0.001`, `--speculative-max-ms 60000`, the Server's lease cap)
-against the four `.e2e` namespaces: `ns-timli-stock-python`, `ns-timli-spec-1207`,
-`ns-timli-act-1208` and `ns-timli-spec-act-1208` (the `combined` arm). It
-starts one runner process per arm, each hosting its own worker, and releases
-all four at the same second, two minutes after launch. Each namespace must have
-no running workflows. The spec and spec-act cells need
-`history.workflowTaskMaxLeaseDuration` set to `15m`.
+in the four test cells: `s-timli-stock-python`, `s-timli-spec-1207`,
+`s-timli-act-1208` and `s-timli-spec-act-1208` (the `combined` arm). The
+`BestCase` types live in `workers/python/apps/trafficprofile/best_case.py` and
+register with the worker app, so the in-cell worker runs them.
+
+The script creates one worker Job in each cell's `omes` namespace from `IMAGE`.
+Every arm uses the same image, 6,000 Workflow Task slots and cache entries, and
+1,000 Activity slots. The environment sets the arm: `TRAFFICPROFILE_WFT_LEASE=0`
+(server lease cap) and a one-second worker heartbeat for SPEC, and
+`TRAFFICPROFILE_ACT=1` for ACT. After the four workers poll, one local runner
+process per arm starts that arm's traffic with `--external-workers`, all at the
+same second. Each namespace must have no running workflows. The spec and
+spec-act cells need `history.workflowTaskMaxLeaseDuration` set to `15m`.
 
 ```sh
-scripts/traffic_model/local_bench/run_cells.sh 7200 bench-out/cells-0p1-rt-01
+IMAGE=450777629615.dkr.ecr.us-west-2.amazonaws.com/omes@sha256:<digest> \
+  scripts/traffic_model/local_bench/run_cells.sh 7200 bench-out/cells-0p1-rt-01
 ```
 
-The script uses `~/cell.crt` and `~/cell.key` unless `CERT` and `KEY` are set,
-and `uv run --project workers/python --locked python` unless `PYTHON` names an
-interpreter with the combined SDK. After the window it terminates the workflows
-still running on each arm's queue. Each `run-<arm>/window.json` holds the
-traffic window for the cell metric queries.
+Build `IMAGE` from a combined SDK worker image, such as
+`omes:python-bench-20261209-spec-act-evictfix` (SDK `cf6b9d67`, native bridge
+`38e79f31…`), with this branch's `workers/python/apps/trafficprofile`. The
+script uses `~/cell.crt`, `~/cell.key` and `~/.cloud-tools/ct.py` unless `CERT`,
+`KEY` and `CT` are set, and `uv run --project workers/python --locked python`
+unless `PYTHON` names an interpreter with the combined SDK. After the window it
+terminates the workflows still running on each arm's queue and deletes the
+worker Jobs. Each `run-<arm>/window.json` holds the traffic window for the cell
+metric queries.
 
 ## Run against test-cell workers
 

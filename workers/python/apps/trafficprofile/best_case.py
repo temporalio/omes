@@ -1,4 +1,7 @@
-"""Benchmark-only Workflow Types. Keep the source Workflow bodies and handlers."""
+"""Benchmark-only Workflow Types. Keep the source Workflow bodies and handlers.
+
+They register with the worker app so in-cell workers can run the best-case benchmark.
+"""
 
 from apps.trafficprofile.automation_processor import AutomationProcessor
 from apps.trafficprofile.chat_gpt_automation import (
@@ -15,74 +18,74 @@ from apps.trafficprofile.orbit_vm_on_demand import OrbitVmOnDemandWorkflow
 from temporalio import workflow
 
 with workflow.unsafe.imports_passed_through():
-    from apps.trafficprofile.api import Input
+    from apps.trafficprofile.api import Input, register
 
 
 # The SDK inherits message handlers, but requires @workflow.run on each definition.
-@workflow.defn
+@register("AutomationEmojiGenerationWorkflowBestCase")
 class AutomationEmojiGenerationWorkflowBestCase(AutomationEmojiGenerationWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> bytes:
         return await super().run(in_)
 
 
-@workflow.defn
+@register("AutomationProcessorBestCase")
 class AutomationProcessorBestCase(AutomationProcessor):
     @workflow.run
     async def run(self, in_: Input) -> bytes:
         return await super().run(in_)
 
 
-@workflow.defn
+@register("ChatGPTAutomationFreeWorkflowBestCase")
 class ChatGPTAutomationFreeWorkflowBestCase(ChatGPTAutomationFreeWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> bytes:
         return await super().run(in_)
 
 
-@workflow.defn
+@register("ChatGPTAutomationPaidWorkflowBestCase")
 class ChatGPTAutomationPaidWorkflowBestCase(ChatGPTAutomationPaidWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> bytes:
         return await super().run(in_)
 
 
-@workflow.defn
+@register("DotAutomationWorkflowBestCase")
 class DotAutomationWorkflowBestCase(DotAutomationWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> bytes:
         return await super().run(in_)
 
 
-@workflow.defn
+@register("DotDreamerWorkflowBestCase")
 class DotDreamerWorkflowBestCase(DotDreamerWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> bytes:
         return await super().run(in_)
 
 
-@workflow.defn
+@register("FloraWorkspaceSetupWorkflowBestCase")
 class FloraWorkspaceSetupWorkflowBestCase(FloraWorkspaceSetupWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> bytes:
         return await super().run(in_)
 
 
-@workflow.defn
+@register("FloraWorkspaceSnapshotWorkflowBestCase")
 class FloraWorkspaceSnapshotWorkflowBestCase(FloraWorkspaceSnapshotWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> None:
         await super().run(in_)
 
 
-@workflow.defn
+@register("OrbitRootRecoveryWorkflowBestCase")
 class OrbitRootRecoveryWorkflowBestCase(OrbitRootRecoveryWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> bytes:
         return await super().run(in_)
 
 
-@workflow.defn
+@register("OrbitVmOnDemandWorkflowBestCase")
 class OrbitVmOnDemandWorkflowBestCase(OrbitVmOnDemandWorkflow):
     @workflow.run
     async def run(self, in_: Input) -> None:
