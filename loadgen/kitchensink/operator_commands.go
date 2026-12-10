@@ -1,6 +1,7 @@
 package kitchensink
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ func (e *ClientActionsExecutor) executeStandaloneActivityOperatorCommands(
 	if act == nil {
 		return fmt.Errorf("DoStandaloneActivityOperatorCommands.activity is required")
 	}
-	if act.TaskQueue == "" {
+	if act.TaskQueue == "" && e.WorkflowOptions.TaskQueue == "" {
 		return fmt.Errorf("DoStandaloneActivityOperatorCommands.activity.task_queue is required")
 	}
 	commandType := action.GetCommandType()
@@ -66,7 +67,7 @@ func (e *ClientActionsExecutor) executeStandaloneActivityOperatorCommands(
 
 	handle, err := e.Client.ExecuteActivity(ctx, client.StartActivityOptions{
 		ID:                     activityID,
-		TaskQueue:              act.TaskQueue,
+		TaskQueue:              cmp.Or(act.TaskQueue, e.WorkflowOptions.TaskQueue),
 		ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
 		StartToCloseTimeout:    act.StartToCloseTimeout.AsDuration(),
 		HeartbeatTimeout:       act.HeartbeatTimeout.AsDuration(),

@@ -2,21 +2,26 @@ mod protos;
 
 use crate::protos::temporal::omes::kitchen_sink::{ActivityCancellationType, ContinueAsNewAction};
 use crate::protos::temporal::{
-    api::common::v1::{Memo, Payload, Payloads, RetryPolicy},
+    api::common::v1::{Memo, Payload, Payloads, Priority as ProtoPriority, RetryPolicy},
+    api::failure::v1::Failure,
     omes::kitchen_sink::{
         action, awaitable_choice, client_action, do_actions_update, do_query, do_signal,
         do_signal::do_signal_actions,
         do_signal::DoSignalActions,
-        do_update, execute_activity_action,
-        execute_activity_action::{ClientActivity, PayloadActivity},
+        do_standalone_activity_operator_commands, do_update, execute_activity_action,
+        execute_activity_action::{
+            ClientActivity, HeartbeatTimeoutActivity, PayloadActivity, RetryableErrorActivity,
+            TimeoutActivity,
+        },
         nexus_operation_request, nexus_workflow_action, with_start_client_action, Action,
-        ActionSet, AwaitWorkflowState, AwaitableChoice, ClientAction, ClientActionSet,
-        ClientSequence, DoQuery, DoSignal, DoUpdate, ExecuteActivityAction,
-        ExecuteChildWorkflowAction, ExecuteNexusOperation, HandlerInvocation,
-        NexusOperationRequest, NexusWorkflowAction, NexusWorkflowStartOptions,
-        RemoteActivityOptions, ReturnResultAction, SetPatchMarkerAction, TestInput, TimerAction,
-        UpsertMemoAction, UpsertSearchAttributesAction, WithStartClientAction, WorkflowInput,
-        WorkflowState,
+        ActionSet, AwaitPendingActions, AwaitWorkflowState, AwaitableChoice, CancelWorkflowAction,
+        ClientAction, ClientActionSet, ClientSequence, DoDescribe, DoQuery, DoSignal,
+        DoStandaloneActivity, DoStandaloneActivityOperatorCommands, DoStandaloneNexusOperation,
+        DoUpdate, ExecuteActivityAction, ExecuteChildWorkflowAction, ExecuteNexusOperation,
+        HandlerInvocation, NexusOperationRequest, NexusWorkflowAction, NexusWorkflowStartOptions,
+        RemoteActivityOptions, ReturnErrorAction, ReturnResultAction, SendSignalAction,
+        SetPatchMarkerAction, TestInput, TimerAction, UpsertMemoAction,
+        UpsertSearchAttributesAction, WithStartClientAction, WorkflowInput, WorkflowState,
     },
 };
 use anyhow::Error;
@@ -87,6 +92,12 @@ struct GeneratorConfig {
     max_initial_actions: usize,
     /// Whether to generate local activities
     local_activities: bool,
+    /// Server-gated standalone activity and Nexus client commands.
+    #[serde(default)]
+    enable_standalone_commands: bool,
+    /// Generate external workflow signal and cancellation from Python workflows.
+    #[serde(default)]
+    enable_external_workflow_commands: bool,
 }
 
 impl Default for GeneratorConfig {
@@ -101,6 +112,8 @@ impl Default for GeneratorConfig {
             action_chances: Default::default(),
             max_initial_actions: 10,
             local_activities: false,
+            enable_standalone_commands: false,
+            enable_external_workflow_commands: false,
         }
     }
 }
@@ -228,43 +241,33 @@ fn example(args: ExampleCmd) -> Result<(), Error> {
     let client_sequence = ClientSequence {
         action_sets: vec![
             ClientActionSet {
-                actions: vec![{
-                    // Reset counter for new ClientActionSet
-                    ARB_CONTEXT.with_borrow_mut(|c| c.next_signal_id = 0);
-                    mk_client_signal_action([TimerAction {
-                        milliseconds: 100,
-                        awaitable_choice: None,
-                    }
-                    .into()])
-                }],
+                actions: vec![mk_client_signal_action([TimerAction {
+                    milliseconds: 100,
+                    awaitable_choice: None,
+                }
+                .into()])],
                 concurrent: false,
                 wait_at_end: Some(Duration::from_secs(1).try_into().unwrap()),
                 wait_for_current_run_to_finish_at_end: false,
             },
             ClientActionSet {
-                actions: vec![{
-                    // Reset counter for new ClientActionSet
-                    ARB_CONTEXT.with_borrow_mut(|c| c.next_signal_id = 0);
-                    mk_client_signal_action([
-                        TimerAction {
-                            milliseconds: 100,
-                            awaitable_choice: None,
-                        }
-                        .into(),
-                        ExecuteActivityAction {
-                            activity_type: Some(execute_activity_action::ActivityType::Noop(())),
-                            start_to_close_timeout: Some(
-                                Duration::from_secs(1).try_into().unwrap(),
-                            ),
-                            ..Default::default()
-                        }
-                        .into(),
-                        ReturnResultAction {
-                            return_this: Some(empty_payload()),
-                        }
-                        .into(),
-                    ])
-                }],
+                actions: vec![mk_client_signal_action([
+                    TimerAction {
+                        milliseconds: 100,
+                        awaitable_choice: None,
+                    }
+                    .into(),
+                    ExecuteActivityAction {
+                        activity_type: Some(execute_activity_action::ActivityType::Noop(())),
+                        start_to_close_timeout: Some(Duration::from_secs(1).try_into().unwrap()),
+                        ..Default::default()
+                    }
+                    .into(),
+                    ReturnResultAction {
+                        return_this: Some(empty_payload()),
+                    }
+                    .into(),
+                ])],
                 ..Default::default()
             },
         ],
@@ -302,7 +305,6 @@ fn generate(args: GenerateCmd) -> Result<(), Error> {
         cur_workflow_state: stable_workflow_state(),
         generating_initial_actions: false,
         action_set_nest_level: 0,
-        next_signal_id: 0,
     };
     ARB_CONTEXT.set(context);
 
@@ -341,9 +343,6 @@ struct ArbContext {
     cur_workflow_state: WorkflowState,
     generating_initial_actions: bool,
     action_set_nest_level: usize,
-    /// Tracks the next signal ID to assign. Signal IDs are consecutive integers starting from 0,
-    /// scoped to each ClientActionSet. This counter is reset at the start of each ClientActionSet.
-    next_signal_id: i32,
 }
 
 impl<'a> Arbitrary<'a> for TestInput {
@@ -372,12 +371,28 @@ impl<'a> Arbitrary<'a> for TestInput {
             0,
             mk_action_set([action::Variant::SetWorkflowState(stable_workflow_state())]),
         );
+        workflow_input.expected_signal_count = 1;
+        workflow_input.expected_signal_ids = vec![1];
 
         let mut ti = Self {
             workflow_input: Some(workflow_input),
             client_sequence: None,
             with_start_action: with_start_action,
         };
+        client_sequence
+            .action_sets
+            .insert(0, nexus_lifecycle_set(u)?);
+        if ARB_CONTEXT.with_borrow(|c| c.config.enable_external_workflow_commands) {
+            client_sequence
+                .action_sets
+                .insert(0, external_workflow_commands_set(u)?);
+        }
+        client_sequence.action_sets.insert(0, signal_dedup_set());
+        if ARB_CONTEXT.with_borrow(|c| c.config.enable_standalone_commands) {
+            client_sequence
+                .action_sets
+                .insert(0, standalone_command_set());
+        }
 
         // Finally, return at the end
         client_sequence.action_sets.push(ClientActionSet {
@@ -390,6 +405,363 @@ impl<'a> Arbitrary<'a> for TestInput {
         ti.client_sequence = Some(client_sequence);
         Ok(ti)
     }
+}
+
+fn signal_dedup_set() -> ClientActionSet {
+    let signal = |action| ClientAction {
+        variant: Some(client_action::Variant::DoSignal(DoSignal {
+            variant: Some(do_signal::Variant::DoSignalActions(DoSignalActions {
+                signal_id: 1,
+                variant: Some(do_signal_actions::Variant::DoActionsInMain(mk_action_set(
+                    [action],
+                ))),
+            })),
+            with_start: false,
+        })),
+    };
+    ClientActionSet {
+        actions: vec![
+            signal(action::Variant::Timer(TimerAction {
+                milliseconds: 0,
+                ..Default::default()
+            })),
+            signal(action::Variant::ReturnError(ReturnErrorAction {
+                failure: Some(Failure {
+                    message: "duplicate signal was executed".to_string(),
+                    ..Default::default()
+                }),
+            })),
+        ],
+        ..Default::default()
+    }
+}
+
+fn external_workflow_commands_set(u: &mut Unstructured<'_>) -> arbitrary::Result<ClientActionSet> {
+    let workflow_id = format!("external-fuzz-target-{}", u.arbitrary::<u64>()?);
+    let start = action::Variant::NexusOperation(ExecuteNexusOperation {
+        endpoint: ARB_CONTEXT.with_borrow(|c| c.nexus_endpoint.clone()),
+        operation: "execute".to_string(),
+        input: Some(NexusOperationRequest {
+            action: Some(nexus_operation_request::Action::WorkflowAction(
+                NexusWorkflowAction {
+                    workflow_id: workflow_id.clone(),
+                    start_options: Some(NexusWorkflowStartOptions {
+                        workflow_input: Some(WorkflowInput {
+                            initial_actions: vec![mk_action_set([
+                                action::Variant::Timer(TimerAction {
+                                    milliseconds: 30_000,
+                                    awaitable_choice: Some(AwaitableChoice {
+                                        condition: Some(
+                                            awaitable_choice::Condition::WaitFinish(()),
+                                        ),
+                                    }),
+                                }),
+                                action::Variant::ReturnResult(ReturnResultAction {
+                                    return_this: Some(empty_payload()),
+                                }),
+                            ])],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                    action: Some(nexus_workflow_action::Action::Signal(DoSignal {
+                        variant: Some(do_signal::Variant::DoSignalActions(DoSignalActions {
+                            variant: Some(do_signal_actions::Variant::DoActions(mk_action_set([]))),
+                            ..Default::default()
+                        })),
+                        with_start: true,
+                    })),
+                    ..Default::default()
+                },
+            )),
+        }),
+        awaitable_choice: Some(AwaitableChoice {
+            condition: Some(awaitable_choice::Condition::WaitFinish(())),
+        }),
+        expected_output: Some(json_payload(&workflow_id)),
+    });
+    let signal = action::Variant::SendSignal(SendSignalAction {
+        workflow_id: workflow_id.clone(),
+        signal_name: "do_actions_signal".to_string(),
+        arg: Some(to_proto_payload(
+            DoSignalActions {
+                variant: Some(do_signal_actions::Variant::DoActions(mk_action_set([
+                    action::Variant::Timer(TimerAction {
+                        milliseconds: 0,
+                        ..Default::default()
+                    }),
+                ]))),
+                ..Default::default()
+            },
+            "temporal.omes.kitchen_sink.DoSignal.DoSignalActions",
+        )),
+        awaitable_choice: Some(AwaitableChoice {
+            condition: Some(awaitable_choice::Condition::WaitFinish(())),
+        }),
+        ..Default::default()
+    });
+    Ok(ClientActionSet {
+        actions: vec![mk_client_signal_action([
+            start,
+            signal,
+            action::Variant::CancelWorkflow(CancelWorkflowAction {
+                workflow_id,
+                ..Default::default()
+            }),
+            action::Variant::AwaitPendingActions(AwaitPendingActions {}),
+        ])],
+        ..Default::default()
+    })
+}
+
+fn standalone_command_set() -> ClientActionSet {
+    let echo = ClientAction {
+        variant: Some(client_action::Variant::DoStandaloneNexusOperation(
+            DoStandaloneNexusOperation {
+                operation: Some(ExecuteNexusOperation {
+                    endpoint: ARB_CONTEXT.with_borrow(|c| c.nexus_endpoint.clone()),
+                    operation: "execute".to_string(),
+                    input: Some(NexusOperationRequest {
+                        action: Some(nexus_operation_request::Action::Echo(
+                            "standalone-echo".to_string(),
+                        )),
+                    }),
+                    awaitable_choice: Some(AwaitableChoice {
+                        condition: Some(awaitable_choice::Condition::WaitFinish(())),
+                    }),
+                    expected_output: Some(json_payload("standalone-echo")),
+                }),
+            },
+        )),
+    };
+    let activity = ClientAction {
+        variant: Some(client_action::Variant::DoStandaloneActivity(
+            DoStandaloneActivity {
+                activity: Some(ExecuteActivityAction {
+                    activity_type: Some(execute_activity_action::ActivityType::Noop(())),
+                    start_to_close_timeout: Some(Duration::from_secs(10).try_into().unwrap()),
+                    ..Default::default()
+                }),
+            },
+        )),
+    };
+    let nexus_activity = ClientAction {
+        variant: Some(client_action::Variant::DoStandaloneNexusOperation(
+            DoStandaloneNexusOperation {
+                operation: Some(ExecuteNexusOperation {
+                    endpoint: ARB_CONTEXT.with_borrow(|c| c.nexus_endpoint.clone()),
+                    operation: "execute".to_string(),
+                    input: Some(NexusOperationRequest {
+                        action: Some(nexus_operation_request::Action::StartActivity(
+                            ExecuteActivityAction {
+                                activity_type: Some(
+                                    execute_activity_action::ActivityType::Noop(()),
+                                ),
+                                start_to_close_timeout: Some(
+                                    Duration::from_secs(10).try_into().unwrap(),
+                                ),
+                                ..Default::default()
+                            },
+                        )),
+                    }),
+                    awaitable_choice: Some(AwaitableChoice {
+                        condition: Some(awaitable_choice::Condition::WaitFinish(())),
+                    }),
+                    ..Default::default()
+                }),
+            },
+        )),
+    };
+    let operator_activity = ExecuteActivityAction {
+        activity_type: Some(execute_activity_action::ActivityType::Heartbeat(
+            HeartbeatTimeoutActivity {
+                fail_attempts: 0,
+                success_duration: Some(Duration::from_secs(5).try_into().unwrap()),
+                heartbeat_interval: Some(Duration::from_millis(100).try_into().unwrap()),
+                ..Default::default()
+            },
+        )),
+        schedule_to_close_timeout: Some(Duration::from_secs(20).try_into().unwrap()),
+        start_to_close_timeout: Some(Duration::from_secs(10).try_into().unwrap()),
+        heartbeat_timeout: Some(Duration::from_secs(2).try_into().unwrap()),
+        retry_policy: Some(RetryPolicy {
+            maximum_attempts: 2,
+            initial_interval: Some(Duration::from_millis(100).try_into().unwrap()),
+            backoff_coefficient: 2.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut actions = vec![echo, activity, nexus_activity];
+    for command in [
+        do_standalone_activity_operator_commands::CommandType::Pause,
+        do_standalone_activity_operator_commands::CommandType::Reset,
+        do_standalone_activity_operator_commands::CommandType::Update,
+    ] {
+        actions.push(ClientAction {
+            variant: Some(
+                client_action::Variant::DoStandaloneActivityOperatorCommands(
+                    DoStandaloneActivityOperatorCommands {
+                        activity: Some(operator_activity.clone()),
+                        command_type: command as i32,
+                    },
+                ),
+            ),
+        });
+    }
+    ClientActionSet {
+        actions,
+        ..Default::default()
+    }
+}
+
+// A known workflow target lets Nexus query, update, and signal exercise successful
+// results without depending on the random client sequence's ordering.
+fn nexus_lifecycle_set(u: &mut Unstructured<'_>) -> arbitrary::Result<ClientActionSet> {
+    let endpoint = ARB_CONTEXT.with_borrow(|c| c.nexus_endpoint.clone());
+    let workflow_id = format!("nexus-fuzz-target-{}", u.arbitrary::<u64>()?);
+    let base_state = stable_workflow_state();
+    let mut waited_state = base_state.clone();
+    waited_state
+        .kvs
+        .insert("2".to_string(), WF_STATE_FIELD_VALUE.to_string());
+    let mut updated_state = waited_state.clone();
+    updated_state
+        .kvs
+        .insert("1".to_string(), WF_STATE_FIELD_VALUE.to_string());
+    let request = |workflow_action: NexusWorkflowAction,
+                   condition: awaitable_choice::Condition,
+                   expected_output: Option<Payload>| {
+        action::Variant::NexusOperation(ExecuteNexusOperation {
+            endpoint: endpoint.clone(),
+            operation: "execute".to_string(),
+            input: Some(NexusOperationRequest {
+                action: Some(nexus_operation_request::Action::WorkflowAction(
+                    workflow_action,
+                )),
+            }),
+            awaitable_choice: Some(AwaitableChoice {
+                condition: Some(condition),
+            }),
+            expected_output,
+        })
+    };
+
+    let start = request(
+        NexusWorkflowAction {
+            workflow_id: workflow_id.clone(),
+            start_options: Some(NexusWorkflowStartOptions {
+                workflow_input: Some(WorkflowInput {
+                    initial_actions: vec![
+                        mk_action_set([action::Variant::SetWorkflowState(base_state.clone())]),
+                        ActionSet {
+                            actions: vec![
+                                Action {
+                                    variant: Some(action::Variant::AwaitWorkflowState(
+                                        AwaitWorkflowState {
+                                            key: "2".to_string(),
+                                            value: WF_STATE_FIELD_VALUE.to_string(),
+                                        },
+                                    )),
+                                },
+                                Action {
+                                    variant: Some(action::Variant::NestedActionSet(mk_action_set(
+                                        [
+                                            action::Variant::Timer(TimerAction {
+                                                milliseconds: 100,
+                                                awaitable_choice: Some(AwaitableChoice {
+                                                    condition: Some(
+                                                        awaitable_choice::Condition::WaitFinish(()),
+                                                    ),
+                                                }),
+                                            }),
+                                            action::Variant::SetWorkflowState(waited_state),
+                                        ],
+                                    ))),
+                                },
+                            ],
+                            concurrent: true,
+                        },
+                    ],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            action: Some(nexus_workflow_action::Action::Start(())),
+            ..Default::default()
+        },
+        awaitable_choice::Condition::WaitStarted(()),
+        None,
+    );
+    let query = request(
+        NexusWorkflowAction {
+            workflow_id: workflow_id.clone(),
+            action: Some(nexus_workflow_action::Action::Query(DoQuery {
+                variant: Some(do_query::Variant::ReportState(Payloads::default())),
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        awaitable_choice::Condition::WaitFinish(()),
+        Some(to_proto_payload(
+            updated_state.clone(),
+            "temporal.omes.kitchen_sink.WorkflowState",
+        )),
+    );
+    let update = request(
+        NexusWorkflowAction {
+            workflow_id: workflow_id.clone(),
+            action: Some(nexus_workflow_action::Action::Update(DoUpdate {
+                variant: Some(do_update::Variant::DoActions(
+                    Some(do_actions_update::Variant::DoActions(mk_action_set([
+                        action::Variant::AwaitWorkflowState(AwaitWorkflowState {
+                            key: "2".to_string(),
+                            value: WF_STATE_FIELD_VALUE.to_string(),
+                        }),
+                        action::Variant::SetWorkflowState(updated_state.clone()),
+                    ])))
+                    .into(),
+                )),
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        awaitable_choice::Condition::WaitFinish(()),
+        Some(to_proto_payload(
+            updated_state,
+            "temporal.omes.kitchen_sink.WorkflowState",
+        )),
+    );
+    let signal = request(
+        NexusWorkflowAction {
+            workflow_id: workflow_id.clone(),
+            action: Some(nexus_workflow_action::Action::Signal(DoSignal {
+                variant: Some(do_signal::Variant::DoSignalActions(DoSignalActions {
+                    variant: Some(do_signal_actions::Variant::DoActionsInMain(mk_action_set(
+                        [action::Variant::ReturnResult(ReturnResultAction {
+                            return_this: Some(empty_payload()),
+                        })],
+                    ))),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })),
+            ..Default::default()
+        },
+        awaitable_choice::Condition::WaitFinish(()),
+        Some(json_payload(&workflow_id)),
+    );
+
+    Ok(ClientActionSet {
+        actions: vec![mk_client_signal_action([
+            start,
+            update,
+            query,
+            signal,
+            action::Variant::AwaitPendingActions(AwaitPendingActions {}),
+        ])],
+        ..Default::default()
+    })
 }
 
 impl<'a> Arbitrary<'a> for WorkflowInput {
@@ -418,11 +790,6 @@ impl<'a> Arbitrary<'a> for ClientSequence {
 
 impl<'a> Arbitrary<'a> for ClientActionSet {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
-        // Reset signal ID counter at the start of each ClientActionSet
-        ARB_CONTEXT.with_borrow_mut(|c| {
-            c.next_signal_id = 0;
-        });
-
         let nest_level = ARB_CONTEXT.with_borrow_mut(|c| {
             c.action_set_nest_level += 1;
             c.action_set_nest_level
@@ -431,6 +798,17 @@ impl<'a> Arbitrary<'a> for ClientActionSet {
         let action_set = if nest_level == 1 && u.ratio(1, 100)? {
             let actions = vec![mk_client_signal_action([ContinueAsNewAction {
                 workflow_type: WF_TYPE_NAME.to_string(),
+                // A generated client sequence can run for several minutes after
+                // continue-as-new. Keep this above the scenario deadline.
+                workflow_run_timeout: Some(Duration::from_secs(600).try_into().unwrap()),
+                workflow_task_timeout: Some(Duration::from_secs(10).try_into().unwrap()),
+                memo: HashMap::from([("fuzzer-run".to_string(), json_payload("continued"))]),
+                retry_policy: Some(RetryPolicy {
+                    maximum_attempts: 1,
+                    initial_interval: Some(Duration::from_secs(1).try_into().unwrap()),
+                    backoff_coefficient: 2.0,
+                    ..Default::default()
+                }),
                 arguments: vec![to_proto_payload(
                     WorkflowInput {
                         initial_actions: vec![mk_action_set([action::Variant::SetWorkflowState(
@@ -468,16 +846,19 @@ impl<'a> Arbitrary<'a> for ClientAction {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         // Too much nesting can lead to very long action sets, which are also very confusing
         // to understand. One level of nesting ought to be sufficient for coverage.
-        let action_kind = if ARB_CONTEXT.with_borrow(|c| c.action_set_nest_level == 1) {
-            u.int_in_range(0..=3)?
+        let can_nest = ARB_CONTEXT.with_borrow(|c| c.action_set_nest_level == 1);
+        let action_kind = if can_nest {
+            u.int_in_range(0..=4)?
         } else {
-            u.int_in_range(0..=2)?
+            u.int_in_range(0..=3)?
         };
         let variant = match action_kind {
             0 => client_action::Variant::DoSignal(u.arbitrary()?),
             1 => client_action::Variant::DoQuery(u.arbitrary()?),
             2 => client_action::Variant::DoUpdate(u.arbitrary()?),
-            3 => client_action::Variant::NestedActions(u.arbitrary()?),
+            3 if can_nest => client_action::Variant::NestedActions(u.arbitrary()?),
+            3 => client_action::Variant::DoDescribe(DoDescribe {}),
+            4 => client_action::Variant::DoDescribe(DoDescribe {}),
             _ => unreachable!(),
         };
         Ok(Self {
@@ -512,24 +893,15 @@ impl<'a> Arbitrary<'a> for DoSignal {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let variant = if u.ratio(95, 100)? {
             // 95% of the time do actions
-            // Signal IDs are assigned consecutively starting from 0 within each ClientActionSet.
-            // This ensures deterministic ordering and makes it easier to track which signals
-            // have been received by the workflow.
-            let signal_id = ARB_CONTEXT.with_borrow_mut(|c| {
-                let id = c.next_signal_id;
-                c.next_signal_id += 1;
-                id
-            });
-
             // Half of that in the handler half in main
             if u.ratio(50, 100)? {
                 do_signal::Variant::DoSignalActions(DoSignalActions {
-                    signal_id,
+                    signal_id: 0,
                     variant: Some(do_signal_actions::Variant::DoActions(u.arbitrary()?)),
                 })
             } else {
                 do_signal::Variant::DoSignalActions(DoSignalActions {
-                    signal_id,
+                    signal_id: 0,
                     variant: Some(do_signal_actions::Variant::DoActionsInMain(u.arbitrary()?)),
                 })
             }
@@ -670,7 +1042,7 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
 
         let activity_type_choice = u.int_in_range(1..=100)?;
         let activity_type = match activity_type_choice {
-            1..=85 => {
+            1..=72 => {
                 let delay = u.int_in_range(0..=1_000)?;
                 execute_activity_action::ActivityType::Delay(
                     Duration::from_millis(delay)
@@ -678,31 +1050,89 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
                         .expect("proto duration works"),
                 )
             }
-            86..=90 => execute_activity_action::ActivityType::Payload(u.arbitrary()?),
-            91..=100 => execute_activity_action::ActivityType::Client(u.arbitrary()?),
+            73..=77 => execute_activity_action::ActivityType::Payload(u.arbitrary()?),
+            78..=87 => execute_activity_action::ActivityType::Client(u.arbitrary()?),
+            88..=91 => execute_activity_action::ActivityType::Noop(()),
+            92..=95 => {
+                execute_activity_action::ActivityType::RetryableError(RetryableErrorActivity {
+                    fail_attempts: 1,
+                })
+            }
+            96..=97 => execute_activity_action::ActivityType::Timeout(TimeoutActivity {
+                fail_attempts: 1,
+                success_duration: Some(Duration::from_millis(200).try_into().unwrap()),
+                failure_duration: Some(Duration::from_millis(2500).try_into().unwrap()),
+            }),
+            98..=100 => {
+                execute_activity_action::ActivityType::Heartbeat(HeartbeatTimeoutActivity {
+                    fail_attempts: 1,
+                    success_duration: Some(Duration::from_millis(300).try_into().unwrap()),
+                    failure_duration: Some(Duration::from_millis(2500).try_into().unwrap()),
+                    heartbeat_interval: Some(Duration::from_millis(100).try_into().unwrap()),
+                })
+            }
             _ => unreachable!(),
         };
         let is_client = matches!(
             &activity_type,
             execute_activity_action::ActivityType::Client(_)
         );
+        let is_retry_test = matches!(
+            &activity_type,
+            execute_activity_action::ActivityType::RetryableError(_)
+                | execute_activity_action::ActivityType::Timeout(_)
+                | execute_activity_action::ActivityType::Heartbeat(_)
+        );
+        let is_heartbeat = matches!(
+            &activity_type,
+            execute_activity_action::ActivityType::Heartbeat(_)
+        );
+        let is_remote =
+            is_retry_test || matches!(&locality, execute_activity_action::Locality::Remote(_));
+        let priority = if is_remote && u.ratio(1, 10)? {
+            Some(ProtoPriority {
+                priority_key: u.int_in_range(1..=5)?,
+                ..Default::default()
+            })
+        } else {
+            None
+        };
 
         Ok(Self {
             activity_type: Some(activity_type),
             // A client activity can run a nested action sequence. Five seconds
             // makes an otherwise successful update time out and retry forever.
             start_to_close_timeout: Some(
-                Duration::from_secs(if is_client { 60 } else { 5 })
-                    .try_into()
-                    .unwrap(),
+                Duration::from_secs(if is_client {
+                    60
+                } else if is_retry_test {
+                    2
+                } else {
+                    5
+                })
+                .try_into()
+                .unwrap(),
             ),
-            schedule_to_close_timeout: is_client
-                .then(|| Duration::from_secs(90).try_into().unwrap()),
-            retry_policy: is_client.then(|| RetryPolicy {
-                maximum_attempts: 1,
+            schedule_to_close_timeout: if is_client {
+                Some(Duration::from_secs(90).try_into().unwrap())
+            } else if is_retry_test {
+                Some(Duration::from_secs(20).try_into().unwrap())
+            } else {
+                None
+            },
+            heartbeat_timeout: is_heartbeat.then(|| Duration::from_secs(2).try_into().unwrap()),
+            retry_policy: (is_client || is_retry_test).then(|| RetryPolicy {
+                maximum_attempts: if is_client { 1 } else { 3 },
+                initial_interval: Some(Duration::from_millis(100).try_into().unwrap()),
+                backoff_coefficient: 2.0,
                 ..Default::default()
             }),
-            locality: Some(locality),
+            locality: Some(if is_retry_test {
+                execute_activity_action::Locality::Remote(u.arbitrary()?)
+            } else {
+                locality
+            }),
+            priority,
             awaitable_choice: Some(u.arbitrary()?),
             ..Default::default()
         })
@@ -738,6 +1168,16 @@ impl<'a> Arbitrary<'a> for ExecuteChildWorkflowAction {
             workflow_type: WF_TYPE_NAME.to_string(),
             input: vec![input],
             awaitable_choice: Some(u.arbitrary()?),
+            workflow_execution_timeout: Some(Duration::from_secs(120).try_into().unwrap()),
+            workflow_run_timeout: Some(Duration::from_secs(60).try_into().unwrap()),
+            workflow_task_timeout: Some(Duration::from_secs(10).try_into().unwrap()),
+            memo: HashMap::from([("fuzzer-child".to_string(), json_payload("child"))]),
+            retry_policy: Some(RetryPolicy {
+                maximum_attempts: 1,
+                initial_interval: Some(Duration::from_secs(1).try_into().unwrap()),
+                backoff_coefficient: 2.0,
+                ..Default::default()
+            }),
             ..Default::default()
         })
     }
@@ -989,19 +1429,13 @@ fn output_proto(generated_input: TestInput, output_kind: OutputConfig) -> Result
     Ok(())
 }
 
-/// Helper function to create a signal client action with consecutive signal IDs.
-/// Signal IDs are assigned sequentially starting from 0 within each ClientActionSet.
+/// Helper function to create an untracked signal client action. Nonzero IDs are
+/// reserved for explicit deduplication cases.
 fn mk_client_signal_action(actions: impl IntoIterator<Item = action::Variant>) -> ClientAction {
-    let signal_id = ARB_CONTEXT.with_borrow_mut(|c| {
-        let id = c.next_signal_id;
-        c.next_signal_id += 1;
-        id
-    });
-
     ClientAction {
         variant: Some(client_action::Variant::DoSignal(DoSignal {
             variant: Some(do_signal::Variant::DoSignalActions(DoSignalActions {
-                signal_id,
+                signal_id: 0,
                 variant: Some(do_signal_actions::Variant::DoActionsInMain(mk_action_set(
                     actions,
                 ))),

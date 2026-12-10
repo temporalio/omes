@@ -63,6 +63,17 @@ func (r *Runner) Run(ctx context.Context, baseDir string) error {
 				Namespace: r.ClientOptions.Namespace,
 			},
 			LogLevel: "error",
+			// Kitchen sink exercises Nexus workflow callbacks and standalone commands.
+			// The dev server keeps these features disabled unless explicitly enabled.
+			ExtraArgs: []string{
+				"--dynamic-config-value", "nexusoperation.enableStandalone=true",
+				"--dynamic-config-value", "history.enableCHASMCallbacks=true",
+				"--dynamic-config-value", "history.enableCHASMSignalBacklinks=true",
+				"--dynamic-config-value", "history.enableUpdateCallbacks=true",
+				"--dynamic-config-value", "activity.enableStandalone=true",
+				"--dynamic-config-value", "activity.enableCallbacks=true",
+				"--dynamic-config-value", "history.enableStandaloneActivityOperatorCommands=true",
+			},
 		})
 		if err != nil {
 			return fmt.Errorf("failed starting embedded server: %w", err)

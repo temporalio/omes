@@ -1,6 +1,7 @@
 from datetime import timedelta
 from typing import Any, Optional
 
+from temporalio.common import RetryPolicy
 from protos.kitchen_sink_pb2 import ExecuteActivityAction
 
 
@@ -9,6 +10,18 @@ def timeout_or_none(act: ExecuteActivityAction, field: str) -> Optional[timedelt
         d = getattr(act, field)
         return timedelta(seconds=d.seconds, microseconds=d.nanos / 1000)
     return None
+
+
+def retry_policy_or_none(message: Any) -> Optional[RetryPolicy]:
+    if not message.HasField("retry_policy"):
+        return None
+    proto = message.retry_policy
+    policy = RetryPolicy.from_proto(proto)
+    if not proto.HasField("initial_interval"):
+        policy.initial_interval = timedelta(seconds=1)
+    if not proto.backoff_coefficient:
+        policy.backoff_coefficient = 2.0
+    return policy
 
 
 def activity_name_and_args(act: ExecuteActivityAction) -> tuple[str, list[Any]]:
@@ -29,4 +42,6 @@ def activity_name_and_args(act: ExecuteActivityAction) -> tuple[str, list[Any]]:
         return "timeout", [act.timeout]
     elif act.HasField("heartbeat"):
         return "heartbeat", [act.heartbeat]
-    return "noop", []
+    elif act.HasField("noop"):
+        return "noop", []
+    raise NotImplementedError(f"unsupported activity type: {act.WhichOneof('activity_type')}")

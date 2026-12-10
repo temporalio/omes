@@ -1,6 +1,7 @@
 package kitchensink
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -121,7 +122,10 @@ func (e *ClientActionsExecutor) executeClientAction(ctx context.Context, action 
 			return fmt.Errorf("do_query must recognizable variant")
 		}
 		if query.FailureExpected {
-			err = nil
+			if err == nil {
+				return fmt.Errorf("query succeeded although failure was expected")
+			}
+			return nil
 		}
 		return err
 	} else if action.GetDoDescribe() != nil {
@@ -187,7 +191,10 @@ func (e *ClientActionsExecutor) executeUpdateAction(ctx context.Context, upd *Do
 		}
 	}
 	if upd.FailureExpected {
-		err = nil
+		if err == nil {
+			return nil, fmt.Errorf("update succeeded although failure was expected")
+		}
+		return run, nil
 	}
 	return run, err
 }
@@ -245,7 +252,7 @@ func (e *ClientActionsExecutor) executeStandaloneActivity(ctx context.Context, s
 
 	handle, err := e.Client.ExecuteActivity(ctx, client.StartActivityOptions{
 		ID:                     fmt.Sprintf("standalone-activity-%s-%s", e.WorkflowOptions.ID, uuid.NewString()),
-		TaskQueue:              act.TaskQueue,
+		TaskQueue:              cmp.Or(act.TaskQueue, e.WorkflowOptions.TaskQueue),
 		ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
 		ScheduleToStartTimeout: act.ScheduleToStartTimeout.AsDuration(),
 		StartToCloseTimeout:    act.StartToCloseTimeout.AsDuration(),
