@@ -11,7 +11,11 @@ from temporalio import nexus
 from temporalio.api.common.v1 import Payload
 from temporalio.client import WithStartWorkflowOperation, WorkflowUpdateStage
 
-from activity_dispatch import activity_name_and_args, retry_policy_or_none, timeout_or_none
+from activity_dispatch import (
+    activity_name_and_args,
+    retry_policy_or_none,
+    timeout_or_none,
+)
 from kitchen_sink import KITCHEN_SINK_SERVICE_NAME, KitchenSinkWorkflow
 from protos.kitchen_sink_pb2 import (
     DoQuery,
@@ -32,7 +36,9 @@ def _signal_name_and_args(signal: DoSignal) -> tuple[str, list[object]]:
     if signal.HasField("do_signal_actions"):
         return "do_actions_signal", [signal.do_signal_actions]
     if signal.HasField("custom"):
-        return signal.custom.name, [temporalio.common.RawValue(p) for p in signal.custom.args]
+        return signal.custom.name, [
+            temporalio.common.RawValue(p) for p in signal.custom.args
+        ]
     raise ValueError("signal has no variant")
 
 
@@ -40,7 +46,9 @@ def _update_name_and_args(update: DoUpdate) -> tuple[str, list[object]]:
     if update.HasField("do_actions"):
         return "do_actions_update", [update.do_actions]
     if update.HasField("custom"):
-        return update.custom.name, [temporalio.common.RawValue(p) for p in update.custom.args]
+        return update.custom.name, [
+            temporalio.common.RawValue(p) for p in update.custom.args
+        ]
     raise ValueError("update has no variant")
 
 
@@ -50,7 +58,9 @@ def _query_name_and_args(query: DoQuery) -> tuple[str, list[object]]:
             temporalio.common.RawValue(p) for p in query.report_state.payloads
         ] or [None]
     if query.HasField("custom"):
-        return query.custom.name, [temporalio.common.RawValue(p) for p in query.custom.args]
+        return query.custom.name, [
+            temporalio.common.RawValue(p) for p in query.custom.args
+        ]
     raise ValueError("query has no variant")
 
 
@@ -74,10 +84,14 @@ class KitchenSinkNexusServiceHandler:
             return nexus.TemporalOperationResult.sync(_json_result(input.echo))
         if action == "workflow_action":
             workflow_action = input.workflow_action
-            workflow_id = workflow_action.workflow_id or getattr(nexus.info(), "request_id", "")
+            workflow_id = workflow_action.workflow_id or getattr(
+                nexus.info(), "request_id", ""
+            )
             start = workflow_action.start_options
             workflow_input = (
-                start.workflow_input if start.HasField("workflow_input") else WorkflowInput()
+                start.workflow_input
+                if start.HasField("workflow_input")
+                else WorkflowInput()
             )
             policy = temporalio.common.WorkflowIDConflictPolicy(
                 cast(int, start.workflow_id_conflict_policy)
@@ -156,7 +170,9 @@ class KitchenSinkNexusServiceHandler:
                 args=args,
                 id=f"nexus-standalone-activity-{getattr(nexus.info(), 'request_id', '')}",
                 task_queue=activity.task_queue or nexus.info().task_queue,
-                start_to_close_timeout=timeout_or_none(activity, "start_to_close_timeout")
+                start_to_close_timeout=timeout_or_none(
+                    activity, "start_to_close_timeout"
+                )
                 or timedelta(seconds=30),
                 schedule_to_close_timeout=timeout_or_none(
                     activity, "schedule_to_close_timeout"

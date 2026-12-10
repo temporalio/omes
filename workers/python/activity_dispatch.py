@@ -2,6 +2,8 @@ from datetime import timedelta
 from typing import Any, Optional
 
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ApplicationError
+
 from protos.kitchen_sink_pb2 import ExecuteActivityAction
 
 
@@ -29,7 +31,13 @@ def activity_name_and_args(act: ExecuteActivityAction) -> tuple[str, list[Any]]:
 
     Shared by the workflow-scheduled path and the standalone-activity path.
     """
-    if act.HasField("delay"):
+    if act.HasField("generic"):
+        if act.generic.type == "noop" and not act.generic.arguments:
+            return "noop", []
+        raise ApplicationError(
+            f"unsupported generic activity: {act.generic.type}", non_retryable=True
+        )
+    elif act.HasField("delay"):
         return "delay", [act.delay]
     elif act.HasField("payload"):
         input_data = bytes(i % 256 for i in range(act.payload.bytes_to_receive))
@@ -44,4 +52,7 @@ def activity_name_and_args(act: ExecuteActivityAction) -> tuple[str, list[Any]]:
         return "heartbeat", [act.heartbeat]
     elif act.HasField("noop"):
         return "noop", []
-    raise NotImplementedError(f"unsupported activity type: {act.WhichOneof('activity_type')}")
+    raise ApplicationError(
+        f"unsupported activity type: {act.WhichOneof('activity_type')}",
+        non_retryable=True,
+    )

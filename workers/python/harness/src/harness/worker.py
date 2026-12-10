@@ -59,7 +59,9 @@ def run_worker_cli(
         )
     except KeyboardInterrupt:
         interrupt_event.set()
-        loop.run_until_complete(asyncio.gather(*asyncio.all_tasks(loop), return_exceptions=True))
+        loop.run_until_complete(
+            asyncio.gather(*asyncio.all_tasks(loop), return_exceptions=True)
+        )
     finally:
         loop.run_until_complete(loop.shutdown_asyncgens())
         loop.close()

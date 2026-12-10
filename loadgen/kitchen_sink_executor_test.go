@@ -183,6 +183,17 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
+			name: "ExecActivity/GenericNoop",
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						GenericActivity("noop", DefaultLocalActivity),
+					),
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`MarkerRecorded`),
+		},
+		{
 			name: "ExecActivity/Noop (local)",
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{

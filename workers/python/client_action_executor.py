@@ -4,19 +4,22 @@ import uuid
 from datetime import timedelta
 from typing import Callable
 
-from temporalio.common import RawValue
 from temporalio.api.workflowservice.v1 import ResetActivityExecutionRequest
 from temporalio.client import (
-    ActivityExecutionStatus,
     ActivityExecutionDescription,
+    ActivityExecutionStatus,
     ActivityOptionsKeys,
     Client,
     PendingActivityState,
     WithStartWorkflowOperation,
 )
-from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.common import RawValue, WorkflowIDConflictPolicy
 
-from activity_dispatch import activity_name_and_args, retry_policy_or_none, timeout_or_none
+from activity_dispatch import (
+    activity_name_and_args,
+    retry_policy_or_none,
+    timeout_or_none,
+)
 from protos.kitchen_sink_pb2 import (
     ClientAction,
     ClientActionSet,
@@ -149,7 +152,9 @@ class ClientActionExecutor:
             else:
                 handle = self.client.get_workflow_handle(self.workflow_id)
                 result = await handle.execute_update(
-                    update_name, update_args, id=update.update_id or None,
+                    update_name,
+                    update_args,
+                    id=update.update_id or None,
                     result_type=result_type,
                 )
             if update.HasField("do_actions") and not isinstance(result, WorkflowState):
@@ -248,16 +253,27 @@ class ClientActionExecutor:
                     lambda d: d.status == ActivityExecutionStatus.RUNNING
                     and d.run_state == PendingActivityState.STARTED
                     and d.last_started_time is not None
-                    and (previous_started is None or d.last_started_time > previous_started)
+                    and (
+                        previous_started is None
+                        or d.last_started_time > previous_started
+                    )
                 )
             elif command.command_type == command.COMMAND_TYPE_UPDATE:
                 updated = await handle.update_options(
-                    [ActivityOptionsKeys.heartbeat_timeout.value_set(timedelta(seconds=4))]
+                    [
+                        ActivityOptionsKeys.heartbeat_timeout.value_set(
+                            timedelta(seconds=4)
+                        )
+                    ]
                 )
                 if updated.heartbeat_timeout != timedelta(seconds=4):
-                    raise RuntimeError("activity heartbeat timeout update was not applied")
+                    raise RuntimeError(
+                        "activity heartbeat timeout update was not applied"
+                    )
             else:
-                raise ValueError(f"unknown operator command type: {command.command_type}")
+                raise ValueError(
+                    f"unknown operator command type: {command.command_type}"
+                )
             await asyncio.wait_for(handle.result(), timeout=25)
         except BaseException:
             try:
@@ -269,9 +285,9 @@ class ClientActionExecutor:
     async def _execute_standalone_nexus_operation(self, operation):
         if not operation.HasField("input"):
             raise ValueError("standalone Nexus operation requires input")
-        if operation.HasField("awaitable_choice") and not operation.awaitable_choice.HasField(
-            "wait_finish"
-        ):
+        if operation.HasField(
+            "awaitable_choice"
+        ) and not operation.awaitable_choice.HasField("wait_finish"):
             raise ValueError("standalone Nexus operation requires wait_finish")
         nexus_client = self.client.create_nexus_client(
             service="kitchen-sink", endpoint=operation.endpoint
@@ -283,7 +299,10 @@ class ClientActionExecutor:
             result_type=RawValue,
             schedule_to_close_timeout=timedelta(seconds=90),
         )
-        if operation.HasField("expected_output") and result.payload != operation.expected_output:
+        if (
+            operation.HasField("expected_output")
+            and result.payload != operation.expected_output
+        ):
             raise ValueError(
                 f"standalone Nexus output mismatch: expected {operation.expected_output!r}, got {result.payload!r}"
             )

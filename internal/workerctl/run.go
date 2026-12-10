@@ -57,15 +57,12 @@ func (r *Runner) Run(ctx context.Context, baseDir string) error {
 		} else if r.ClientOptions.Address != client.DefaultHostPort {
 			return fmt.Errorf("cannot supply non-default client address when using embedded server")
 		}
-		server, err := testsuite.StartDevServer(context.Background(), testsuite.DevServerOptions{
-			ClientOptions: &client.Options{
-				HostPort:  r.EmbeddedServerAddress,
-				Namespace: r.ClientOptions.Namespace,
-			},
-			LogLevel: "error",
-			// Kitchen sink exercises Nexus workflow callbacks and standalone commands.
-			// The dev server keeps these features disabled unless explicitly enabled.
-			ExtraArgs: []string{
+		var devServerArgs []string
+		if r.ScenarioID.Scenario == "fuzzer" {
+			// Generated Nexus callbacks and standalone commands require these
+			// server features. Other scenarios select load from advertised
+			// capabilities, so leave their embedded server defaults intact.
+			devServerArgs = []string{
 				"--dynamic-config-value", "nexusoperation.enableStandalone=true",
 				"--dynamic-config-value", "history.enableCHASMCallbacks=true",
 				"--dynamic-config-value", "history.enableCHASMSignalBacklinks=true",
@@ -73,7 +70,15 @@ func (r *Runner) Run(ctx context.Context, baseDir string) error {
 				"--dynamic-config-value", "activity.enableStandalone=true",
 				"--dynamic-config-value", "activity.enableCallbacks=true",
 				"--dynamic-config-value", "history.enableStandaloneActivityOperatorCommands=true",
+			}
+		}
+		server, err := testsuite.StartDevServer(context.Background(), testsuite.DevServerOptions{
+			ClientOptions: &client.Options{
+				HostPort:  r.EmbeddedServerAddress,
+				Namespace: r.ClientOptions.Namespace,
 			},
+			LogLevel:  "error",
+			ExtraArgs: devServerArgs,
 		})
 		if err != nil {
 			return fmt.Errorf("failed starting embedded server: %w", err)

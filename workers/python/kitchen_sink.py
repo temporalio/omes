@@ -18,7 +18,11 @@ from temporalio.common import (
 )
 from temporalio.workflow import ActivityHandle, ChildWorkflowHandle
 
-from activity_dispatch import activity_name_and_args, retry_policy_or_none, timeout_or_none
+from activity_dispatch import (
+    activity_name_and_args,
+    retry_policy_or_none,
+    timeout_or_none,
+)
 from protos.kitchen_sink_pb2 import (
     Action,
     ActionSet,
@@ -83,7 +87,9 @@ class KitchenSinkWorkflow:
         if input:
             self.expected_signal_ids = set(input.expected_signal_ids)
             if not self.expected_signal_ids and input.expected_signal_count:
-                self.expected_signal_ids = set(range(1, input.expected_signal_count + 1))
+                self.expected_signal_ids = set(
+                    range(1, input.expected_signal_count + 1)
+                )
             self.received_signal_ids = set(input.received_signal_ids)
         self.signal_tracking_ready = True
 
@@ -113,13 +119,12 @@ class KitchenSinkWorkflow:
     async def wait_for_expected_signals(self) -> None:
         execution_timeout = workflow.info().execution_timeout
         timeout = (
-            max(execution_timeout.total_seconds() - 10, 1)
-            if execution_timeout
-            else 60
+            max(execution_timeout.total_seconds() - 10, 1) if execution_timeout else 60
         )
         try:
             await workflow.wait_condition(
-                lambda: not self.expected_signal_ids and workflow.all_handlers_finished(),
+                lambda: not self.expected_signal_ids
+                and workflow.all_handlers_finished(),
                 timeout=timeout,
             )
         except asyncio.TimeoutError as err:
@@ -169,7 +174,9 @@ class KitchenSinkWorkflow:
         elif action.HasField("continue_as_new"):
             new = action.continue_as_new
             if new.headers:
-                raise exceptions.ApplicationError("continue-as-new headers are unsupported")
+                raise exceptions.ApplicationError(
+                    "continue-as-new headers are unsupported"
+                )
             args = [RawValue(i) for i in new.arguments]
             await workflow.wait_condition(lambda: workflow.all_handlers_finished())
             workflow.continue_as_new(  # type: ignore[misc]
@@ -212,9 +219,13 @@ class KitchenSinkWorkflow:
                     args=args,
                     result_type=RawValue,
                     task_queue=child_action.task_queue or None,
-                    execution_timeout=duration_or_none(child_action, "workflow_execution_timeout"),
+                    execution_timeout=duration_or_none(
+                        child_action, "workflow_execution_timeout"
+                    ),
                     run_timeout=duration_or_none(child_action, "workflow_run_timeout"),
-                    task_timeout=duration_or_none(child_action, "workflow_task_timeout"),
+                    task_timeout=duration_or_none(
+                        child_action, "workflow_task_timeout"
+                    ),
                     parent_close_policy=workflow.ParentClosePolicy(
                         child_action.parent_close_policy
                     ),
@@ -227,7 +238,9 @@ class KitchenSinkWorkflow:
                     retry_policy=retry_policy_or_none(child_action),
                     cron_schedule=child_action.cron_schedule,
                     memo={k: RawValue(v) for k, v in child_action.memo.items()} or None,
-                    search_attributes=decode_search_attributes(child_action.search_attributes),
+                    search_attributes=decode_search_attributes(
+                        child_action.search_attributes
+                    ),
                     versioning_intent=workflow.VersioningIntent(
                         child_action.versioning_intent
                     )
@@ -271,7 +284,9 @@ class KitchenSinkWorkflow:
                 elif k == "KS_Int":
                     updates.append(SearchAttributeKey.for_int(k).value_set(value))
                 else:
-                    raise exceptions.ApplicationError(f"unknown search attribute key: {k}")
+                    raise exceptions.ApplicationError(
+                        f"unknown search attribute key: {k}"
+                    )
             workflow.upsert_search_attributes(updates)
         elif action.HasField("nested_action_set"):
             return await self.handle_action_set(action.nested_action_set)
@@ -312,11 +327,15 @@ def decode_search_attributes(fields: Any) -> Any:
 def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
     act_type, args = activity_name_and_args(execute_activity)
     if execute_activity.headers:
-        raise NotImplementedError("activity headers are unsupported by the Python worker")
+        raise exceptions.ApplicationError(
+            "activity headers are unsupported by the Python worker", non_retryable=True
+        )
 
     if execute_activity.HasField("is_local"):
         if execute_activity.HasField("priority") or execute_activity.fairness_key:
-            raise NotImplementedError("local activity priority is unsupported")
+            raise exceptions.ApplicationError(
+                "local activity priority is unsupported", non_retryable=True
+            )
         activity_task = workflow.start_local_activity(
             activity=act_type,
             args=args,
@@ -334,7 +353,9 @@ def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
         )
     else:
         if execute_activity.remote.do_not_eagerly_execute:
-            raise NotImplementedError("do_not_eagerly_execute is unsupported")
+            raise exceptions.ApplicationError(
+                "do_not_eagerly_execute is unsupported", non_retryable=True
+            )
         priority = Priority(
             priority_key=execute_activity.priority.priority_key or None,
             fairness_key=execute_activity.fairness_key or None,
@@ -406,9 +427,8 @@ async def handle_nexus_operation(
         )
         op_started = True
         result = await handle
-        if (
-            nexus_op.HasField("expected_output")
-            and not payloads_match(nexus_op.expected_output, result.payload)
+        if nexus_op.HasField("expected_output") and not payloads_match(
+            nexus_op.expected_output, result.payload
         ):
             raise exceptions.ApplicationError(
                 f"expected output {nexus_op.expected_output!r}, got {result.payload!r}"
