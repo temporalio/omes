@@ -349,3 +349,36 @@ func TestStandaloneActivityRPCFallbackAndReplay(t *testing.T) {
 		require.Equal(t, map[string]float64{"requested": 3, "granted": 0, "existing": 1, "fallback": 1, "start_error": 1}, counts)
 	})
 }
+
+func TestStandaloneActivityRPCStartDelay(t *testing.T) {
+	for _, wait := range []bool{true, false} {
+		t.Run(fmt.Sprintf("wait=%v", wait), func(t *testing.T) {
+			info := standaloneActivityTestInfo(map[string]string{
+				standaloneActivityEagerStartFlag: "false",
+				standaloneActivityStartDelayFlag: "30m",
+				standaloneActivityWaitFlag:       fmt.Sprint(wait),
+			})
+			var request *workflowservice.StartActivityExecutionRequest
+			var waited bool
+			info.Client = &standaloneActivityTestClient{
+				service: &standaloneActivityRPCTestService{
+					standaloneActivityTestService: standaloneActivityTestService{supported: true},
+					start: func(_ context.Context, r *workflowservice.StartActivityExecutionRequest) (*workflowservice.StartActivityExecutionResponse, error) {
+						request = proto.CloneOf(r)
+						return &workflowservice.StartActivityExecutionResponse{RunId: "activity-run", Started: true}, nil
+					},
+				},
+				getHandle: func(options client.GetActivityHandleOptions) client.ActivityHandle {
+					return &standaloneActivityTestHandle{runID: options.RunID, get: func(context.Context) error {
+						waited = true
+						return nil
+					}}
+				},
+			}
+			require.NoError(t, loadgen.GetScenario("standalone_activity").ExecutorFn().Run(t.Context(), info))
+			require.Equal(t, 30*time.Minute, request.GetStartDelay().AsDuration())
+			require.False(t, request.GetRequestEagerExecution())
+			require.Equal(t, wait, waited)
+		})
+	}
+}

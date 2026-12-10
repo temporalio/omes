@@ -27,6 +27,8 @@ const (
 	standaloneActivityFanoutFlag        = "fanout-batch-size"
 	standaloneActivityMinDurationFlag   = "activity-min-duration"
 	standaloneActivityMaxDurationFlag   = "activity-max-duration"
+	standaloneActivityStartDelayFlag    = "start-delay"
+	standaloneActivityWaitFlag          = "wait-for-result"
 )
 
 func init() {
@@ -42,6 +44,9 @@ func init() {
 			o.Duration(standaloneActivityMinDurationFlag, 0, "Shortest time an eager activity runs before the driver completes it.")
 			o.Duration(standaloneActivityMaxDurationFlag, 0, "Longest time an eager activity runs before the driver completes it. "+
 				"Each activity runs a uniformly random duration between the min and max. Requires eager-start=true.")
+			o.Duration(standaloneActivityStartDelayFlag, 0, "Time the server waits before dispatching each activity. Requires eager-start=false.")
+			o.Bool(standaloneActivityWaitFlag, true, "Wait for each activity's result. With false, an iteration ends once its activity is "+
+				"scheduled and the driver counts it as completed. Requires eager-start=false.")
 		},
 		ExecutorFn: func() loadgen.Executor { return &standaloneActivityExecutor{} },
 	})
@@ -54,6 +59,8 @@ type standaloneActivityExecutor struct {
 	batchSize   int
 	minDuration time.Duration
 	maxDuration time.Duration
+	startDelay  time.Duration
+	skipResult  bool
 }
 
 var _ loadgen.Configurable = (*standaloneActivityExecutor)(nil)
@@ -92,6 +99,28 @@ func (e *standaloneActivityExecutor) Configure(info loadgen.ScenarioInfo) error 
 		}
 		if e.maxDuration >= e.timeout {
 			return fmt.Errorf("%s must be shorter than %s", standaloneActivityMaxDurationFlag, standaloneActivityTimeoutFlag)
+		}
+	}
+	e.startDelay = info.OptionDuration(standaloneActivityStartDelayFlag)
+	e.skipResult = !info.OptionBool(standaloneActivityWaitFlag)
+	if e.startDelay < 0 {
+		return fmt.Errorf("%s must not be negative", standaloneActivityStartDelayFlag)
+	}
+	for _, queuedOnly := range []struct {
+		option string
+		set    bool
+	}{
+		{standaloneActivityStartDelayFlag, e.startDelay > 0},
+		{standaloneActivityWaitFlag + "=false", e.skipResult},
+	} {
+		if !queuedOnly.set {
+			continue
+		}
+		if !info.OptionUserSpecified(standaloneActivityEagerStartFlag) || info.OptionBool(standaloneActivityEagerStartFlag) {
+			return fmt.Errorf("%s requires %s=false", queuedOnly.option, standaloneActivityEagerStartFlag)
+		}
+		if e.batchSize > 0 {
+			return fmt.Errorf("%s does not support %s", queuedOnly.option, standaloneActivityFanoutFlag)
 		}
 	}
 	e.inputBytes, e.outputBytes = int32(input), int32(output)

@@ -44,6 +44,8 @@ type standaloneActivityRPC struct {
 	eager        bool
 	minDuration  time.Duration
 	maxDuration  time.Duration
+	startDelay   *durationpb.Duration
+	skipResult   bool
 	dispatch     map[string]*standaloneActivityDispatchCounter
 }
 
@@ -74,6 +76,10 @@ func newStandaloneActivityRPC(
 		eager:        info.OptionBool(standaloneActivityEagerStartFlag),
 		minDuration:  info.OptionDuration(standaloneActivityMinDurationFlag),
 		maxDuration:  info.OptionDuration(standaloneActivityMaxDurationFlag),
+		skipResult:   !info.OptionBool(standaloneActivityWaitFlag),
+	}
+	if delay := info.OptionDuration(standaloneActivityStartDelayFlag); delay > 0 {
+		rpc.startDelay = durationpb.New(delay)
 	}
 	if rpc.eager {
 		rpc.dispatch = make(map[string]*standaloneActivityDispatchCounter, len(standaloneActivityDispatchOutcomes))
@@ -106,6 +112,7 @@ func (r *standaloneActivityRPC) execute(ctx context.Context, options client.Star
 		IdConflictPolicy:       options.ActivityIDConflictPolicy,
 		IdReusePolicy:          options.ActivityIDReusePolicy,
 		RequestEagerExecution:  r.eager,
+		StartDelay:             r.startDelay,
 	})
 	cancel()
 	if err == nil && response.GetRunId() == "" {
@@ -135,6 +142,9 @@ func (r *standaloneActivityRPC) execute(ctx context.Context, options client.Star
 	})
 
 	if task == nil {
+		if r.skipResult {
+			return nil
+		}
 		err = handle.Get(ctx, nil)
 	} else {
 		err = r.waitForEagerCompletion(ctx, handle, task)

@@ -315,3 +315,56 @@ func TestStandaloneActivityIterationRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestStandaloneActivityConfigureStartDelay(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		e := &standaloneActivityExecutor{}
+		require.NoError(t, e.Configure(standaloneActivityTestInfo(map[string]string{
+			standaloneActivityEagerStartFlag: "false",
+			standaloneActivityStartDelayFlag: "30m",
+			standaloneActivityWaitFlag:       "false",
+		})))
+		require.Equal(t, 30*time.Minute, e.startDelay)
+		require.True(t, e.skipResult)
+	})
+	for name, tc := range map[string]struct {
+		options map[string]string
+		err     string
+	}{
+		"negative delay": {
+			options: map[string]string{standaloneActivityStartDelayFlag: "-1s"},
+			err:     "start-delay must not be negative",
+		},
+		"delay with eager unset": {
+			options: map[string]string{standaloneActivityStartDelayFlag: "1m"},
+			err:     "start-delay requires eager-start=false",
+		},
+		"delay with eager": {
+			options: map[string]string{
+				standaloneActivityEagerStartFlag: "true",
+				standaloneActivityStartDelayFlag: "1m",
+			},
+			err: "start-delay requires eager-start=false",
+		},
+		"skip result with eager": {
+			options: map[string]string{
+				standaloneActivityEagerStartFlag: "true",
+				standaloneActivityWaitFlag:       "false",
+			},
+			err: "wait-for-result=false requires eager-start=false",
+		},
+		"skip result with fanout": {
+			options: map[string]string{
+				standaloneActivityEagerStartFlag: "false",
+				standaloneActivityFanoutFlag:     "10",
+				standaloneActivityWaitFlag:       "false",
+			},
+			err: "wait-for-result=false does not support fanout-batch-size",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := (&standaloneActivityExecutor{}).Configure(standaloneActivityTestInfo(tc.options))
+			require.ErrorContains(t, err, tc.err)
+		})
+	}
+}
