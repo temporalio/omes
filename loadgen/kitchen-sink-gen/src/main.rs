@@ -98,10 +98,12 @@ struct GeneratorConfig {
     /// Generate external workflow signal and cancellation from Python workflows.
     #[serde(default)]
     enable_external_workflow_commands: bool,
-    /// Include the deterministic Nexus lifecycle sequence. Disable only for
-    /// workers that do not yet implement the Kitchen Sink Nexus service.
+    /// Include the deterministic Nexus lifecycle when Nexus generation is enabled.
     #[serde(default = "enabled_by_default")]
     enable_nexus_lifecycle: bool,
+    /// Await randomly generated Nexus workflow starts to avoid leaving operations unfinished.
+    #[serde(default)]
+    await_generated_nexus_starts: bool,
 }
 
 fn enabled_by_default() -> bool {
@@ -123,6 +125,7 @@ impl Default for GeneratorConfig {
             enable_standalone_commands: false,
             enable_external_workflow_commands: false,
             enable_nexus_lifecycle: true,
+            await_generated_nexus_starts: false,
         }
     }
 }
@@ -388,7 +391,9 @@ impl<'a> Arbitrary<'a> for TestInput {
             client_sequence: None,
             with_start_action: with_start_action,
         };
-        if ARB_CONTEXT.with_borrow(|c| c.config.enable_nexus_lifecycle) {
+        if ARB_CONTEXT.with_borrow(|c| {
+            c.config.enable_nexus_lifecycle && c.config.action_chances.nexus_operation > 0.0
+        }) {
             client_sequence
                 .action_sets
                 .insert(0, nexus_lifecycle_set(u)?);
@@ -1224,7 +1229,15 @@ impl<'a> Arbitrary<'a> for ExecuteNexusOperation {
                 endpoint: ARB_CONTEXT.with_borrow(|c| c.nexus_endpoint.clone()),
                 operation: "execute".to_string(),
                 expected_output: None,
-                awaitable_choice: Some(u.arbitrary()?),
+                awaitable_choice: Some(
+                    if ARB_CONTEXT.with_borrow(|c| c.config.await_generated_nexus_starts) {
+                        AwaitableChoice {
+                            condition: Some(awaitable_choice::Condition::WaitFinish(())),
+                        }
+                    } else {
+                        u.arbitrary()?
+                    },
+                ),
                 input: Some(NexusOperationRequest {
                     action: Some(nexus_operation_request::Action::WorkflowAction(
                         NexusWorkflowAction {

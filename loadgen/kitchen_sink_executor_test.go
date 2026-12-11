@@ -40,13 +40,11 @@ var (
 	javaMutex sync.Mutex
 
 	nexusUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangJava:       "executenexusoperation is not supported",
 		clioptions.LangRuby:       "executenexusoperation is not supported",
 		clioptions.LangDotNet:     "executenexusoperation is not supported",
 	}
 
 	nexusWorkflowActionUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangJava:       "executenexusoperation is not supported",
 		clioptions.LangRuby:       "executenexusoperation is not supported",
 		clioptions.LangDotNet:     "executenexusoperation is not supported",
 	}
@@ -691,7 +689,6 @@ func TestKitchenSink(t *testing.T) {
 			},
 			historyMatcher: signalIDsHistoryMatcher{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 			expectedUnsupportedErrs: map[clioptions.Language]string{
-				clioptions.LangJava:       "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
@@ -719,7 +716,6 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowExecutionSignaled`),
 			expectedWorkflowError: "missing signal",
 			expectedUnsupportedErrs: map[clioptions.Language]string{
-				clioptions.LangJava:       "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
@@ -748,7 +744,6 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowExecutionSignaled
 				WorkflowExecutionSignaled`),
 			expectedUnsupportedErrs: map[clioptions.Language]string{
-				clioptions.LangJava:       "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
