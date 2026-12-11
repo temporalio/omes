@@ -4,6 +4,7 @@ import {
   ApplicationFailure,
   CancellationScope,
   ChildWorkflowHandle,
+  allHandlersFinished,
   condition,
   continueAsNew,
   defineQuery,
@@ -17,7 +18,9 @@ import {
   setHandler,
   sleep,
   startChild,
+  upsertMemo,
   upsertSearchAttributes,
+  workflowInfo,
   Workflow,
 } from '@temporalio/workflow';
 import {
@@ -52,9 +55,59 @@ const reportStateQuery = defineQuery<IWorkflowState, [Payload]>('report_state');
 const actionsSignal = defineSignal<[DoSignalActions]>('do_actions_signal');
 const actionsUpdate = defineUpdate<RawValue | undefined, [DoActionsUpdate]>('do_actions_update');
 
+// Actions sent through Go client updates can arrive as JSON. JSON.stringify
+// turns Uint8Array into an object with numeric keys, which protobufjs does not
+// accept as bytes when building a Payload for a child or workflow result.
+function payloadBytes(value: unknown): Uint8Array {
+  if (value == null) return new Uint8Array();
+  if (value instanceof Uint8Array) return value;
+  if (Array.isArray(value)) return Uint8Array.from(value);
+  if (typeof value === 'object') {
+    const entries = Object.entries(value);
+    if (entries.every(([key, byte]) => /^\d+$/.test(key) && Number.isInteger(byte))) {
+      return Uint8Array.from(
+        entries.sort(([a], [b]) => Number(a) - Number(b)).map(([, byte]) => byte as number),
+      );
+    }
+  }
+  throw ApplicationFailure.nonRetryable('Invalid protobuf payload bytes');
+}
+
+function rawPayload(value: IPayload): RawValue {
+  const metadata: Record<string, Uint8Array> = {};
+  for (const [key, bytes] of Object.entries(value.metadata ?? {})) {
+    metadata[key] = payloadBytes(bytes);
+  }
+  return RawValue.fromPayload(Payload.create({ metadata, data: payloadBytes(value.data) }));
+}
+
 export async function kitchenSink(input: WorkflowInput | undefined): Promise<RawValue | undefined> {
   let workflowState: IWorkflowState = WorkflowState.create();
   const actionsQueue = new Array<IActionSet>();
+  const expectedSignalIds = new Set<number>(
+    input?.expectedSignalIds?.length
+      ? input.expectedSignalIds
+      : Array.from({ length: input?.expectedSignalCount ?? 0 }, (_, index) => index + 1),
+  );
+  const receivedSignalIds = new Set<number>(input?.receivedSignalIds ?? []);
+  const signalWaitTimeout = Math.max((workflowInfo().executionTimeoutMs ?? 70_000) - 10_000, 1000);
+  const signalDeadline = Date.now() + signalWaitTimeout;
+
+  async function waitForExpectedSignals(): Promise<void> {
+    if (
+      expectedSignalIds.size > 0 &&
+      !(await condition(
+        () => expectedSignalIds.size === 0,
+        Math.max(signalDeadline - Date.now(), 1),
+      ))
+    ) {
+      throw ApplicationFailure.nonRetryable(
+        `missing signals: ${Array.from(expectedSignalIds)
+          .sort((a, b) => a - b)
+          .join(', ')}`,
+      );
+    }
+  }
 
   async function handleActionSet(actions: IActionSet): Promise<IPayload | undefined> {
     let rval: IPayload | undefined;
@@ -63,7 +116,7 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
       for (const action of actions.actions ?? []) {
         const actionRval = await handleAction(action);
         if (actionRval) {
-          rval = actionRval;
+          return actionRval;
         }
       }
       return rval;
@@ -133,7 +186,8 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     } else if (action.returnError) {
       throw new ApplicationFailure(action.returnError.failure?.message);
     } else if (action.continueAsNew) {
-      await continueAsNew(action.continueAsNew.arguments![0]);
+      await condition(allHandlersFinished);
+      await continueAsNew(...(action.continueAsNew.arguments ?? []).map(rawPayload));
     } else if (action.timer) {
       const ms = numify(action.timer.milliseconds);
       const sleeper = () => sleep(ms);
@@ -149,7 +203,7 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
       await handleAwaitableChoice(
         () => {
           return startChild(execChild.workflowType || 'kitchenSink', {
-            args: execChild.input ?? [],
+            args: (execChild.input ?? []).map(rawPayload),
             // Do not set workflowId field if not supplied
             ...(execChild.workflowId && { workflowId: execChild.workflowId }),
             typedSearchAttributes: decodeTypedSearchAttributes(
@@ -189,17 +243,26 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
         return workflowState.kvs?.[key] === value;
       });
     } else if (action.upsertMemo) {
-      // no upsert memo in ts
+      const fields: Record<string, RawValue | null> = {};
+      for (const [key, value] of Object.entries(action.upsertMemo.upsertedMemo?.fields ?? {})) {
+        const data = payloadBytes(value.data);
+        fields[key] =
+          data.length || Object.keys(value.metadata ?? {}).length ? rawPayload(value) : null;
+      }
+      upsertMemo(fields);
     } else if (action.upsertSearchAttributes) {
       // eslint-disable-next-line @typescript-eslint/no-deprecated
       const searchAttributes: SearchAttributes = {};
       for (const [key, value] of Object.entries(
         action.upsertSearchAttributes.searchAttributes ?? {},
       )) {
-        if (key.includes('Keyword')) {
-          searchAttributes[key] = [value.data![0].toString()];
+        const decoded = JSON.parse(new TextDecoder().decode(payloadBytes(value.data)));
+        if (key === 'KS_Keyword' && typeof decoded === 'string') {
+          searchAttributes[key] = [decoded];
+        } else if (key === 'KS_Int' && typeof decoded === 'number') {
+          searchAttributes[key] = [decoded];
         } else {
-          searchAttributes[key] = [value.data![0]];
+          throw ApplicationFailure.nonRetryable(`Invalid search attribute ${key}`);
         }
       }
       upsertSearchAttributes(searchAttributes);
@@ -214,6 +277,13 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
 
   setHandler(reportStateQuery, (_) => workflowState);
   setHandler(actionsSignal, async (actions) => {
+    if (actions.signalId) {
+      if (receivedSignalIds.has(actions.signalId)) {
+        return;
+      }
+      receivedSignalIds.add(actions.signalId);
+      expectedSignalIds.delete(actions.signalId);
+    }
     if (actions.doActionsInMain) {
       actionsQueue.unshift(actions.doActionsInMain);
     } else if (actions.doActions) {
@@ -226,7 +296,7 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     actionsUpdate,
     async (actions) => {
       const rval = await handleActionSet(actions.doActions!);
-      return rval ? RawValue.fromPayload(Payload.create(rval)) : undefined;
+      return rval ? rawPayload(rval) : undefined;
     },
     {
       validator: (actions) => {
@@ -250,24 +320,31 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     }
   }
 
-  // Check signal deduplication after initial actions
-  // (if initial actions errored, we never reach here)
-  if (input && input.expectedSignalCount && input.expectedSignalCount > 0) {
-    throw new ApplicationFailure('signal deduplication not implemented');
-  }
-
   // If initial actions returned a value, return it now
   if (initialReturnValue) {
-    return RawValue.fromPayload(Payload.create(initialReturnValue));
+    await waitForExpectedSignals();
+    await condition(allHandlersFinished);
+    return rawPayload(initialReturnValue);
   }
 
   // Run all actions from signals
   for (;;) {
-    await condition(() => actionsQueue.length > 0);
+    if (expectedSignalIds.size > 0) {
+      if (
+        !(await condition(() => actionsQueue.length > 0, Math.max(signalDeadline - Date.now(), 1)))
+      ) {
+        await waitForExpectedSignals();
+        continue;
+      }
+    } else {
+      await condition(() => actionsQueue.length > 0);
+    }
     const actions = actionsQueue.pop()!;
     const rval = await handleActionSet(actions);
     if (rval) {
-      return RawValue.fromPayload(Payload.create(rval));
+      await waitForExpectedSignals();
+      await condition(allHandlersFinished);
+      return rawPayload(rval);
     }
   }
 }

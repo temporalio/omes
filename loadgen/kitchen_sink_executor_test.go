@@ -695,7 +695,6 @@ func TestKitchenSink(t *testing.T) {
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangJava:       "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
-				clioptions.LangTypeScript: "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
 		},
@@ -724,7 +723,6 @@ func TestKitchenSink(t *testing.T) {
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangJava:       "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
-				clioptions.LangTypeScript: "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
 		},
@@ -754,7 +752,6 @@ func TestKitchenSink(t *testing.T) {
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangJava:       "signal deduplication not implemented",
 				clioptions.LangRuby:       "signal deduplication not implemented",
-				clioptions.LangTypeScript: "signal deduplication not implemented",
 				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
 		},
