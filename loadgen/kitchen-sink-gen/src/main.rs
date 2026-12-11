@@ -98,9 +98,16 @@ struct GeneratorConfig {
     /// Generate external workflow signal and cancellation from Python workflows.
     #[serde(default)]
     enable_external_workflow_commands: bool,
+    /// Include the deterministic Nexus lifecycle when Nexus generation is enabled.
+    #[serde(default = "enabled_by_default")]
+    enable_nexus_lifecycle: bool,
     /// Await randomly generated Nexus workflow starts to avoid leaving operations unfinished.
     #[serde(default)]
     await_generated_nexus_starts: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 impl Default for GeneratorConfig {
@@ -117,6 +124,7 @@ impl Default for GeneratorConfig {
             local_activities: false,
             enable_standalone_commands: false,
             enable_external_workflow_commands: false,
+            enable_nexus_lifecycle: true,
             await_generated_nexus_starts: false,
         }
     }
@@ -383,7 +391,9 @@ impl<'a> Arbitrary<'a> for TestInput {
             client_sequence: None,
             with_start_action: with_start_action,
         };
-        if ARB_CONTEXT.with_borrow(|c| c.config.action_chances.nexus_operation > 0.0) {
+        if ARB_CONTEXT.with_borrow(|c| {
+            c.config.enable_nexus_lifecycle && c.config.action_chances.nexus_operation > 0.0
+        }) {
             client_sequence
                 .action_sets
                 .insert(0, nexus_lifecycle_set(u)?);
@@ -1139,6 +1149,9 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
                 locality
             }),
             priority,
+            // Retry fixtures deliberately exceed their first attempt's timeout.
+            // Cancelling while that attempt is running can only surface the
+            // expected timeout, rather than exercise a successful cancellation.
             awaitable_choice: Some(if is_retry_test {
                 AwaitableChoice {
                     condition: Some(awaitable_choice::Condition::WaitFinish(())),

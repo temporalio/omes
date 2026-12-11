@@ -31,10 +31,12 @@
     "@temporalio/activity": "^1.24.0",
     "@temporalio/client": "^1.24.0",
     "@temporalio/common": "^1.24.0",
+    "@temporalio/nexus": "1.24.0",
     "@temporalio/worker": "^1.24.0",
     "@temporalio/workflow": "^1.24.0",
     "commander": "^11.1.0",
     "long": "^5.2.3",
+    "nexus-rpc": "^0.0.3",
     "protobufjs": "^8.8.0",
     "protobufjs-cli": "^2.6.1",
     "winston": "^3.11.0"
