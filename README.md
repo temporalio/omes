@@ -285,10 +285,10 @@ opt into `enable_standalone_commands` (standalone Nexus and activity commands) a
 features require the corresponding server flags; the latter is currently implemented by the
 Python worker only.
 
-The dotnet worker does not yet serve Kitchen Sink Nexus operations. Use the checked-in
+The dotnet worker serves Kitchen Sink Nexus operations called from workflows. Use the checked-in
 [`dotnet_supported.json`](./scenarios/fuzz_configs/dotnet_supported.json) generator config to
-exercise the supported actions, and enable strict worker handling so unsupported client actions
-fail instead of being skipped:
+exercise the supported actions, including Nexus calls. Enable strict worker handling so
+unsupported client actions fail instead of being skipped:
 
 ```sh
 go run ./cmd/omes run-scenario-with-worker --scenario fuzzer --iterations 1 \
