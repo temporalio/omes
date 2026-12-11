@@ -2,9 +2,9 @@ package loadgen
 
 import (
 	"context"
-	"math"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -196,6 +196,36 @@ func TestExecuteKitchenSinkWorkflowPreservesClientActionError(t *testing.T) {
 		synctest.Wait()
 		require.Equal(t, 1, logs.FilterMessageSnippet(cleanupErr.Error()).Len())
 		require.Zero(t, logs.FilterMessageSnippet(cause.Error()).Len())
+		temporalClient.AssertExpectations(t)
+	})
+}
+
+func TestExecuteKitchenSinkWorkflowWaitsForClientActions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("late describe failed")
+		workflowCompleted := make(chan struct{})
+		workflowRun := &sdkmocks.WorkflowRun{}
+		workflowRun.On("GetRunID").Return("test-run")
+		workflowRun.On("Get", mock.Anything, mock.Anything).Return(func(context.Context, any) error {
+			close(workflowCompleted)
+			return nil
+		})
+		temporalClient := &sdkmocks.Client{}
+		temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, "kitchenSink", mock.Anything).Return(workflowRun, nil)
+		temporalClient.On("DescribeWorkflowExecution", mock.Anything, "test-workflow", "").
+			Run(func(mock.Arguments) { <-workflowCompleted }).Return(nil, cause)
+		temporalClient.On("TerminateWorkflow", mock.Anything, "test-workflow", "", "client actions failed", nil).Return(nil)
+		info := ScenarioInfo{Client: temporalClient, Logger: zap.NewNop().Sugar()}
+		run := Run{ScenarioInfo: &info, Logger: info.Logger}
+		action := &kitchensink.ClientAction{Variant: &kitchensink.ClientAction_DoDescribe{DoDescribe: &kitchensink.DoDescribe{}}}
+		err := run.ExecuteKitchenSinkWorkflow(t.Context(), &KitchenSinkWorkflowOptions{
+			StartOptions: client.StartWorkflowOptions{ID: "test-workflow"},
+			Params: &kitchensink.TestInput{ClientSequence: &kitchensink.ClientSequence{
+				ActionSets: []*kitchensink.ClientActionSet{{Actions: []*kitchensink.ClientAction{action}}},
+			}},
+		})
+		require.ErrorIs(t, err, cause)
+		synctest.Wait()
 		temporalClient.AssertExpectations(t)
 	})
 }

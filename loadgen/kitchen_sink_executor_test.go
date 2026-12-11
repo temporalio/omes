@@ -68,6 +68,7 @@ var (
 
 type testCase struct {
 	name                    string
+	onlySDK                 clioptions.Language
 	testInput               *TestInput
 	historyMatcher          HistoryMatcher
 	expectedUnsupportedErrs map[clioptions.Language]string
@@ -278,6 +279,31 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowTaskCompleted
 				ChildWorkflowExecutionCompleted
 			`),
+		},
+		{
+			name:    "ExecChildWorkflow/GeneratedOptions",
+			onlySDK: clioptions.LangGo,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					WorkflowId:   "child-options",
+					WorkflowType: "kitchenSink",
+					Input: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
+						NewEmptyReturnResultAction(),
+					)})},
+					WorkflowExecutionTimeout: durationpb.New(120 * time.Second),
+					WorkflowRunTimeout:       durationpb.New(60 * time.Second),
+					WorkflowTaskTimeout:      durationpb.New(10 * time.Second),
+					RetryPolicy: &common.RetryPolicy{
+						InitialInterval: durationpb.New(time.Second),
+						MaximumAttempts: 1,
+					},
+					Memo: map[string]*common.Payload{"fuzzer-child": ConvertToPayload("child")},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				StartChildWorkflowExecutionInitiated {"workflowId":"child-options","workflowExecutionTimeout":"120s","workflowRunTimeout":"60s","workflowTaskTimeout":"10s","retryPolicy":{"maximumAttempts":1},"memo":{"fields":{"fuzzer-child":{}}}}
+				ChildWorkflowExecutionStarted
+				ChildWorkflowExecutionCompleted`),
 		},
 		{
 			name: "ExecActivity/Client/Signal/DoActions",
@@ -1554,6 +1580,9 @@ func TestKitchenSink(t *testing.T) {
 			}
 
 			for _, sdk := range enabledSDKs {
+				if tc.onlySDK != "" && sdk != tc.onlySDK {
+					continue
+				}
 				env := testEnvironments[sdk]
 				t.Run(string(sdk), func(t *testing.T) {
 					t.Parallel()
