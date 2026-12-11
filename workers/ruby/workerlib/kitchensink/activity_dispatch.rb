@@ -2,6 +2,9 @@
 
 require 'temporalio/retry_policy'
 
+# Google::Protobuf::RepeatedField does not implement empty?.
+# rubocop:disable Style/ZeroLengthPredicate
+
 # ActivityDispatch maps an ExecuteActivityAction to the registered activity name
 # and its args, and converts its retry policy and timeouts. Shared by the
 # workflow-scheduled path (KitchenSinkWorkflow#launch_activity) and the
@@ -10,7 +13,7 @@ module ActivityDispatch
   module_function
 
   # Returns [activity_name, args] for the given ExecuteActivityAction.
-  # Unrecognized variants fall back to the noop activity.
+  # Unrecognized variants fail so generated actions cannot disappear silently.
   def name_and_args(exec_activity)
     case exec_activity.activity_type
     when :delay
@@ -26,8 +29,17 @@ module ActivityDispatch
       ['timeout', [exec_activity.timeout]]
     when :heartbeat
       ['heartbeat', [exec_activity.heartbeat]]
-    else
+    when :noop
       ['noop', []]
+    when :generic
+      generic = exec_activity.generic
+      unless generic.type == 'noop' && generic.arguments.size.zero?
+        raise "unsupported generic activity: #{generic.type}"
+      end
+
+      ['noop', []]
+    else
+      raise "unsupported activity variant: #{exec_activity.activity_type}"
     end
   end
 
@@ -35,12 +47,12 @@ module ActivityDispatch
   def retry_policy_from_proto(retry_policy)
     return nil if retry_policy.nil?
 
-    Temporalio::RetryPolicy.new(
-      max_attempts: retry_policy.maximum_attempts,
-      initial_interval: retry_policy.initial_interval&.then do |d|
-        d.seconds + (d.nanos / 1_000_000_000.0)
-      end
-    )
+    options = { max_attempts: retry_policy.maximum_attempts }
+    options[:initial_interval] = duration_or_nil(retry_policy, :initial_interval) if retry_policy.initial_interval
+    options[:max_interval] = duration_or_nil(retry_policy, :maximum_interval) if retry_policy.maximum_interval
+    options[:backoff_coefficient] = retry_policy.backoff_coefficient if retry_policy.backoff_coefficient.positive?
+    options[:non_retryable_error_types] = retry_policy.non_retryable_error_types.to_a
+    Temporalio::RetryPolicy.new(**options)
   end
 
   # Converts the named protobuf Duration field to seconds, or nil if unset/zero.
@@ -51,3 +63,4 @@ module ActivityDispatch
     val.seconds + (val.nanos / 1_000_000_000.0)
   end
 end
+# rubocop:enable Style/ZeroLengthPredicate

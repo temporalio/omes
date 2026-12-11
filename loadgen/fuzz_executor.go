@@ -11,6 +11,8 @@ import (
 	"github.com/temporalio/omes/loadgen/kitchensink"
 )
 
+const NexusActionsOption = "nexus-actions"
+
 type FileOrArgs struct {
 	// If set, the file to load the input from
 	FilePath string
@@ -42,15 +44,22 @@ func (k FuzzExecutor) Run(ctx context.Context, info ScenarioInfo) error {
 		return fmt.Errorf("InitInputs must be specified")
 	}
 
-	// The generated actions drive Nexus operations against this endpoint, so it has
-	// to exist before they run, and InitInputs below names the same one. An endpoint
-	// the user named is theirs to have created.
-	if info.OptionString(NexusEndpointOption) == "" {
-		if _, err := info.EnsureNexusEndpoint(ctx); err != nil {
-			return fmt.Errorf("failed to create nexus endpoint: %w", err)
+	// Generated Nexus actions need the endpoint before InitInputs names it. A
+	// worker without Nexus actions can run without creating an unused endpoint.
+	generateNexus := true
+	if info.Options != nil {
+		if enabled, err := info.Options.GetBool(NexusActionsOption); err == nil {
+			generateNexus = enabled
 		}
 	}
-	info.Logger.Infof("Using nexus endpoint %q", info.NexusEndpointName())
+	if generateNexus {
+		if info.OptionString(NexusEndpointOption) == "" {
+			if _, err := info.EnsureNexusEndpoint(ctx); err != nil {
+				return fmt.Errorf("failed to create nexus endpoint: %w", err)
+			}
+		}
+		info.Logger.Infof("Using nexus endpoint %q", info.NexusEndpointName())
+	}
 
 	var testInputs []*kitchensink.TestInput
 	// Load or generate inputs
