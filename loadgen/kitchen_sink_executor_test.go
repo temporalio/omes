@@ -42,13 +42,11 @@ var (
 	nexusUnsupportedSDKs = map[clioptions.Language]string{
 		clioptions.LangRuby:       "executenexusoperation is not supported",
 		clioptions.LangTypeScript: "executenexusoperation is not supported",
-		clioptions.LangDotNet:     "executenexusoperation is not supported",
 	}
 
 	nexusWorkflowActionUnsupportedSDKs = map[clioptions.Language]string{
 		clioptions.LangRuby:       "executenexusoperation is not supported",
 		clioptions.LangTypeScript: "executenexusoperation is not supported",
-		clioptions.LangDotNet:     "executenexusoperation is not supported",
 	}
 
 	standaloneNexusUnsupportedSDKs = map[clioptions.Language]string{
@@ -112,6 +110,7 @@ func TestKitchenSink(t *testing.T) {
 		"history.enableUpdateCallbacks": true,
 		// Enable StartActivityExecution for the standalone-activity subtest.
 		"activity.enableStandalone":                        true,
+		"activity.enableCallbacks":                         true,
 		"history.enableStandaloneActivityOperatorCommands": true,
 	}))
 
@@ -1158,6 +1157,28 @@ func TestKitchenSink(t *testing.T) {
 			},
 			historyMatcher: PartialHistoryMatcher(`
 				NexusOperationScheduled {"operation":"execute"}
+				NexusOperationCompleted`),
+			expectedUnsupportedErrs: nexusUnsupportedSDKs,
+		},
+		{
+			name:                       "NexusOperation/Async/Activity",
+			requiresNativeNexusHandler: true,
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						NexusOperation(&ExecuteNexusOperation{
+							Input: &NexusOperationRequest{
+								Action: &NexusOperationRequest_StartActivity{StartActivity: &ExecuteActivityAction{
+									ActivityType: &ExecuteActivityAction_Noop{},
+								}},
+							},
+						}),
+					),
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				NexusOperationScheduled {"operation":"execute"}
+				NexusOperationStarted
 				NexusOperationCompleted`),
 			expectedUnsupportedErrs: nexusUnsupportedSDKs,
 		},

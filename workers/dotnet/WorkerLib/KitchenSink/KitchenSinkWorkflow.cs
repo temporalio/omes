@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Temporal.Omes.KitchenSink;
 using Temporalio.Activities;
 using Temporalio.Api.Common.V1;
@@ -15,6 +16,7 @@ namespace Temporalio.Omes.WorkerLib.KitchenSink;
 public class KitchenSinkWorkflow
 {
     private readonly Queue<ActionSet> actionSetQueue = new();
+    private readonly List<Task> pendingActions = new();
     private readonly HashSet<int> expectedSignalIds = new();
     private readonly HashSet<int> receivedSignalIds = new();
     private bool signalTrackingReady;
@@ -380,9 +382,57 @@ public class KitchenSinkWorkflow
         {
             return await HandleActionSetAsync(nestedActionSet);
         }
-        else if (action.NexusOperation is { })
+        else if (action.AwaitPendingActions is { })
         {
-            throw new ApplicationFailureException("ExecuteNexusOperation is not supported", nonRetryable: true);
+            var pending = pendingActions.ToArray();
+            pendingActions.Clear();
+            await Task.WhenAll(pending);
+        }
+        else if (action.NexusOperation is { } nexusOperation)
+        {
+            var canceller = tokenSrc;
+            var started = false;
+            var nexusClient = Workflow.CreateNexusWorkflowClient("kitchen-sink", nexusOperation.Endpoint);
+
+            async Task<RawValue> StartAndCompleteAsync()
+            {
+                var handle = await nexusClient.StartNexusOperationAsync<RawValue>(
+                    nexusOperation.Operation,
+                    nexusOperation.Input,
+                    new NexusWorkflowOperationOptions { CancellationToken = canceller.Token });
+                started = true;
+                var result = await handle.GetResultAsync();
+                if (nexusOperation.ExpectedOutput is { } expected && !NexusPayloadsMatch(expected, result.Payload))
+                {
+                    throw new ApplicationFailureException(
+                        $"Nexus output mismatch: expected {System.Text.Encoding.UTF8.GetString(expected.Data.Span)}, " +
+                        $"got {System.Text.Encoding.UTF8.GetString(result.Payload.Data.Span)}",
+                        nonRetryable: true);
+                }
+                return result;
+            }
+
+            var operationTask = StartAndCompleteAsync();
+            if (nexusOperation.AwaitableChoice?.WaitStarted is { })
+            {
+                await Workflow.WaitConditionAsync(() => started || operationTask.IsCompleted);
+                if (operationTask.IsCompleted)
+                {
+                    await operationTask;
+                }
+                else
+                {
+                    pendingActions.Add(operationTask);
+                }
+            }
+            else
+            {
+                await HandleAwaitableChoiceAsync(
+                    operationTask,
+                    canceller,
+                    nexusOperation.AwaitableChoice,
+                    afterStartedFn: _ => Workflow.WaitConditionAsync(() => started));
+            }
         }
         else
         {
@@ -390,6 +440,23 @@ public class KitchenSinkWorkflow
         }
 
         return null;
+    }
+
+    private static bool NexusPayloadsMatch(Payload expected, Payload actual)
+    {
+        if (expected.Equals(actual))
+        {
+            return true;
+        }
+        if (!expected.Metadata.TryGetValue("encoding", out var expectedEncoding) ||
+            !actual.Metadata.TryGetValue("encoding", out var actualEncoding) ||
+            !expectedEncoding.ToStringUtf8().StartsWith("json/") ||
+            !actualEncoding.ToStringUtf8().StartsWith("json/"))
+        {
+            return false;
+        }
+        return JsonNode.DeepEquals(
+            JsonNode.Parse(expected.Data.Span), JsonNode.Parse(actual.Data.Span));
     }
 
     private async Task HandleAwaitableChoiceAsync<T>(
