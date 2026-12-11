@@ -126,6 +126,16 @@ func (r *scenarioRunner) validateInput() (*loadgen.Scenario, *loadgen.OptionSet,
 		return nil, nil, loadgen.NewUsageError("--export-result-interval requires --export-result-file")
 	}
 
+	if r.exportHistoriesDir != "" {
+		switch r.exportHistoriesFilter {
+		case "all", "failed", "terminated", "failed,terminated", "terminated,failed":
+		default:
+			return nil, nil, loadgen.NewUsageError(
+				"--export-histories-filter %q is invalid; use all, failed, terminated, or failed,terminated",
+				r.exportHistoriesFilter)
+		}
+	}
+
 	// Parse options
 	scenarioOptions := make(map[string]string, len(r.scenarioOptions))
 	for _, v := range r.scenarioOptions {
