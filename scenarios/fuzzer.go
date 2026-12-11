@@ -19,6 +19,7 @@ func init() {
 			o.String("input-file", "", "Pre-generated input file to replay instead of generating actions.")
 			o.String("seed", "", "Explicit seed for action generation.")
 			o.String("config", "", "Generator config override.")
+			o.Bool(loadgen.NexusActionsOption, true, "Generate Nexus actions (disable for workers without Nexus support).")
 			o.String("output-file", defaultFuzzOutputFile,
 				"Path to write the generated actions to for replay. Empty writes nothing.")
 		},
@@ -32,6 +33,9 @@ func init() {
 					}
 
 					args := []string{"generate"}
+					if !info.OptionBool(loadgen.NexusActionsOption) {
+						args = append(args, "--disable-nexus")
+					}
 					if seed := info.OptionString("seed"); seed != "" {
 						args = append(args, "--explicit-seed", seed)
 					}
