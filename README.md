@@ -284,6 +284,22 @@ opt into `enable_standalone_commands` (standalone Nexus and activity commands) a
 `enable_external_workflow_commands` (Python and Go workflow signal and cancel commands). These
 features require the corresponding server flags.
 
+The dotnet worker does not yet serve Kitchen Sink Nexus operations. Use the checked-in
+[`dotnet_supported.json`](./scenarios/fuzz_configs/dotnet_supported.json) generator config to
+exercise the supported actions, and enable strict worker handling so unsupported client actions
+fail instead of being skipped:
+
+```sh
+go run ./cmd/omes run-scenario-with-worker --scenario fuzzer --iterations 1 \
+  --language cs --worker-err-on-unimplemented \
+  --option config=scenarios/fuzz_configs/dotnet_supported.json --option seed=1 \
+  --option output-file=last_fuzz_run.proto
+```
+
+Replay the saved input with `--option input-file=last_fuzz_run.proto` in place of the config and
+seed options. See [the dotnet fuzzer inventory](./docs/dotnet-kitchen-sink-fuzzer.md) for current
+coverage and triage notes.
+
 By default, the scenario will spit out a `last_fuzz_run.proto` binary file containing the generated
 actions. To re-run the same set of actions, you can pass in such a file like so:
 

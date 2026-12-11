@@ -193,6 +193,23 @@ func TestKitchenSink(t *testing.T) {
 			historyMatcher: PartialHistoryMatcher(`MarkerRecorded`),
 		},
 		{
+			name:    "ExecActivity/PriorityAndFairness",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+					StartToCloseTimeout: durationpb.New(5 * time.Second),
+					Priority:            &common.Priority{PriorityKey: 1},
+					FairnessKey:         "tenant-a",
+					FairnessWeight:      2,
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"noop"},"priority":{"priorityKey":1,"fairnessKey":"tenant-a","fairnessWeight":2}}
+				ActivityTaskStarted
+				ActivityTaskCompleted`),
+		},
+		{
 			name: "ExecActivity/Noop (local)",
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{
@@ -557,6 +574,31 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
+			name:    "ExecActivity/Client/Concurrent/ExecutesActions",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				ClientActivity(&ClientSequence{ActionSets: []*ClientActionSet{{
+					Concurrent: true,
+					Actions: []*ClientAction{
+						{Variant: &ClientAction_DoSignal{DoSignal: &DoSignal{
+							Variant: &DoSignal_DoSignalActions_{DoSignalActions: &DoSignal_DoSignalActions{
+								Variant: &DoSignal_DoSignalActions_DoActions{DoActions: SingleActionSet(
+									NewSetWorkflowStateAction("concurrent", "done"),
+								)},
+							}},
+						}}},
+						{Variant: &ClientAction_DoDescribe{DoDescribe: &DoDescribe{}}},
+					},
+				}}}, DefaultRemoteActivity),
+				NewAwaitWorkflowStateAction("concurrent", "done"),
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"client"}}
+				WorkflowExecutionSignaled
+				...
+				ActivityTaskCompleted`),
+		},
+		{
 			name: "ExecActivity/Client/Nested",
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{
@@ -719,7 +761,6 @@ func TestKitchenSink(t *testing.T) {
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangTypeScript: "signal deduplication not implemented",
-				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
 		},
 		{
@@ -747,7 +788,6 @@ func TestKitchenSink(t *testing.T) {
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangTypeScript: "signal deduplication not implemented",
-				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
 		},
 		{
@@ -776,7 +816,6 @@ func TestKitchenSink(t *testing.T) {
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangRuby:       "signal deduplication not implemented",
 				clioptions.LangTypeScript: "signal deduplication not implemented",
-				clioptions.LangDotNet:     "signal deduplication not implemented",
 			},
 		},
 		{

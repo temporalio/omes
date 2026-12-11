@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Temporal.Omes.KitchenSink;
 using Temporalio.Activities;
 using Temporalio.Api.Common.V1;
@@ -14,10 +15,23 @@ namespace Temporalio.Omes.WorkerLib.KitchenSink;
 public class KitchenSinkWorkflow
 {
     private readonly Queue<ActionSet> actionSetQueue = new();
+    private readonly HashSet<int> expectedSignalIds = new();
+    private readonly HashSet<int> receivedSignalIds = new();
+    private bool signalTrackingReady;
 
     [WorkflowSignal("do_actions_signal")]
     public async Task DoActionsSignalAsync(DoSignal.Types.DoSignalActions doSignals)
     {
+        await Workflow.WaitConditionAsync(() => signalTrackingReady);
+        if (doSignals.SignalId != 0)
+        {
+            if (!receivedSignalIds.Add(doSignals.SignalId))
+            {
+                return;
+            }
+            expectedSignalIds.Remove(doSignals.SignalId);
+        }
+
         if (doSignals.DoActionsInMain is { } inMain)
         {
             actionSetQueue.Enqueue(inMain);
@@ -55,6 +69,18 @@ public class KitchenSinkWorkflow
     [WorkflowRun]
     public async Task<RawValue?> RunAsync(WorkflowInput? workflowInput)
     {
+        if (workflowInput != null)
+        {
+            expectedSignalIds.UnionWith(workflowInput.ExpectedSignalIds);
+            if (expectedSignalIds.Count == 0)
+            {
+                expectedSignalIds.UnionWith(Enumerable.Range(1, workflowInput.ExpectedSignalCount));
+            }
+            receivedSignalIds.UnionWith(workflowInput.ReceivedSignalIds);
+            expectedSignalIds.ExceptWith(receivedSignalIds);
+        }
+        signalTrackingReady = true;
+
         // Run all initial input actions
         Payload? initialReturnValue = null;
         if (workflowInput?.InitialActions is { } actions)
@@ -71,31 +97,53 @@ public class KitchenSinkWorkflow
             }
         }
 
-        // Check signal deduplication after initial actions
-        // (if initial actions errored, we never reach here)
-        if (workflowInput?.ExpectedSignalCount > 0)
-        {
-            throw new ApplicationFailureException("signal deduplication not implemented");
-        }
-
         // If initial actions returned a value, return it now
         if (initialReturnValue != null)
         {
+            await WaitForExpectedSignalsAsync();
             return new RawValue(initialReturnValue);
         }
 
         // Run all actions from signals
         while (true)
         {
-            await Workflow.WaitConditionAsync(() => actionSetQueue.Count > 0);
+            if (expectedSignalIds.Count > 0)
+            {
+                if (!await Workflow.WaitConditionAsync(
+                    () => actionSetQueue.Count > 0, SignalWaitTimeout()))
+                {
+                    throw MissingSignals();
+                }
+            }
+            else
+            {
+                await Workflow.WaitConditionAsync(() => actionSetQueue.Count > 0);
+            }
             var actionSet = actionSetQueue.Dequeue();
             var returnMe = await HandleActionSetAsync(actionSet);
             if (returnMe != null)
             {
+                await WaitForExpectedSignalsAsync();
                 return new RawValue(returnMe);
             }
         }
     }
+
+    private async Task WaitForExpectedSignalsAsync()
+    {
+        if (!await Workflow.WaitConditionAsync(
+            () => expectedSignalIds.Count == 0 && Workflow.AllHandlersFinished,
+            SignalWaitTimeout()))
+        {
+            throw MissingSignals();
+        }
+    }
+
+    private static TimeSpan SignalWaitTimeout() => TimeSpan.FromSeconds(
+        Math.Max(1, (Workflow.Info.ExecutionTimeout ?? TimeSpan.FromSeconds(70)).TotalSeconds - 10));
+
+    private ApplicationFailureException MissingSignals() => new(
+        $"missing signals: {string.Join(", ", expectedSignalIds.Order())}");
 
     private async Task<Payload?> HandleActionSetAsync(ActionSet actionSet)
     {
@@ -159,8 +207,30 @@ public class KitchenSinkWorkflow
         }
         else if (action.ContinueAsNew is { } can)
         {
+            if (can.Headers.Count > 0 ||
+                can.VersioningIntent != Temporal.Omes.KitchenSink.VersioningIntent.Unspecified)
+            {
+                throw new ApplicationFailureException(
+                    "Continue-as-new headers or versioning intent are not supported",
+                    "UnsupportedOperation", nonRetryable: true);
+            }
             var args = can.Arguments.Select(p => new RawValue(p)).ToArray();
-            throw Workflow.CreateContinueAsNewException("kitchenSink", args);
+            var options = new ContinueAsNewOptions
+            {
+                TaskQueue = string.IsNullOrEmpty(can.TaskQueue) ? null : can.TaskQueue,
+                RunTimeout = can.WorkflowRunTimeout?.ToTimeSpan(),
+                TaskTimeout = can.WorkflowTaskTimeout?.ToTimeSpan(),
+                RetryPolicy = can.RetryPolicy == null
+                    ? null : ActivityDispatch.RetryPolicyFromProto(can.RetryPolicy),
+                Memo = can.Memo.Count == 0
+                    ? null : can.Memo.ToDictionary(kv => kv.Key, kv => (object)new RawValue(kv.Value)),
+                TypedSearchAttributes = can.SearchAttributes.Count == 0
+                    ? null : SearchAttributeCollection.FromProto(
+                        new SearchAttributes { IndexedFields = { can.SearchAttributes } }),
+            };
+            throw Workflow.CreateContinueAsNewException(
+                string.IsNullOrEmpty(can.WorkflowType) ? "kitchenSink" : can.WorkflowType,
+                args, options);
         }
         else if (action.Timer is { } timer)
         {
@@ -179,6 +249,17 @@ public class KitchenSinkWorkflow
         }
         else if (action.ExecChildWorkflow is { } execChild)
         {
+            if (execChild.Headers.Count > 0 ||
+                execChild.VersioningIntent != Temporal.Omes.KitchenSink.VersioningIntent.Unspecified ||
+                !string.IsNullOrEmpty(execChild.Namespace) ||
+                !string.IsNullOrEmpty(execChild.CronSchedule) ||
+                (int)execChild.ParentClosePolicy != 0 ||
+                (int)execChild.WorkflowIdReusePolicy != 0 ||
+                (int)execChild.CancellationType != 0)
+            {
+                throw new ApplicationFailureException(
+                    "Child workflow option is not supported", "UnsupportedOperation", nonRetryable: true);
+            }
             var childType = string.IsNullOrEmpty(execChild.WorkflowType) ? "kitchenSink" : execChild.WorkflowType;
             var childId = string.IsNullOrEmpty(execChild.WorkflowId) ? null : execChild.WorkflowId;
             var tq = string.IsNullOrEmpty(execChild.TaskQueue) ? null : execChild.TaskQueue;
@@ -187,9 +268,14 @@ public class KitchenSinkWorkflow
             {
                 CancellationToken = tokenSrc.Token,
                 Id = childId,
+                TaskQueue = tq,
                 ExecutionTimeout = execChild.WorkflowExecutionTimeout?.ToTimeSpan(),
                 TaskTimeout = execChild.WorkflowTaskTimeout?.ToTimeSpan(),
                 RunTimeout = execChild.WorkflowRunTimeout?.ToTimeSpan(),
+                RetryPolicy = execChild.RetryPolicy == null
+                    ? null : ActivityDispatch.RetryPolicyFromProto(execChild.RetryPolicy),
+                Memo = execChild.Memo.Count == 0
+                    ? null : execChild.Memo.ToDictionary(kv => kv.Key, kv => (object)new RawValue(kv.Value)),
                 TypedSearchAttributes = execChild.SearchAttributes.Count == 0
                     ? SearchAttributeCollection.Empty
                     : SearchAttributeCollection.FromProto(new SearchAttributes { IndexedFields = { execChild.SearchAttributes } }),
@@ -252,16 +338,23 @@ public class KitchenSinkWorkflow
             var saUpdates = new List<SearchAttributeUpdate>();
             foreach (var keyval in upsertSearchAttributes.SearchAttributes)
             {
-                if (keyval.Key.Contains("Keyword"))
+                if (keyval.Key == "KS_Keyword")
                 {
                     saUpdates.Add(SearchAttributeUpdate.ValueSet(
                         SearchAttributeKey.CreateKeyword(keyval.Key),
-                        keyval.Value.Data[0].ToString()));
+                        JsonSerializer.Deserialize<string>(keyval.Value.Data.Span)!));
+                }
+                else if (keyval.Key == "KS_Int")
+                {
+                    saUpdates.Add(SearchAttributeUpdate.ValueSet(
+                        SearchAttributeKey.CreateLong(keyval.Key),
+                        JsonSerializer.Deserialize<long>(keyval.Value.Data.Span)));
                 }
                 else
                 {
-                    saUpdates.Add(SearchAttributeUpdate.ValueSet(
-                        SearchAttributeKey.CreateDouble(keyval.Key), keyval.Value.Data[0]));
+                    throw new ApplicationFailureException(
+                        $"Search attribute {keyval.Key} is not supported",
+                        "UnsupportedOperation", nonRetryable: true);
                 }
             }
 
@@ -380,17 +473,11 @@ public class KitchenSinkWorkflow
 
     private static Temporalio.Common.Priority PriorityFromProto(ExecuteActivityAction eaa)
     {
-        if (eaa.FairnessKey != null)
-        {
-            throw new ApplicationFailureException("FairnessKey is not supported yet");
-        }
-        if (eaa.FairnessWeight > 0)
-        {
-            throw new ApplicationFailureException("FairnessWeight is not supported yet");
-        }
         return new()
         {
-            PriorityKey = eaa.Priority.PriorityKey
+            PriorityKey = eaa.Priority.PriorityKey,
+            FairnessKey = eaa.FairnessKey,
+            FairnessWeight = eaa.FairnessWeight
         };
     }
 

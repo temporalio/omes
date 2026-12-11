@@ -1,5 +1,7 @@
 using Google.Protobuf.WellKnownTypes;
 using Temporal.Omes.KitchenSink;
+using Temporalio.Converters;
+using Temporalio.Exceptions;
 
 namespace Temporalio.Omes.WorkerLib.KitchenSink;
 
@@ -9,6 +11,10 @@ public static class ActivityDispatch
 {
     public static (string, IReadOnlyCollection<object>) NameAndArgs(ExecuteActivityAction act)
     {
+        if (act.Generic is { } generic)
+        {
+            return (generic.Type, generic.Arguments.Select(p => (object)new RawValue(p)).ToArray());
+        }
         if (act.Delay is { } delay)
         {
             return ("delay", new object[] { delay });
@@ -38,7 +44,13 @@ public static class ActivityDispatch
         {
             return ("heartbeat", new object[] { heartbeat });
         }
-        return ("noop", Array.Empty<object>());
+        if (act.Noop != null)
+        {
+            return ("noop", Array.Empty<object>());
+        }
+        throw new ApplicationFailureException(
+            $"Activity variant {act.ActivityTypeCase} is not supported",
+            "UnsupportedOperation", nonRetryable: true);
     }
 
     public static Temporalio.Common.RetryPolicy RetryPolicyFromProto(
