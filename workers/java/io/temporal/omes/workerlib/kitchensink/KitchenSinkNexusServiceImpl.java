@@ -1,6 +1,7 @@
 package io.temporal.omes.workerlib.kitchensink;
 
 import io.nexusrpc.OperationException;
+import io.nexusrpc.handler.HandlerException;
 import io.nexusrpc.handler.OperationHandler;
 import io.nexusrpc.handler.OperationImpl;
 import io.nexusrpc.handler.ServiceImpl;
@@ -34,7 +35,7 @@ public class KitchenSinkNexusServiceImpl {
       return TemporalOperationResult.sync(raw(request.getEcho()));
     }
     if (!request.hasWorkflowAction()) {
-      throw new IllegalArgumentException("Unsupported Nexus request: " + request.getActionCase());
+      throw unsupported("Unsupported Nexus request: " + request.getActionCase());
     }
 
     KitchenSink.NexusWorkflowAction action = request.getWorkflowAction();
@@ -43,7 +44,7 @@ public class KitchenSinkNexusServiceImpl {
     switch (action.getActionCase()) {
       case START:
         if (!action.getRunId().isEmpty()) {
-          throw new IllegalArgumentException("Nexus workflow start cannot select a run ID");
+          throw badRequest("Nexus workflow start cannot select a run ID");
         }
         KitchenSink.NexusWorkflowStartOptions startOptions = action.getStartOptions();
         WorkflowOptions.Builder options =
@@ -64,7 +65,7 @@ public class KitchenSinkNexusServiceImpl {
             "kitchenSink", RawValue.class, options.build(), startOptions.getWorkflowInput());
       case SIGNAL:
         if (workflowId.isEmpty()) {
-          throw new IllegalArgumentException("Nexus signal requires a workflow ID");
+          throw badRequest("Nexus signal requires a workflow ID");
         }
         KitchenSink.DoSignal signal = action.getSignal();
         String signalName;
@@ -76,11 +77,11 @@ public class KitchenSinkNexusServiceImpl {
           signalName = signal.getCustom().getName();
           signalArgs = signal.getCustom().getArgsList().stream().map(RawValue::new).toArray();
         } else {
-          throw new IllegalArgumentException("Unsupported Nexus signal");
+          throw unsupported("Unsupported Nexus signal");
         }
         if (signal.getWithStart()) {
           if (!action.getRunId().isEmpty()) {
-            throw new IllegalArgumentException("Nexus signal-with-start cannot select a run ID");
+            throw badRequest("Nexus signal-with-start cannot select a run ID");
           }
           io.temporal.api.enums.v1.WorkflowIdConflictPolicy conflictPolicy =
               action.getStartOptions().getWorkflowIdConflictPolicyValue() == 0
@@ -109,14 +110,14 @@ public class KitchenSinkNexusServiceImpl {
         return TemporalOperationResult.sync(raw(workflowId));
       case QUERY:
         if (!action.getQuery().hasReportState()) {
-          throw new IllegalArgumentException("Unsupported Nexus query");
+          throw unsupported("Unsupported Nexus query");
         }
         return TemporalOperationResult.sync(
             target(client, action).query("report_state", RawValue.class, (Object) null));
       case UPDATE:
         KitchenSink.DoUpdate update = action.getUpdate();
         if (!update.hasDoActions() || update.getWithStart()) {
-          throw new IllegalArgumentException("Unsupported Nexus update variant");
+          throw unsupported("Unsupported Nexus update variant");
         }
         UpdateOptions.Builder<RawValue> updateOptions =
             UpdateOptions.newBuilder(RawValue.class)
@@ -143,9 +144,22 @@ public class KitchenSinkNexusServiceImpl {
             update.getDoActions(),
             updateOptions.build());
       default:
-        throw new IllegalArgumentException(
-            "Unsupported Nexus workflow action: " + action.getActionCase());
+        throw unsupported("Unsupported Nexus workflow action: " + action.getActionCase());
     }
+  }
+
+  private static HandlerException unsupported(String message) {
+    return new HandlerException(
+        HandlerException.ErrorType.NOT_IMPLEMENTED,
+        message,
+        HandlerException.RetryBehavior.NON_RETRYABLE);
+  }
+
+  private static HandlerException badRequest(String message) {
+    return new HandlerException(
+        HandlerException.ErrorType.BAD_REQUEST,
+        message,
+        HandlerException.RetryBehavior.NON_RETRYABLE);
   }
 
   private WorkflowStub target(WorkflowClient client, KitchenSink.NexusWorkflowAction action) {

@@ -49,6 +49,12 @@ var (
 		clioptions.LangTypeScript: "executenexusoperation is not supported",
 	}
 
+	nexusActivityUnsupportedSDKs = map[clioptions.Language]string{
+		clioptions.LangJava:       "unsupported nexus request: start_activity",
+		clioptions.LangRuby:       "executenexusoperation is not supported",
+		clioptions.LangTypeScript: "executenexusoperation is not supported",
+	}
+
 	standaloneNexusUnsupportedSDKs = map[clioptions.Language]string{
 		clioptions.LangJava:       "dostandalonenexusoperation is not supported",
 		clioptions.LangRuby:       "dostandalonenexusoperation is not supported",
@@ -1155,7 +1161,7 @@ func TestKitchenSink(t *testing.T) {
 				NexusOperationScheduled {"operation":"execute"}
 				NexusOperationStarted
 				NexusOperationCompleted`),
-			expectedUnsupportedErrs: nexusUnsupportedSDKs,
+			expectedUnsupportedErrs: nexusActivityUnsupportedSDKs,
 		},
 		{
 			name:                       "NexusOperation/Sync/ExpectedOutputMismatch",
