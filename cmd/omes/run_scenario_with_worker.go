@@ -70,6 +70,21 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 			srunner.scenarioOptions = options
 		}
 	}
+	if r.SdkOptions.Language == clioptions.LangRuby && r.ScenarioID.Scenario == "fuzzer" &&
+		!slices.ContainsFunc(r.scenarioOptions, func(option string) bool {
+			key, _, _ := strings.Cut(option, "=")
+			return key == loadgen.NexusActionsOption
+		}) {
+		r.Logger.Info("Ruby Kitchen Sink does not support Nexus; defaulting --option nexus-actions=false")
+		r.scenarioOptions = append(r.scenarioOptions, loadgen.NexusActionsOption+"=false")
+		srunner.scenarioOptions = r.scenarioOptions
+	}
+	if r.SdkOptions.Language == clioptions.LangRuby && r.ScenarioID.Scenario == "fuzzer" &&
+		!r.WorkerOptions.FlagSet().Changed("worker-err-on-unimplemented") {
+		if err := r.WorkerOptions.FlagSet().Set("worker-err-on-unimplemented", "true"); err != nil {
+			return err
+		}
+	}
 
 	// Reject bad input before building and starting a worker, which for some
 	// languages takes minutes. Judging that needs only the scenario name and run
