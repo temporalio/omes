@@ -7,6 +7,7 @@ import {
   allHandlersFinished,
   condition,
   continueAsNew,
+  createNexusServiceClient,
   defineQuery,
   defineSignal,
   defineUpdate,
@@ -50,10 +51,14 @@ import IAwaitableChoice = temporal.omes.kitchen_sink.IAwaitableChoice;
 import IExecuteActivityAction = temporal.omes.kitchen_sink.IExecuteActivityAction;
 import ActivityCancellationType = temporal.omes.kitchen_sink.ActivityCancellationType;
 import IWorkflowState = temporal.omes.kitchen_sink.IWorkflowState;
+import NexusOperationRequest = temporal.omes.kitchen_sink.NexusOperationRequest;
+import { kitchenSinkNexusService } from '../nexus-definition';
 
 const reportStateQuery = defineQuery<IWorkflowState, [Payload]>('report_state');
 const actionsSignal = defineSignal<[DoSignalActions]>('do_actions_signal');
-const actionsUpdate = defineUpdate<RawValue | undefined, [DoActionsUpdate]>('do_actions_update');
+const actionsUpdate = defineUpdate<RawValue | IWorkflowState, [DoActionsUpdate]>(
+  'do_actions_update',
+);
 
 // Actions sent through Go client updates can arrive as JSON. JSON.stringify
 // turns Uint8Array into an object with numeric keys, which protobufjs does not
@@ -81,9 +86,58 @@ function rawPayload(value: IPayload): RawValue {
   return RawValue.fromPayload(Payload.create({ metadata, data: payloadBytes(value.data) }));
 }
 
+function payloadsMatch(expected: IPayload, actual: IPayload): boolean {
+  const messageType = 'temporal.omes.kitchen_sink.WorkflowState';
+  const decoder = new TextDecoder();
+  if (
+    decoder.decode(payloadBytes(expected.metadata?.messageType)) === messageType &&
+    decoder.decode(payloadBytes(actual.metadata?.messageType)) === messageType
+  ) {
+    const decodeState = (payload: IPayload): IWorkflowState => {
+      const encoding = decoder.decode(payloadBytes(payload.metadata?.encoding));
+      if (encoding === 'binary/protobuf') return WorkflowState.decode(payloadBytes(payload.data));
+      if (encoding === 'json/protobuf') {
+        return WorkflowState.fromObject(JSON.parse(decoder.decode(payloadBytes(payload.data))));
+      }
+      throw ApplicationFailure.nonRetryable(`Unsupported WorkflowState encoding ${encoding}`);
+    };
+    const expectedState = decodeState(expected).kvs ?? {};
+    const actualState = decodeState(actual).kvs ?? {};
+    const sortedEntries = (state: Record<string, string>) =>
+      Object.entries(state).sort(([a], [b]) => a.localeCompare(b));
+    return (
+      JSON.stringify(sortedEntries(expectedState)) === JSON.stringify(sortedEntries(actualState))
+    );
+  }
+  const expectedMetadata = expected.metadata ?? {};
+  const actualMetadata = actual.metadata ?? {};
+  const keys = Object.keys(expectedMetadata).sort();
+  if (JSON.stringify(keys) !== JSON.stringify(Object.keys(actualMetadata).sort())) return false;
+  for (const key of keys) {
+    if (
+      JSON.stringify(Array.from(payloadBytes(expectedMetadata[key]))) !==
+      JSON.stringify(Array.from(payloadBytes(actualMetadata[key])))
+    )
+      return false;
+  }
+  return (
+    JSON.stringify(Array.from(payloadBytes(expected.data))) ===
+    JSON.stringify(Array.from(payloadBytes(actual.data)))
+  );
+}
+
+function describePayload(payload: IPayload): string {
+  const encoding = new TextDecoder().decode(payloadBytes(payload.metadata?.encoding));
+  const data = payloadBytes(payload.data);
+  return encoding === 'json/plain'
+    ? new TextDecoder().decode(data)
+    : `${encoding} bytes [${Array.from(data).join(',')}]`;
+}
+
 export async function kitchenSink(input: WorkflowInput | undefined): Promise<RawValue | undefined> {
   let workflowState: IWorkflowState = WorkflowState.create();
   const actionsQueue = new Array<IActionSet>();
+  const pendingActions: Promise<{ error?: unknown }>[] = [];
   const expectedSignalIds = new Set<number>(
     input?.expectedSignalIds?.length
       ? input.expectedSignalIds
@@ -164,6 +218,14 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
 
       if (choice?.abandon) {
         // Do nothing
+      } else if (choice?.waitStarted) {
+        await afterStarted(cancellablePromise);
+        pendingActions.push(
+          cancellablePromise.then(
+            () => ({}),
+            (error: unknown) => ({ error }),
+          ),
+        );
       } else if (choice?.cancelBeforeStarted) {
         cancelScope.cancel();
         didCancel = true;
@@ -269,7 +331,38 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     } else if (action.nestedActionSet) {
       return await handleActionSet(action.nestedActionSet);
     } else if (action.nexusOperation) {
-      throw ApplicationFailure.nonRetryable('ExecuteNexusOperation is not supported');
+      const operation = action.nexusOperation;
+      const client = createNexusServiceClient({
+        endpoint: operation.endpoint ?? '',
+        service: kitchenSinkNexusService,
+      });
+      let started = false;
+      await handleAwaitableChoice(
+        async () => {
+          const handle = await client.startOperation(
+            'execute',
+            NexusOperationRequest.create(operation.input ?? {}),
+          );
+          started = true;
+          const result = await handle.result();
+          if (
+            operation.expectedOutput &&
+            !payloadsMatch(operation.expectedOutput, result.payload)
+          ) {
+            throw ApplicationFailure.nonRetryable(
+              `Nexus output mismatch: expected ${describePayload(operation.expectedOutput)}, got ${describePayload(result.payload)}`,
+            );
+          }
+        },
+        operation.awaitableChoice,
+        async () => {
+          await condition(() => started);
+        },
+      );
+    } else if (action.awaitPendingActions) {
+      const results = await Promise.all(pendingActions.splice(0));
+      const failure = results.find((result) => result.error !== undefined);
+      if (failure) throw failure.error;
     } else {
       throw new ApplicationFailure('unrecognized action ' + JSON.stringify(action));
     }
@@ -296,7 +389,7 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     actionsUpdate,
     async (actions) => {
       const rval = await handleActionSet(actions.doActions!);
-      return rval ? rawPayload(rval) : undefined;
+      return rval ? rawPayload(rval) : workflowState;
     },
     {
       validator: (actions) => {

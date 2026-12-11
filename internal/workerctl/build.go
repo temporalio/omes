@@ -234,7 +234,7 @@ func (b *Builder) buildTypeScript(ctx context.Context, baseDir string) (sdkbuild
 		Version:        version,
 		TSConfigPaths:  map[string][]string{"@temporalio/omes": {filepath.ToSlash(filepath.Join("..", "apps", "registry.ts"))}},
 		DirName:        b.DirName,
-		ApplyToCommand: usePnpmInsteadOfCorepack,
+		ApplyToCommand: prepareTypeScriptBuildCommand,
 		Includes: []string{
 			"../apps/**/*.ts",
 			"../harness/*.ts",
@@ -244,7 +244,9 @@ func (b *Builder) buildTypeScript(ctx context.Context, baseDir string) (sdkbuild
 			"../workerlib/kitchensink/protos/root.js",
 		},
 		MoreDependencies: map[string]string{
+			"@temporalio/nexus":  version,
 			"@grpc/proto-loader": "^0.8.0",
+			"nexus-rpc":          "^0.0.3",
 			// Keep generated types and SDK converters on the same protobufjs instance.
 			"protobufjs": "^8.8.0",
 			"winston":    "^3.11.0",
@@ -271,6 +273,40 @@ func usePnpmInsteadOfCorepack(_ context.Context, cmd *exec.Cmd) error {
 	cmd.Path = pnpmPath
 	cmd.Args = append([]string{pnpmPath}, cmd.Args[2:]...)
 	return nil
+}
+
+// sdkbuild's generated package.json includes an older nexus-rpc dependency
+// after MoreDependencies. Normalize the dependency before pnpm reads it so the
+// worker compiles against the Nexus API used by the Kitchen Sink handler.
+func prepareTypeScriptBuildCommand(ctx context.Context, cmd *exec.Cmd) error {
+	if len(cmd.Args) >= 3 && cmd.Args[1] == "pnpm" && cmd.Args[2] == "install" {
+		packagePath := filepath.Join(cmd.Dir, "package.json")
+		contents, err := os.ReadFile(packagePath)
+		if err != nil {
+			return err
+		}
+		var pkg map[string]json.RawMessage
+		if err := json.Unmarshal(contents, &pkg); err != nil {
+			return err
+		}
+		var dependencies map[string]string
+		if err := json.Unmarshal(pkg["dependencies"], &dependencies); err != nil {
+			return err
+		}
+		dependencies["nexus-rpc"] = "^0.0.3"
+		pkg["dependencies"], err = json.Marshal(dependencies)
+		if err != nil {
+			return err
+		}
+		contents, err = json.Marshal(pkg)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(packagePath, contents, 0644); err != nil {
+			return err
+		}
+	}
+	return usePnpmInsteadOfCorepack(ctx, cmd)
 }
 
 func isCorepackExecutable(path string) bool {

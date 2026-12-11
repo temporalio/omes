@@ -2,6 +2,7 @@ import { NativeConnection, Runtime, Worker } from '@temporalio/worker';
 import { Client } from '@temporalio/client';
 import { dirname } from 'node:path';
 import { createActivities } from '../../workerlib/kitchensink/activities';
+import { kitchenSinkNexusHandler } from '../../workerlib/kitchensink/nexus-service';
 import type { ClientConfig, App, WorkerContext } from '../../harness';
 
 function payloadConverterPath(): string {
@@ -38,6 +39,7 @@ async function buildWorker(client: Client, context: WorkerContext): Promise<Work
     namespace: client.options.namespace,
     workflowsPath: require.resolve('../../workerlib/kitchensink/workflows'),
     activities: createActivities(client, context.errOnUnimplemented),
+    nexusServices: [kitchenSinkNexusHandler],
     taskQueue: context.taskQueue,
     ...context.workerOptions,
     bundlerOptions: {
