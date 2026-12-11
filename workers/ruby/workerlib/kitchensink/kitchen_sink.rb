@@ -105,9 +105,15 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
   private
 
   def wait_for_expected_signals
-    Temporalio::Workflow.wait_condition do
-      @expected_signal_ids.empty? && Temporalio::Workflow.all_handlers_finished?
+    execution_timeout = Temporalio::Workflow.info.execution_timeout
+    wait_timeout = execution_timeout ? [execution_timeout - 10, 1].max : 60
+    Temporalio::Workflow.timeout(wait_timeout) do
+      Temporalio::Workflow.wait_condition do
+        @expected_signal_ids.empty? && Temporalio::Workflow.all_handlers_finished?
+      end
     end
+  rescue Timeout::Error
+    raise Temporalio::Error::ApplicationError, "missing signals: #{@expected_signal_ids.sort}"
   end
 
   def handle_action_set(action_set)
@@ -371,7 +377,7 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
 
   def search_attribute_key(name)
     type = case name
-           when 'KS_Keyword' then Temporalio::SearchAttributes::IndexedValueType::KEYWORD
+           when 'KS_Keyword', 'OmesExecutionID' then Temporalio::SearchAttributes::IndexedValueType::KEYWORD
            when 'KS_Int' then Temporalio::SearchAttributes::IndexedValueType::INTEGER
            else raise Temporalio::Error::ApplicationError, "unsupported search attribute: #{name}"
            end
