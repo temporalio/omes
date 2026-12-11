@@ -103,6 +103,7 @@ func KitchenSinkWorkflow(ctx workflow.Context, params *kitchensink.WorkflowInput
 	// Setup signal handler.
 	signalActionsChan := workflow.GetSignalChannel(ctx, "do_actions_signal")
 	retOrErrChan := workflow.NewChannel(ctx)
+	activeSignalHandlers := 0
 	workflow.Go(ctx, func(ctx workflow.Context) {
 		for {
 			var sigActions kitchensink.DoSignal_DoSignalActions
@@ -121,7 +122,9 @@ func KitchenSinkWorkflow(ctx workflow.Context, params *kitchensink.WorkflowInput
 				handleSignalDeduplication(params, receivedID)
 			}
 
+			activeSignalHandlers++
 			workflow.Go(ctx, func(ctx workflow.Context) {
+				defer func() { activeSignalHandlers-- }()
 				ret, err := state.handleActionSet(ctx, actionSet)
 				if ret != nil || err != nil {
 					retOrErrChan.Send(ctx, ReturnOrErr{ret, err})
@@ -154,7 +157,7 @@ func KitchenSinkWorkflow(ctx workflow.Context, params *kitchensink.WorkflowInput
 		// Otherwise wait for return/error from signals
 		for {
 			retOrErrChan.Receive(ctx, &retOrErr)
-			workflow.GetLogger(ctx).Info("Received return/error from signal", "retOrErr", retOrErr)
+			workflow.GetLogger(ctx).Info("Received return/error from signal", "return", retOrErr.retme, "error", retOrErr.err)
 			if retOrErr.retme != nil || retOrErr.err != nil {
 				break
 			}
@@ -163,6 +166,14 @@ func KitchenSinkWorkflow(ctx workflow.Context, params *kitchensink.WorkflowInput
 
 	// If there's an error, return immediately without waiting for signals
 	if retOrErr.err != nil {
+		var continueAsNew *workflow.ContinueAsNewError
+		if errors.As(retOrErr.err, &continueAsNew) {
+			if err := workflow.Await(ctx, func() bool {
+				return activeSignalHandlers == 0 && workflow.AllHandlersFinished(ctx)
+			}); err != nil {
+				return converter.RawValue{}, err
+			}
+		}
 		return converter.RawValue{}, retOrErr.err
 	}
 
@@ -195,6 +206,11 @@ func KitchenSinkWorkflow(ctx workflow.Context, params *kitchensink.WorkflowInput
 		}
 	}
 
+	if err := workflow.Await(ctx, func() bool {
+		return activeSignalHandlers == 0 && workflow.AllHandlersFinished(ctx)
+	}); err != nil {
+		return converter.RawValue{}, err
+	}
 	return converter.NewRawValue(retOrErr.retme), nil
 }
 
@@ -226,7 +242,7 @@ func (ws *KSWorkflowState) handleActionSet(
 		return (returnValue != nil || err != nil) || actionsCompleted == len(set.Actions)
 	})
 	if awaitErr != nil {
-		return nil, fmt.Errorf("failed waiting on actions: %w", err)
+		return nil, fmt.Errorf("failed waiting on actions: %w", awaitErr)
 	}
 	return
 }
@@ -274,13 +290,48 @@ func (ws *KSWorkflowState) handleAction(
 	} else if re := action.GetReturnError(); re != nil {
 		return nil, temporal.NewApplicationError(re.Failure.Message, "")
 	} else if can := action.GetContinueAsNew(); can != nil {
-		return nil, workflow.NewContinueAsNewError(ctx, "kitchenSink", can.GetArguments()[0])
+		if len(can.Arguments) != 1 {
+			return nil, fmt.Errorf("continue-as-new requires exactly one input, got %d", len(can.Arguments))
+		}
+		if len(can.Headers) > 0 || can.GetVersioningIntent() != kitchensink.VersioningIntent_UNSPECIFIED {
+			return nil, fmt.Errorf("continue-as-new headers and versioning intent are not supported")
+		}
+		if len(can.Memo) > 0 {
+			memo := make(map[string]any, len(can.Memo))
+			for k, v := range can.Memo {
+				memo[k] = converter.NewRawValue(v)
+			}
+			if err := workflow.UpsertMemo(ctx, memo); err != nil {
+				return nil, err
+			}
+		}
+		if len(can.SearchAttributes) > 0 {
+			attrs := make(map[string]any, len(can.SearchAttributes))
+			for k, v := range can.SearchAttributes {
+				attrs[k] = converter.NewRawValue(v)
+			}
+			if err := workflow.UpsertSearchAttributes(ctx, attrs); err != nil {
+				return nil, err
+			}
+		}
+		if can.TaskQueue != "" {
+			ctx = workflow.WithWorkflowTaskQueue(ctx, can.TaskQueue)
+		}
+		if can.WorkflowRunTimeout != nil {
+			ctx = workflow.WithWorkflowRunTimeout(ctx, can.WorkflowRunTimeout.AsDuration())
+		}
+		if can.WorkflowTaskTimeout != nil {
+			ctx = workflow.WithWorkflowTaskTimeout(ctx, can.WorkflowTaskTimeout.AsDuration())
+		}
+		workflowType := cmp.Or(can.WorkflowType, "kitchenSink")
+		return nil, workflow.NewContinueAsNewErrorWithOptions(ctx, workflow.ContinueAsNewErrorOptions{
+			RetryPolicy: kitchensink.ConvertFromPBRetryPolicy(can.RetryPolicy),
+		}, workflowType, converter.NewRawValue(can.Arguments[0]))
 	} else if timer := action.GetTimer(); timer != nil {
 		return nil, withAwaitableChoice(ctx, ws, func(ctx workflow.Context) workflow.Future {
 			fut, setter := workflow.NewFuture(ctx)
 			workflow.Go(ctx, func(ctx workflow.Context) {
-				_ = workflow.Sleep(ctx, time.Duration(timer.Milliseconds)*time.Millisecond)
-				setter.Set(struct{}{}, nil)
+				setter.Set(struct{}{}, workflow.Sleep(ctx, time.Duration(timer.Milliseconds)*time.Millisecond))
 			})
 			return fut
 		}, timer.AwaitableChoice)
@@ -292,19 +343,37 @@ func (ws *KSWorkflowState) handleAction(
 		if child.WorkflowType != "" {
 			childType = child.WorkflowType
 		}
-		var searchAttributes map[string]any
-		if child.SearchAttributes != nil {
-			searchAttributes = make(map[string]any)
-			for k, v := range child.SearchAttributes {
-				searchAttributes[k] = v
-			}
+		if len(child.Input) != 1 {
+			return nil, fmt.Errorf("child workflow requires exactly one input, got %d", len(child.Input))
+		}
+		if len(child.Headers) > 0 || child.GetVersioningIntent() != kitchensink.VersioningIntent_UNSPECIFIED {
+			return nil, fmt.Errorf("child workflow headers and versioning intent are not supported")
+		}
+		memo := make(map[string]any, len(child.Memo))
+		for k, v := range child.Memo {
+			memo[k] = converter.NewRawValue(v)
+		}
+		searchAttributes := make(map[string]any, len(child.SearchAttributes))
+		for k, v := range child.SearchAttributes {
+			searchAttributes[k] = converter.NewRawValue(v)
 		}
 		cCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
-			WorkflowID:       child.WorkflowId,
-			SearchAttributes: searchAttributes,
+			Namespace:                child.Namespace,
+			WorkflowID:               child.WorkflowId,
+			TaskQueue:                child.TaskQueue,
+			WorkflowExecutionTimeout: child.GetWorkflowExecutionTimeout().AsDuration(),
+			WorkflowRunTimeout:       child.GetWorkflowRunTimeout().AsDuration(),
+			WorkflowTaskTimeout:      child.GetWorkflowTaskTimeout().AsDuration(),
+			WorkflowIDReusePolicy:    child.GetWorkflowIdReusePolicy(),
+			RetryPolicy:              kitchensink.ConvertFromPBRetryPolicy(child.GetRetryPolicy()),
+			CronSchedule:             child.CronSchedule,
+			Memo:                     memo,
+			SearchAttributes:         searchAttributes,
+			ParentClosePolicy:        enumspb.ParentClosePolicy(child.GetParentClosePolicy()),
+			WaitForCancellation:      child.GetCancellationType() == kitchensink.ChildWorkflowCancellationType_CHILD_WF_WAIT_CANCELLATION_COMPLETED,
 		})
 		err := withAwaitableChoiceCustom(ctx, ws, func(ctx workflow.Context) workflow.ChildWorkflowFuture {
-			return workflow.ExecuteChildWorkflow(cCtx, childType, child.GetInput()[0])
+			return workflow.ExecuteChildWorkflow(cCtx, childType, converter.NewRawValue(child.Input[0]))
 		}, child.AwaitableChoice,
 			func(ctx workflow.Context, fut workflow.ChildWorkflowFuture) error {
 				return fut.GetChildWorkflowExecution().Get(ctx, nil)
@@ -350,6 +419,8 @@ func (ws *KSWorkflowState) handleAction(
 		return nil, handleAwaitPendingActions(ctx, ws)
 	} else if sig := action.GetSendSignal(); sig != nil {
 		return nil, handleSendSignal(ctx, ws, sig)
+	} else if cancel := action.GetCancelWorkflow(); cancel != nil {
+		return nil, workflow.RequestCancelExternalWorkflow(ctx, cancel.WorkflowId, cancel.RunId).Get(ctx, nil)
 	} else {
 		return nil, fmt.Errorf("unrecognized action")
 	}
@@ -357,7 +428,10 @@ func (ws *KSWorkflowState) handleAction(
 }
 
 func launchActivity(ctx workflow.Context, ws *KSWorkflowState, act *kitchensink.ExecuteActivityAction) error {
-	actType, args := kitchensink.ActivityNameAndArgs(act)
+	actType, args, err := kitchensink.ActivityNameAndArgs(act)
+	if err != nil {
+		return err
+	}
 	if act.GetIsLocal() != nil {
 		opts := workflow.LocalActivityOptions{
 			ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
@@ -413,8 +487,7 @@ func withAwaitableChoice[F workflow.Future](
 ) error {
 	return withAwaitableChoiceCustom(ctx, ws, starter, awaitChoice,
 		func(ctx workflow.Context, fut F) error {
-			_ = workflow.Sleep(ctx, 1)
-			return nil
+			return workflow.Sleep(ctx, time.Millisecond)
 		},
 		func(ctx workflow.Context, fut F) error {
 			return fut.Get(ctx, nil)
@@ -824,7 +897,9 @@ func startStandaloneActivityNexusOperation(
 	input *kitchensink.ExecuteActivityAction,
 	opts temporalnexus.StartTemporalOperationOptions,
 ) (temporalnexus.TemporalOperationResult[converter.RawValue], error) {
-	input = cmp.Or(input, &kitchensink.ExecuteActivityAction{})
+	input = cmp.Or(input, &kitchensink.ExecuteActivityAction{
+		ActivityType: &kitchensink.ExecuteActivityAction_Noop{},
+	})
 	activityOpts := client.StartActivityOptions{
 		// Reuse the Nexus request ID so retries attach to the original activity.
 		ID:                       "nexus-standalone-activity-" + opts.RequestID,
@@ -837,7 +912,11 @@ func startStandaloneActivityNexusOperation(
 		ActivityIDConflictPolicy: enumspb.ACTIVITY_ID_CONFLICT_POLICY_USE_EXISTING,
 	}
 
-	activityType, args := kitchensink.ActivityNameAndArgs(input)
+	activityType, args, err := kitchensink.ActivityNameAndArgs(input)
+	if err != nil {
+		return temporalnexus.TemporalOperationResult[converter.RawValue]{},
+			nexus.HandlerErrorf(nexus.HandlerErrorTypeBadRequest, "%s", err.Error())
+	}
 	res, err := temporalnexus.StartUntypedActivity[converter.RawValue](ctx, nc, activityOpts, activityType, args...)
 	if err != nil {
 		// Treat namespace handover as retryable.
