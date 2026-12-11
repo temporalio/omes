@@ -1,0 +1,32 @@
+workflow_input { initial_actions { actions { exec_activity {
+                    schedule_to_close_timeout {
+                      seconds: 20
+                    }
+                    start_to_close_timeout {
+                      seconds: 2
+                    }
+                    retry_policy {
+                      initial_interval {
+                        nanos: 100000000
+                      }
+                      backoff_coefficient: 2
+                      maximum_attempts: 3
+                    }
+                    remote {
+                      cancellation_type: WAIT_CANCELLATION_COMPLETED
+                    }
+                    awaitable_choice {
+                      cancel_after_started {
+                      }
+                    }
+                    timeout {
+                      fail_attempts: 1
+                      success_duration {
+                        nanos: 200000000
+                      }
+                      failure_duration {
+                        seconds: 2
+                        nanos: 500000000
+                      }
+                    }
+                  } } actions { return_result { return_this { metadata { key: "encoding" value: "json/plain" } data: "null" } } } } }

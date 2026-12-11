@@ -13,6 +13,9 @@ import io.temporal.client.WorkflowStub;
 import io.temporal.client.WorkflowUpdateStage;
 import io.temporal.failure.ApplicationFailure;
 import io.temporal.omes.KitchenSink;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 public class ClientActionExecutor {
 
@@ -43,17 +46,27 @@ public class ClientActionExecutor {
 
   private void executeClientActionSet(KitchenSink.ClientActionSet actionSet) {
     if (actionSet.getConcurrent()) {
-      if (errOnUnimplemented) {
-        throw ApplicationFailure.newNonRetryableFailure(
-            "concurrent client actions are not supported", "UnsupportedOperation");
+      List<CompletableFuture<Void>> actions = new ArrayList<>();
+      for (KitchenSink.ClientAction action : actionSet.getActionsList()) {
+        actions.add(CompletableFuture.runAsync(() -> executeClientAction(action)));
       }
-      // Skip concurrent actions when not erroring on unimplemented
-      System.out.println("Skipping concurrent client actions (not implemented)");
-      return;
+      CompletableFuture.allOf(actions.toArray(new CompletableFuture[0])).join();
+    } else {
+      for (KitchenSink.ClientAction action : actionSet.getActionsList()) {
+        executeClientAction(action);
+      }
     }
-
-    for (KitchenSink.ClientAction action : actionSet.getActionsList()) {
-      executeClientAction(action);
+    if (actionSet.hasWaitAtEnd()) {
+      try {
+        Thread.sleep(KitchenSinkWorkflowImpl.toJavaDuration(actionSet.getWaitAtEnd()).toMillis());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new RuntimeException(e);
+      }
+    }
+    if (actionSet.getWaitForCurrentRunToFinishAtEnd()) {
+      throw ApplicationFailure.newNonRetryableFailure(
+          "wait_for_current_run_to_finish_at_end is not supported", "UnsupportedOperation");
     }
   }
 
@@ -166,7 +179,10 @@ public class ClientActionExecutor {
       if (!update.getFailureExpected()) {
         throw e;
       }
-      // If failure was expected, swallow the exception
+      return;
+    }
+    if (update.getFailureExpected()) {
+      throw new AssertionError("update succeeded when failure was expected");
     }
   }
 
@@ -207,7 +223,13 @@ public class ClientActionExecutor {
     // only deserializes into a byte array. The result-less execute overload asks for
     // java.lang.Void and fails on any activity that returns something. Activities
     // that return nothing send a null payload, which converts to null for any type.
-    activityClient.execute(dispatch.type, byte[].class, options.build(), dispatch.args.toArray());
+    byte[] result =
+        activityClient.execute(
+            dispatch.type, byte[].class, options.build(), dispatch.args.toArray());
+    if (act.hasPayload()
+        && (result == null || result.length != act.getPayload().getBytesToReturn())) {
+      throw new AssertionError("standalone payload activity returned an unexpected length");
+    }
   }
 
   private void executeQueryAction(KitchenSink.DoQuery query) {
@@ -227,7 +249,10 @@ public class ClientActionExecutor {
       if (!query.getFailureExpected()) {
         throw e;
       }
-      // If failure was expected, swallow the exception
+      return;
+    }
+    if (query.getFailureExpected()) {
+      throw new AssertionError("query succeeded when failure was expected");
     }
   }
 }

@@ -98,6 +98,9 @@ struct GeneratorConfig {
     /// Generate external workflow signal and cancellation from Python workflows.
     #[serde(default)]
     enable_external_workflow_commands: bool,
+    /// Await randomly generated Nexus workflow starts to avoid leaving operations unfinished.
+    #[serde(default)]
+    await_generated_nexus_starts: bool,
 }
 
 impl Default for GeneratorConfig {
@@ -114,6 +117,7 @@ impl Default for GeneratorConfig {
             local_activities: false,
             enable_standalone_commands: false,
             enable_external_workflow_commands: false,
+            await_generated_nexus_starts: false,
         }
     }
 }
@@ -200,7 +204,7 @@ macro_rules! define_action_chances {
                         lower_bound += chance;
                     }
                     let upper_bound = lower_bound + self.$field;
-                    value >= lower_bound && value <= upper_bound
+                    value >= lower_bound && value < upper_bound
                 }
             )+
         }
@@ -379,9 +383,11 @@ impl<'a> Arbitrary<'a> for TestInput {
             client_sequence: None,
             with_start_action: with_start_action,
         };
-        client_sequence
-            .action_sets
-            .insert(0, nexus_lifecycle_set(u)?);
+        if ARB_CONTEXT.with_borrow(|c| c.config.action_chances.nexus_operation > 0.0) {
+            client_sequence
+                .action_sets
+                .insert(0, nexus_lifecycle_set(u)?);
+        }
         if ARB_CONTEXT.with_borrow(|c| c.config.enable_external_workflow_commands) {
             client_sequence
                 .action_sets
@@ -972,7 +978,7 @@ impl<'a> Arbitrary<'a> for ActionSet {
 
 impl<'a> Arbitrary<'a> for Action {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
-        let action_kind = u.int_in_range(0..=1_000)? as f32 / 10.0;
+        let action_kind = u.int_in_range(0..=999)? as f32 / 10.0;
         let chances = ARB_CONTEXT.with_borrow(|c| c.config.action_chances.clone());
         let variant = if chances.timer(action_kind) {
             action::Variant::Timer(u.arbitrary()?)
@@ -1133,7 +1139,13 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
                 locality
             }),
             priority,
-            awaitable_choice: Some(u.arbitrary()?),
+            awaitable_choice: Some(if is_retry_test {
+                AwaitableChoice {
+                    condition: Some(awaitable_choice::Condition::WaitFinish(())),
+                }
+            } else {
+                u.arbitrary()?
+            }),
             ..Default::default()
         })
     }
@@ -1204,7 +1216,15 @@ impl<'a> Arbitrary<'a> for ExecuteNexusOperation {
                 endpoint: ARB_CONTEXT.with_borrow(|c| c.nexus_endpoint.clone()),
                 operation: "execute".to_string(),
                 expected_output: None,
-                awaitable_choice: Some(u.arbitrary()?),
+                awaitable_choice: Some(
+                    if ARB_CONTEXT.with_borrow(|c| c.config.await_generated_nexus_starts) {
+                        AwaitableChoice {
+                            condition: Some(awaitable_choice::Condition::WaitFinish(())),
+                        }
+                    } else {
+                        u.arbitrary()?
+                    },
+                ),
                 input: Some(NexusOperationRequest {
                     action: Some(nexus_operation_request::Action::WorkflowAction(
                         NexusWorkflowAction {

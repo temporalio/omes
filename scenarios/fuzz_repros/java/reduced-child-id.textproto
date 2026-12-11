@@ -1,0 +1,44 @@
+workflow_input { initial_actions { actions { exec_child_workflow {
+                workflow_type: "kitchenSink"
+                input {
+                  metadata {
+                    key: "encoding"
+                    value: "binary/protobuf"
+                  }
+                  metadata {
+                    key: "messageType"
+                    value: "temporal.omes.kitchen_sink.WorkflowInput"
+                  }
+                  data: "\n&\n\005\n\003\010\211\007\n\035Z\033\n\031\n\027\n\010encoding\022\013binary/null"
+                }
+                workflow_execution_timeout {
+                  seconds: 120
+                }
+                workflow_run_timeout {
+                  seconds: 60
+                }
+                workflow_task_timeout {
+                  seconds: 10
+                }
+                retry_policy {
+                  initial_interval {
+                    seconds: 1
+                  }
+                  backoff_coefficient: 2
+                  maximum_attempts: 1
+                }
+                memo {
+                  key: "fuzzer-child"
+                  value {
+                    metadata {
+                      key: "encoding"
+                      value: "json/plain"
+                    }
+                    data: "\"child\""
+                  }
+                }
+                awaitable_choice {
+                  wait_finish {
+                  }
+                }
+              } } actions { return_result { return_this { metadata { key: "encoding" value: "json/plain" } data: "null" } } } } }
