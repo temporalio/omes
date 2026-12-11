@@ -95,6 +95,9 @@ struct GeneratorConfig {
     /// Server-gated standalone activity and Nexus client commands.
     #[serde(default)]
     enable_standalone_commands: bool,
+    /// Generate Nexus workflow actions and the Nexus lifecycle client action set.
+    #[serde(default = "default_true")]
+    enable_nexus_actions: bool,
     /// Generate external workflow signal and cancellation from Python workflows.
     #[serde(default)]
     enable_external_workflow_commands: bool,
@@ -113,9 +116,14 @@ impl Default for GeneratorConfig {
             max_initial_actions: 10,
             local_activities: false,
             enable_standalone_commands: false,
+            enable_nexus_actions: true,
             enable_external_workflow_commands: false,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(clap::Args, Debug)]
@@ -379,9 +387,11 @@ impl<'a> Arbitrary<'a> for TestInput {
             client_sequence: None,
             with_start_action: with_start_action,
         };
-        client_sequence
-            .action_sets
-            .insert(0, nexus_lifecycle_set(u)?);
+        if ARB_CONTEXT.with_borrow(|c| c.config.enable_nexus_actions) {
+            client_sequence
+                .action_sets
+                .insert(0, nexus_lifecycle_set(u)?);
+        }
         if ARB_CONTEXT.with_borrow(|c| c.config.enable_external_workflow_commands) {
             client_sequence
                 .action_sets
