@@ -297,8 +297,7 @@ go run ./cmd/omes run-scenario-with-worker --scenario fuzzer --iterations 1 \
 ```
 
 Replay the saved input with `--option input-file=last_fuzz_run.proto` in place of the config and
-seed options. See [the dotnet fuzzer inventory](./docs/dotnet-kitchen-sink-fuzzer.md) for current
-coverage and triage notes.
+seed options.
 
 By default, the scenario will spit out a `last_fuzz_run.proto` binary file containing the generated
 actions. To re-run the same set of actions, you can pass in such a file like so:
