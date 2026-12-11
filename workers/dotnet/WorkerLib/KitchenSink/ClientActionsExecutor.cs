@@ -36,18 +36,19 @@ public class ClientActionsExecutor
     {
         if (actionSet.Concurrent)
         {
-            if (_errOnUnimplemented)
+            await Task.WhenAll(actionSet.Actions.Select(ExecuteClientAction));
+        }
+        else
+        {
+            foreach (var action in actionSet.Actions)
             {
-                throw new ApplicationFailureException("concurrent client actions are not supported", "UnsupportedOperation", nonRetryable: true);
+                await ExecuteClientAction(action);
             }
-            // Skip concurrent actions when not erroring on unimplemented
-            Console.WriteLine("Skipping concurrent client actions (not implemented)");
-            return;
         }
 
-        foreach (var action in actionSet.Actions)
+        if (actionSet.WaitAtEnd != null)
         {
-            await ExecuteClientAction(action);
+            await Task.Delay(actionSet.WaitAtEnd.ToTimeSpan());
         }
     }
 
@@ -163,6 +164,7 @@ public class ClientActionsExecutor
             throw new ArgumentException("DoUpdate must have a recognizable variant");
         }
 
+        var failed = false;
         try
         {
             var args = NormalizeArgsToArray(updateArgs);
@@ -204,6 +206,11 @@ public class ClientActionsExecutor
             {
                 throw;
             }
+            failed = true;
+        }
+        if (update.FailureExpected && !failed)
+        {
+            throw new InvalidOperationException("Update succeeded when a failure was expected");
         }
     }
 
@@ -234,6 +241,7 @@ public class ClientActionsExecutor
 
     private async Task ExecuteQueryAction(DoQuery query)
     {
+        var failed = false;
         try
         {
             if (query.ReportState != null)
@@ -258,6 +266,11 @@ public class ClientActionsExecutor
             {
                 throw;
             }
+            failed = true;
+        }
+        if (query.FailureExpected && !failed)
+        {
+            throw new InvalidOperationException("Query succeeded when a failure was expected");
         }
     }
 

@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/golang/protobuf/proto"
 	"github.com/temporalio/omes/loadgen/kitchensink"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 type FileOrArgs struct {
@@ -66,6 +68,12 @@ func (k FuzzExecutor) Run(ctx context.Context, info ScenarioInfo) error {
 			return fmt.Errorf("failed to unmarshal test input from file on disk: %w", err)
 		}
 		testInputs = append(testInputs, asTInput)
+		// Generated files contain the endpoint created for their original run.
+		// Bind those references to this run's endpoint without changing the saved input.
+		rebound := rebindGeneratedNexusEndpoints(asTInput.ProtoReflect(), info.NexusEndpointName())
+		if rebound > 0 {
+			info.Logger.Infof("Rebound %d generated Nexus endpoint references for replay", rebound)
+		}
 	} else if fileOrArgs.Args != nil {
 		var cmd *exec.Cmd
 		// The value of the 'kitchen-sink-gen' option is the name of or absolute
@@ -108,6 +116,41 @@ func (k FuzzExecutor) Run(ctx context.Context, info ScenarioInfo) error {
 		},
 	}
 	return ge.Run(ctx, info)
+}
+
+func rebindGeneratedNexusEndpoints(message protoreflect.Message, endpoint string) int {
+	count := 0
+	if message.Descriptor().FullName() == "temporal.omes.kitchen_sink.ExecuteNexusOperation" {
+		field := message.Descriptor().Fields().ByName("endpoint")
+		if old := message.Get(field).String(); strings.HasPrefix(old, "test-nexus-endpoint-") {
+			message.Set(field, protoreflect.ValueOfString(endpoint))
+			count++
+		}
+	}
+	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {
+		if field.IsMap() {
+			if field.MapValue().Kind() == protoreflect.MessageKind {
+				value.Map().Range(func(_ protoreflect.MapKey, item protoreflect.Value) bool {
+					count += rebindGeneratedNexusEndpoints(item.Message(), endpoint)
+					return true
+				})
+			}
+			return true
+		}
+		if field.Kind() != protoreflect.MessageKind {
+			return true
+		}
+		if field.IsList() {
+			list := value.List()
+			for i := 0; i < list.Len(); i++ {
+				count += rebindGeneratedNexusEndpoints(list.Get(i).Message(), endpoint)
+			}
+		} else {
+			count += rebindGeneratedNexusEndpoints(value.Message(), endpoint)
+		}
+		return true
+	})
+	return count
 }
 
 func (k FuzzExecutor) GetDefaultConfiguration() RunConfiguration {

@@ -16,9 +16,12 @@ public static class WorkerApp
     {
         var workerOptions = context.WorkerOptions;
         workerOptions.AddWorkflow<KitchenSinkWorkflow>();
+        workerOptions.AddNexusService(new KitchenSinkNexusService());
         workerOptions.AddActivity(KitchenSinkWorkflow.Noop);
         workerOptions.AddActivity(KitchenSinkWorkflow.Delay);
         workerOptions.AddActivity(KitchenSinkWorkflow.Payload);
+        workerOptions.AddActivity(KitchenSinkWorkflow.RetryableError);
+        workerOptions.AddActivity(KitchenSinkWorkflow.Timeout);
         workerOptions.AddActivity(KitchenSinkWorkflow.Heartbeat);
 
         var clientActivities = new ClientActivitiesImpl(client, context.ErrOnUnimplemented);
