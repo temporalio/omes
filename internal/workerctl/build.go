@@ -208,6 +208,14 @@ func (b *Builder) buildTypeScript(ctx context.Context, baseDir string) (sdkbuild
 			return nil, fmt.Errorf("version not found in package.json for %s", temporalTypeScriptSDKPackage)
 		}
 	}
+	nexusVersion := version
+	if strings.ContainsAny(version, `/\\`) {
+		localSDKPath, err := filepath.Abs(version)
+		if err != nil {
+			return nil, fmt.Errorf("resolve local TypeScript SDK path: %w", err)
+		}
+		nexusVersion = "link:" + filepath.Join(localSDKPath, "packages", "nexus")
+	}
 
 	// Generated TypeScript proto files are source-local and intentionally not
 	// checked in. sdkbuild installs and builds a separate prepared package, so
@@ -244,7 +252,7 @@ func (b *Builder) buildTypeScript(ctx context.Context, baseDir string) (sdkbuild
 			"../workerlib/kitchensink/protos/root.js",
 		},
 		MoreDependencies: map[string]string{
-			"@temporalio/nexus":  version,
+			"@temporalio/nexus":  nexusVersion,
 			"@grpc/proto-loader": "^0.8.0",
 			"nexus-rpc":          "^0.0.3",
 			// Keep generated types and SDK converters on the same protobufjs instance.
