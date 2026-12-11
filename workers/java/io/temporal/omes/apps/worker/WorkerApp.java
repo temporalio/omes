@@ -12,6 +12,7 @@ import io.temporal.omes.harness.Harness;
 import io.temporal.omes.harness.HarnessClients;
 import io.temporal.omes.harness.WorkerHarness;
 import io.temporal.omes.workerlib.kitchensink.ActivitiesImpl;
+import io.temporal.omes.workerlib.kitchensink.KitchenSinkNexusServiceImpl;
 import io.temporal.omes.workerlib.kitchensink.KitchenSinkWorkflowImpl;
 import io.temporal.omes.workerlib.kitchensink.PassthroughDataConverter;
 import io.temporal.worker.Worker;
@@ -37,6 +38,7 @@ public final class WorkerApp {
   private static void configureWorker(
       WorkflowClient client, Worker worker, WorkerHarness.WorkerContext context) {
     worker.registerWorkflowImplementationTypes(KitchenSinkWorkflowImpl.class);
+    worker.registerNexusServiceImplementation(new KitchenSinkNexusServiceImpl());
     worker.registerActivitiesImplementations(
         new ActivitiesImpl(client, context.errOnUnimplemented));
   }
