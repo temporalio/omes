@@ -98,6 +98,9 @@ struct GeneratorConfig {
     /// Generate external workflow signal and cancellation from Python workflows.
     #[serde(default)]
     enable_external_workflow_commands: bool,
+    /// Await randomly generated Nexus workflow starts to avoid leaving operations unfinished.
+    #[serde(default)]
+    await_generated_nexus_starts: bool,
 }
 
 impl Default for GeneratorConfig {
@@ -114,6 +117,7 @@ impl Default for GeneratorConfig {
             local_activities: false,
             enable_standalone_commands: false,
             enable_external_workflow_commands: false,
+            await_generated_nexus_starts: false,
         }
     }
 }
@@ -1212,7 +1216,15 @@ impl<'a> Arbitrary<'a> for ExecuteNexusOperation {
                 endpoint: ARB_CONTEXT.with_borrow(|c| c.nexus_endpoint.clone()),
                 operation: "execute".to_string(),
                 expected_output: None,
-                awaitable_choice: Some(u.arbitrary()?),
+                awaitable_choice: Some(
+                    if ARB_CONTEXT.with_borrow(|c| c.config.await_generated_nexus_starts) {
+                        AwaitableChoice {
+                            condition: Some(awaitable_choice::Condition::WaitFinish(())),
+                        }
+                    } else {
+                        u.arbitrary()?
+                    },
+                ),
                 input: Some(NexusOperationRequest {
                     action: Some(nexus_operation_request::Action::WorkflowAction(
                         NexusWorkflowAction {

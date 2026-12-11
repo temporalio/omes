@@ -12,7 +12,7 @@
     "nanos": 0
   },
   "action_chances": {
-    "timer": 37.5,
+    "timer": 20.0,
     "activity": 20.0,
     "child_workflow": 20.0,
     "patch_marker": 2.5,
@@ -21,10 +21,11 @@
     "upsert_memo": 2.5,
     "upsert_search_attributes": 2.5,
     "nested_action_set": 10.0,
-    "nexus_operation": 0.0
+    "nexus_operation": 17.5
   },
   "max_initial_actions": 10,
   "local_activities": false,
   "enable_standalone_commands": false,
-  "enable_external_workflow_commands": false
+  "enable_external_workflow_commands": false,
+  "await_generated_nexus_starts": true
 }

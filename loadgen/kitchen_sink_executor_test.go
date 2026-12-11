@@ -40,14 +40,12 @@ var (
 	javaMutex sync.Mutex
 
 	nexusUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangJava:       "executenexusoperation is not supported",
 		clioptions.LangRuby:       "executenexusoperation is not supported",
 		clioptions.LangTypeScript: "executenexusoperation is not supported",
 		clioptions.LangDotNet:     "executenexusoperation is not supported",
 	}
 
 	nexusWorkflowActionUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangJava:       "executenexusoperation is not supported",
 		clioptions.LangRuby:       "executenexusoperation is not supported",
 		clioptions.LangTypeScript: "executenexusoperation is not supported",
 		clioptions.LangDotNet:     "executenexusoperation is not supported",

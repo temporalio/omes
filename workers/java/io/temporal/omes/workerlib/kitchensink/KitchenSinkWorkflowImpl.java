@@ -10,6 +10,7 @@ import io.temporal.api.enums.v1.ParentClosePolicy;
 import io.temporal.common.Priority;
 import io.temporal.common.RetryOptions;
 import io.temporal.common.VersioningIntent;
+import io.temporal.common.converter.DefaultDataConverter;
 import io.temporal.common.converter.RawValue;
 import io.temporal.failure.ActivityFailure;
 import io.temporal.failure.ApplicationFailure;
@@ -34,6 +35,17 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
   WorkflowQueue<KitchenSink.ActionSet> signalActionQueue = Workflow.newWorkflowQueue(1_000);
   private final Set<Integer> expectedSignalIds = new HashSet<>();
   private final Set<Integer> receivedSignalIds = new HashSet<>();
+  private final List<PendingNexusOperation> pendingNexusOperations = new ArrayList<>();
+
+  private static final class PendingNexusOperation {
+    final KitchenSink.ExecuteNexusOperation operation;
+    final Promise<RawValue> result;
+
+    PendingNexusOperation(KitchenSink.ExecuteNexusOperation operation, Promise<RawValue> result) {
+      this.operation = operation;
+      this.result = result;
+    }
+  }
 
   @Override
   public RawValue execute(KitchenSink.WorkflowInput input) {
@@ -108,12 +120,12 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
   }
 
   @Override
-  public Object doActionsUpdate(KitchenSink.DoActionsUpdate updateInput) {
+  public RawValue doActionsUpdate(KitchenSink.DoActionsUpdate updateInput) {
     Payload result = handleActionSet(updateInput.getDoActions());
     if (result != null) {
       return new RawValue(result);
     }
-    return this.state;
+    return new RawValue(DefaultDataConverter.STANDARD_INSTANCE.toPayload(this.state).orElseThrow());
   }
 
   @Override
@@ -263,11 +275,111 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       upsertMemoAction.getUpsertedMemo().getFieldsMap().forEach(memo::put);
       Workflow.upsertMemo(memo);
     } else if (action.hasNexusOperation()) {
-      throw ApplicationFailure.newNonRetryableFailure("ExecuteNexusOperation is not supported", "");
+      executeNexusOperation(action.getNexusOperation());
+    } else if (action.hasAwaitPendingActions()) {
+      List<PendingNexusOperation> pending = new ArrayList<>(pendingNexusOperations);
+      pendingNexusOperations.clear();
+      for (PendingNexusOperation operation : pending) {
+        checkNexusOutput(operation.operation, operation.result.get());
+      }
     } else {
       throw ApplicationFailure.newNonRetryableFailure("Unrecognized action", "");
     }
     return null;
+  }
+
+  private void executeNexusOperation(KitchenSink.ExecuteNexusOperation operation) {
+    NexusServiceStub service =
+        Workflow.newUntypedNexusServiceStub(
+            "kitchen-sink",
+            NexusServiceOptions.newBuilder().setEndpoint(operation.getEndpoint()).build());
+    List<Promise<RawValue>> canceled = new ArrayList<>(1);
+    CancellationScope scope =
+        Workflow.newCancellationScope(
+            () -> {
+              NexusOperationHandle<RawValue> handle =
+                  service.start(operation.getOperation(), RawValue.class, operation.getInput());
+              Promise<RawValue> result = handle.getResult();
+              // Abandoned and canceled operations can fail after their action has moved on.
+              // Observe both futures so those intentional outcomes are not reported as leaks.
+              handle.getExecution().handle((ignored, failure) -> null);
+              result.handle((ignored, failure) -> null);
+              switch (operation.getAwaitableChoice().getConditionCase()) {
+                case ABANDON:
+                  return;
+                case CANCEL_BEFORE_STARTED:
+                  CancellationScope.current().cancel();
+                  return;
+                case CANCEL_AFTER_STARTED:
+                  handle.getExecution().get();
+                  CancellationScope.current().cancel();
+                  canceled.add(result);
+                  return;
+                case WAIT_STARTED:
+                  handle.getExecution().get();
+                  pendingNexusOperations.add(new PendingNexusOperation(operation, result));
+                  return;
+                case CANCEL_AFTER_COMPLETED:
+                  checkNexusOutput(operation, result.get());
+                  CancellationScope.current().cancel();
+                  return;
+                case WAIT_FINISH:
+                case CONDITION_NOT_SET:
+                  checkNexusOutput(operation, result.get());
+                  return;
+                default:
+                  throw ApplicationFailure.newNonRetryableFailure(
+                      "Unsupported Nexus await condition", "UnsupportedOperation");
+              }
+            });
+    scope.run();
+    for (Promise<RawValue> result : canceled) {
+      if (!Workflow.await(Duration.ofSeconds(15), result::isCompleted)) {
+        throw ApplicationFailure.newNonRetryableFailure(
+            "Nexus cancellation did not complete", "NexusCancellationTimeout");
+      }
+    }
+  }
+
+  private void checkNexusOutput(KitchenSink.ExecuteNexusOperation operation, RawValue actual) {
+    if (!operation.hasExpectedOutput()) {
+      return;
+    }
+    Payload expected = operation.getExpectedOutput();
+    if (actual == null || !nexusPayloadsEqual(expected, actual.getPayload())) {
+      throw ApplicationFailure.newNonRetryableFailure(
+          "Nexus operation output does not match expected output: "
+              + expected.getData().toStringUtf8(),
+          "NexusOutputMismatch");
+    }
+  }
+
+  private boolean nexusPayloadsEqual(Payload expected, Payload actual) {
+    if (expected.equals(actual)) {
+      return true;
+    }
+    String stateType = "temporal.omes.kitchen_sink.WorkflowState";
+    if (!expected
+            .getMetadataOrDefault("messageType", com.google.protobuf.ByteString.EMPTY)
+            .toStringUtf8()
+            .equals(stateType)
+        || !actual
+            .getMetadataOrDefault("messageType", com.google.protobuf.ByteString.EMPTY)
+            .toStringUtf8()
+            .equals(stateType)) {
+      return false;
+    }
+    try {
+      KitchenSink.WorkflowState expectedState =
+          DefaultDataConverter.STANDARD_INSTANCE.fromPayload(
+              expected, KitchenSink.WorkflowState.class, KitchenSink.WorkflowState.class);
+      KitchenSink.WorkflowState actualState =
+          DefaultDataConverter.STANDARD_INSTANCE.fromPayload(
+              actual, KitchenSink.WorkflowState.class, KitchenSink.WorkflowState.class);
+      return expectedState.equals(actualState);
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   private void launchChildWorkflow(KitchenSink.ExecuteChildWorkflowAction executeChildWorkflow) {
