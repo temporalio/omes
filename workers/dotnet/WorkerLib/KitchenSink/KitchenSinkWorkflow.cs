@@ -87,7 +87,7 @@ public class KitchenSinkWorkflow
         {
             foreach (var actionSet in actions)
             {
-                var returnMe = await HandleActionSetAsync(actionSet);
+                var returnMe = await HandleMainActionSetAsync(actionSet);
                 if (returnMe != null)
                 {
                     // Store return value but continue to check signal deduplication
@@ -120,12 +120,28 @@ public class KitchenSinkWorkflow
                 await Workflow.WaitConditionAsync(() => actionSetQueue.Count > 0);
             }
             var actionSet = actionSetQueue.Dequeue();
-            var returnMe = await HandleActionSetAsync(actionSet);
+            var returnMe = await HandleMainActionSetAsync(actionSet);
             if (returnMe != null)
             {
                 await WaitForExpectedSignalsAsync();
                 return new RawValue(returnMe);
             }
+        }
+    }
+
+    private async Task<Payload?> HandleMainActionSetAsync(ActionSet actionSet)
+    {
+        try
+        {
+            return await HandleActionSetAsync(actionSet);
+        }
+        catch (ContinueAsNewException)
+        {
+            // Signal handlers may still be executing actions when a signal queued a
+            // continue-as-new action for the main workflow. Preserve their work before
+            // ending this run.
+            await Workflow.WaitConditionAsync(() => Workflow.AllHandlersFinished);
+            throw;
         }
     }
 

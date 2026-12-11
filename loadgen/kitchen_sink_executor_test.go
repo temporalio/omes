@@ -71,6 +71,7 @@ type testCase struct {
 	onlySDK                 clioptions.Language
 	testInput               *TestInput
 	historyMatcher          HistoryMatcher
+	firstRunHistoryMatcher  HistoryMatcher
 	expectedUnsupportedErrs map[clioptions.Language]string
 	expectedWorkflowError   string
 	expectedWorkflowOutput  *common.Payload
@@ -597,6 +598,48 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowExecutionSignaled
 				...
 				ActivityTaskCompleted`),
+		},
+		{
+			name:    "ContinueAsNew/WaitForSignalHandler",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{},
+				ClientSequence: &ClientSequence{ActionSets: []*ClientActionSet{
+					{
+						Concurrent: true,
+						WaitAtEnd:  durationpb.New(100 * time.Millisecond),
+						Actions: []*ClientAction{{Variant: &ClientAction_DoSignal{DoSignal: &DoSignal{
+							Variant: &DoSignal_DoSignalActions_{DoSignalActions: &DoSignal_DoSignalActions{
+								Variant: &DoSignal_DoSignalActions_DoActions{DoActions: SingleActionSet(
+									NewTimerAction(2 * time.Second),
+								)},
+							}},
+						}}}},
+					},
+					{
+						WaitForCurrentRunToFinishAtEnd: true,
+						Actions: []*ClientAction{{Variant: &ClientAction_DoSignal{DoSignal: &DoSignal{
+							Variant: &DoSignal_DoSignalActions_{DoSignalActions: &DoSignal_DoSignalActions{
+								Variant: &DoSignal_DoSignalActions_DoActionsInMain{DoActionsInMain: SingleActionSet(
+									&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
+										WorkflowType: "kitchenSink",
+										Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{
+											InitialActions: ListActionSet(NewEmptyReturnResultAction()),
+										})},
+									}}},
+								)},
+							}},
+						}}}},
+					},
+				}},
+			},
+			expectedWorkflowOutput: ConvertToPayload(nil),
+			historyMatcher:         PartialHistoryMatcher(`WorkflowExecutionCompleted`),
+			firstRunHistoryMatcher: PartialHistoryMatcher(`
+				TimerStarted
+				TimerFired
+				...
+				WorkflowExecutionContinuedAsNew`),
 		},
 		{
 			name: "ExecActivity/Client/Nested",
@@ -1826,6 +1869,14 @@ func testSupportedFeature(
 	require.NoError(t, historyErr, "failed to get workflow history")
 	require.NotNilf(t, tc.historyMatcher, "Test case '%s': historyMatcher must be set", tc.name)
 	require.NoErrorf(t, tc.historyMatcher.Match(t, historyEvents), "Test case '%s': history matcher failed", tc.name)
+	if tc.firstRunHistoryMatcher != nil {
+		require.NotEmpty(t, historyEvents, "latest run has no history")
+		firstRunID := historyEvents[0].GetWorkflowExecutionStartedEventAttributes().GetFirstExecutionRunId()
+		require.NotEmpty(t, firstRunID, "latest run has no first execution run ID")
+		firstRunEvents, err := getWorkflowHistoryForRun(t, env.TemporalClient(), scenarioInfo.RunID, firstRunID)
+		require.NoError(t, err, "failed to get first run history")
+		require.NoError(t, tc.firstRunHistoryMatcher.Match(t, firstRunEvents), "first run history matcher failed")
+	}
 }
 
 // Match the data signals themselves, excluding the zero-ID completion barrier.
@@ -1871,7 +1922,16 @@ func getWorkflowHistory(
 	temporalClient client.Client,
 	workflowID string,
 ) ([]*history.HistoryEvent, error) {
-	historyIter := temporalClient.GetWorkflowHistory(t.Context(), workflowID, "", false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	return getWorkflowHistoryForRun(t, temporalClient, workflowID, "")
+}
+
+func getWorkflowHistoryForRun(
+	t *testing.T,
+	temporalClient client.Client,
+	workflowID string,
+	runID string,
+) ([]*history.HistoryEvent, error) {
+	historyIter := temporalClient.GetWorkflowHistory(t.Context(), workflowID, runID, false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	var historyEvents []*history.HistoryEvent
 	for historyIter.HasNext() {
 		event, err := historyIter.Next()
