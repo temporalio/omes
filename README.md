@@ -10,6 +10,8 @@ benchmark features and situations. Backwards compatibility may not be maintained
   a specific SDK version.
 - **[Authoring scenarios](./docs/authoring-scenarios.md)** — writing a new scenario, choosing an
   executor, exposing options, and authoring conventions.
+- **[Standalone activity load](./docs/standalone-activity.md)** — activity-only load with
+  independent input/output payload sizes.
 - **[The throughput_stress scenario](./docs/throughput-stress.md)** — sleep activities, Nexus,
   standalone activities, and standalone Nexus operations.
 
@@ -256,6 +258,12 @@ optionally Nexus operations.
 
 Its options — sleep activities, Nexus, standalone activities and standalone Nexus operations — are
 documented in **[The throughput_stress scenario](./docs/throughput-stress.md)**.
+
+### Standalone activity
+
+The `standalone_activity` scenario drives standalone payload activities without workflows, with a
+configurable start rate and separate input and output byte sizes. See
+[Standalone activity load](./docs/standalone-activity.md) for options and examples.
 
 ### Fuzzer
 
