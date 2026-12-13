@@ -36,11 +36,46 @@ type FailureSummary struct {
 	TextHash string `json:"textHash"`
 }
 
+// OperationError tags an error with the phase and operation it happened in. Its text is the wrapped error's, so
+// logs do not change.
+type OperationError struct {
+	phase     string
+	operation string
+	err       error
+}
+
+// InOperation tags err with the phase and operation it happened in.
+func InOperation(phase, operation string, err error) error {
+	return &OperationError{phase: phase, operation: operation, err: err}
+}
+
+func (e *OperationError) Error() string { return e.err.Error() }
+func (e *OperationError) Unwrap() error { return e.err }
+
+// operationOf returns the innermost operation err passed through, since the one nearest the failure is the most
+// precise. An error that joins several causes has no single chain, so it falls back to the first tag found.
+func operationOf(err error) *OperationError {
+	var found *OperationError
+	for current := err; current != nil; current = errors.Unwrap(current) {
+		if tagged, ok := current.(*OperationError); ok {
+			found = tagged
+		}
+	}
+	if found == nil {
+		errors.As(err, &found)
+	}
+	return found
+}
+
 // SummarizeFailure describes err. An error that joins several causes is described by one primary cause, chosen by
 // precedence: our usage and not-found errors, then an error with a status, then a Temporal failure, then a context
 // error. So a run deadline joined with an unavailable server reads as unavailable, with that cause's message hashed.
-// An unspecified or unrecognized phase is reported as run.
+// The phase and operation are those of the innermost [OperationError] in err, else the arguments. An unspecified or
+// unrecognized phase is reported as run.
 func SummarizeFailure(phase, operation string, err error) FailureSummary {
+	if tagged := operationOf(err); tagged != nil {
+		phase, operation = tagged.phase, tagged.operation
+	}
 	switch phase {
 	case PhaseSetup, PhaseRun, PhaseTeardown, PhaseVerify:
 	default:

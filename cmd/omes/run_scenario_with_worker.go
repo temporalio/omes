@@ -75,7 +75,7 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 	// languages takes minutes. Judging that needs only the scenario name and run
 	// config, so this runner deliberately carries no client options yet.
 	if _, _, err := srunner.validateInput(); err != nil {
-		return err
+		return loadgen.InOperation(loadgen.PhaseSetup, "validate-input", err)
 	}
 
 	// Start worker and wait on error or started
@@ -92,7 +92,7 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 	}()
 	select {
 	case err := <-workerErrCh:
-		return fmt.Errorf("worker did not start: %w", err)
+		return loadgen.InOperation(loadgen.PhaseSetup, "start-worker", fmt.Errorf("worker did not start: %w", err))
 	case <-workerStartCh:
 	}
 
@@ -110,7 +110,7 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 		}
 		return fmt.Errorf("scenario failed: %w", scenarioErr)
 	} else if workerErr != nil {
-		return fmt.Errorf("worker failed: %w", workerErr)
+		return loadgen.InOperation(loadgen.PhaseRun, "run-worker", fmt.Errorf("worker failed: %w", workerErr))
 	}
 	return nil
 }
