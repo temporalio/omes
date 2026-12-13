@@ -11,6 +11,8 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type GenericExecutor struct {
@@ -205,7 +207,7 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 				// run simply finishes, and an iteration can fail with its own
 				// cancellation while the run is healthy.
 				stopping := ctx.Err() != nil && (errors.Is(iterErr, context.Canceled) ||
-					errors.As(iterErr, new(*serviceerror.Canceled)))
+					errors.As(iterErr, new(*serviceerror.Canceled)) || status.Code(iterErr) == codes.Canceled)
 
 				g.config.Counter.iterationFinished(run.Iteration, run.attemptCount, iterErr, stopping)
 
