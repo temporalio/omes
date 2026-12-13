@@ -3,6 +3,7 @@ package loadgen
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"unicode/utf8"
 )
@@ -54,6 +55,8 @@ type RunCounter struct {
 type RunCounts struct {
 	Iterations *IterationCounts
 	Failures   []IterationFailure
+	// FailureRecords keeps the first failure in each class, even after Failures reaches its limit.
+	FailureRecords []FailureRecord
 	// Recoveries lists iterations that succeeded after failed attempts (bounded like Failures).
 	Recoveries []IterationRecovery
 	TimedOut   bool
@@ -68,6 +71,7 @@ func (s *RunCounter) Snapshot() RunCounts {
 // clone copies the snapshot so callers can't alias the collector's counts or failures.
 func (s RunCounts) clone() RunCounts {
 	s.Failures = append([]IterationFailure{}, s.Failures...)
+	s.FailureRecords = slices.Clone(s.FailureRecords)
 	if s.Recoveries != nil {
 		recoveries := make([]IterationRecovery, len(s.Recoveries))
 		for i, r := range s.Recoveries {
@@ -116,6 +120,10 @@ func (s *RunCounter) iterationFinished(iteration, attempt int, err error, stoppi
 		s.state.Iterations.Failed++
 		if len(s.state.Failures) < statisticsMaxFailures {
 			s.state.Failures = append(s.state.Failures, IterationFailure{Iteration: iteration, Attempt: attempt, Error: truncate(err.Error())})
+		}
+		record := Classify(PhaseRun, "execute-iteration", err)
+		if !slices.ContainsFunc(s.state.FailureRecords, func(previous FailureRecord) bool { return previous.Class == record.Class }) {
+			s.state.FailureRecords = append(s.state.FailureRecords, record)
 		}
 	}
 }

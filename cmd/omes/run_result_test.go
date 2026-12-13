@@ -18,6 +18,9 @@ func TestRunResultEncoding(t *testing.T) {
 			Started: 2, Succeeded: 1, Failed: 1,
 		},
 		Failures: []loadgen.IterationFailure{{Iteration: 2, Attempt: 6, Error: "failure"}},
+		FailureRecords: []loadgen.FailureRecord{
+			loadgen.Classify(loadgen.PhaseRun, "execute-iteration", errors.New("abc")),
+		},
 	}, map[string]int{"completed": 1})
 
 	encoded, err := json.Marshal(result)
@@ -27,6 +30,7 @@ func TestRunResultEncoding(t *testing.T) {
   "error": "iteration failed",
   "iterations": {"started": 2, "succeeded": 1, "failed": 1},
   "failures": [{"iteration": 2, "attempt": 6, "error": "failure"}],
+  "failureRecords": [{"phase": "run", "operation": "execute-iteration", "code": "", "type": "", "class": "other", "textHash": "ba7816bf8f01cfea"}],
   "scenarioState": {"completed": 1}
 }`, string(encoded))
 }

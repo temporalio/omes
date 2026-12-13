@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/temporalio/omes/clioptions"
 	"github.com/temporalio/omes/internal/workerctl"
+	"github.com/temporalio/omes/loadgen"
 )
 
 func prepareWorkerCmd() *cobra.Command {
@@ -20,11 +21,11 @@ func prepareWorkerCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			repoDir, err := getRepoDir()
 			if err != nil {
-				exitOnError(b.Logger, fmt.Errorf("failed to get root directory: %w", err))
+				exitOnError(cmd, b.Logger, loadgen.PhaseSetup, fmt.Errorf("failed to get root directory: %w", err))
 			}
 			baseDir := workerctl.BaseDir(repoDir, b.SdkOptions.Language)
 			if _, err := b.Build(cmd.Context(), baseDir); err != nil {
-				exitOnError(b.Logger, err)
+				exitOnError(cmd, b.Logger, loadgen.PhaseSetup, err)
 			}
 		},
 	}

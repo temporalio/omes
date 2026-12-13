@@ -31,7 +31,7 @@ func runWorkerCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			ctx, cancel := withCancelOnInterrupt(cmd.Context())
 			defer cancel()
-			exitOnError(r.Logger, r.run(ctx))
+			exitOnError(cmd, r.Logger, loadgen.PhaseRun, r.run(ctx))
 		},
 	}
 	r.addCLIFlags(cmd.Flags())
@@ -70,7 +70,7 @@ func (r *workerRunner) preRun() {
 func (r *workerRunner) run(ctx context.Context) error {
 	repoDir, err := getRepoDir()
 	if err != nil {
-		return fmt.Errorf("failed to get root directory: %w", err)
+		return &operationError{loadgen.PhaseSetup, "find-project-root", fmt.Errorf("failed to get root directory: %w", err)}
 	}
 	return r.Run(ctx, workerctl.BaseDir(repoDir, r.SdkOptions.Language))
 }

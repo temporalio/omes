@@ -13,6 +13,7 @@ func main() {
 		Use:   "omes",
 		Short: "A load generator for Temporal",
 	}
+	rootCmd.PersistentFlags().Bool("json-errors", false, "Emit a failure record as JSON on stderr")
 
 	rootCmd.AddCommand(cleanupScenarioCmd())
 	rootCmd.AddCommand(listScenariosCmd())

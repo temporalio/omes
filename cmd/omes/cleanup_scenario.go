@@ -29,7 +29,7 @@ func cleanupScenarioCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			ctx, cancel := withCancelOnInterrupt(cmd.Context())
 			defer cancel()
-			exitOnError(c.logger, c.run(ctx))
+			exitOnError(cmd, c.logger, loadgen.PhaseTeardown, c.run(ctx))
 		},
 	}
 	c.addCLIFlags(cmd.Flags())

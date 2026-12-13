@@ -29,7 +29,7 @@ func runScenarioCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			ctx, cancel := withCancelOnInterrupt(cmd.Context())
 			defer cancel()
-			exitOnError(r.logger, r.run(ctx))
+			exitOnError(cmd, r.logger, loadgen.PhaseRun, r.run(ctx))
 		},
 	}
 	r.addCLIFlags(cmd.Flags())
@@ -179,14 +179,14 @@ func (r *scenarioRunner) finish(ctx context.Context, runErr *error) {
 	}
 	result := newRunResult(end, r.snapshotCounts(), r.currentState())
 	if err := result.write(r.exportResultFile); err != nil {
-		*runErr = errors.Join(*runErr, err)
+		*runErr = errors.Join(*runErr, &operationError{loadgen.PhaseTeardown, "write-result", err})
 	}
 }
 
 func (r *scenarioRunner) runScenario(ctx context.Context) error {
 	scenario, resolvedOptions, err := r.validateInput()
 	if err != nil {
-		return err
+		return &operationError{loadgen.PhaseSetup, "validate-input", err}
 	}
 
 	metrics := r.metricsOptions.MustCreateMetrics(ctx, r.logger)
@@ -200,7 +200,7 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 		}
 		// Only fail if past wait period
 		if time.Since(start) > r.connectTimeout {
-			return fmt.Errorf("failed dialing: %w", err)
+			return &operationError{loadgen.PhaseSetup, "dial", fmt.Errorf("failed dialing: %w", err)}
 		}
 		// Wait 300ms and try again
 		time.Sleep(300 * time.Millisecond)
@@ -213,12 +213,12 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 	// explicitly-enabled-but-unsupported feature prints as the usage error it is,
 	// rather than a fatal stack trace.
 	if err := loadgen.ResolveFeatureOptions(ctx, client, r.clientOptions.Namespace, resolvedOptions, r.logger); err != nil {
-		return &loadgen.InvalidOptionsError{ScenarioName: r.scenario.Scenario, Err: err}
+		return &operationError{loadgen.PhaseSetup, "resolve-features", &loadgen.InvalidOptionsError{ScenarioName: r.scenario.Scenario, Err: err}}
 	}
 
 	repoDir, err := getRepoDir()
 	if err != nil {
-		return fmt.Errorf("failed to get root directory: %w", err)
+		return &operationError{loadgen.PhaseSetup, "find-project-root", fmt.Errorf("failed to get root directory: %w", err)}
 	}
 
 	if r.exportResultFile != "" {
@@ -228,7 +228,7 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 	// Generate a random execution ID to ensure no two executions with the same RunID collide
 	executionID, err := generateExecutionID()
 	if err != nil {
-		return fmt.Errorf("failed to generate execution ID: %w", err)
+		return &operationError{loadgen.PhaseSetup, "generate-execution-id", fmt.Errorf("failed to generate execution ID: %w", err)}
 	}
 
 	scenarioInfo := loadgen.ScenarioInfo{
@@ -262,7 +262,7 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 	executor := scenario.ExecutorFn()
 	err = r.runWithSnapshots(ctx, executor, scenarioInfo)
 	if err != nil {
-		return fmt.Errorf("failed scenario: %w", err)
+		return &operationError{loadgen.PhaseRun, "execute-scenario", fmt.Errorf("failed scenario: %w", err)}
 	}
 	err = loadgen.ExportWorkflowHistories(ctx, scenarioInfo)
 	if err != nil {

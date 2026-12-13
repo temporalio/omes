@@ -3,12 +3,14 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 
+	"github.com/spf13/cobra"
 	"github.com/temporalio/omes/loadgen"
 	"go.uber.org/zap"
 )
@@ -21,9 +23,18 @@ import (
 // wrapped it with run context; the wrapping is dropped from the output, since
 // prefixes like "scenario failed" describe a run that never started. Anything
 // else is a genuine failure and keeps the fatal-level treatment.
-func exitOnError(logger *zap.SugaredLogger, err error) {
+func exitOnError(cmd *cobra.Command, logger *zap.SugaredLogger, phase string, err error) {
 	if err == nil {
 		return
+	}
+	if enabled, _ := cmd.Flags().GetBool("json-errors"); enabled {
+		operation := cmd.Name()
+		recordErr := err
+		var failure *operationError
+		if errors.As(err, &failure) {
+			phase, operation, recordErr = failure.phase, failure.operation, failure.err
+		}
+		_ = json.NewEncoder(os.Stderr).Encode(loadgen.Classify(phase, operation, recordErr))
 	}
 	var usage loadgen.UsageError
 	if errors.As(err, &usage) {
@@ -32,6 +43,16 @@ func exitOnError(logger *zap.SugaredLogger, err error) {
 	}
 	logger.Fatal(err)
 }
+
+// operationError carries failure metadata through wrapping without changing the log message.
+type operationError struct {
+	phase     string
+	operation string
+	err       error
+}
+
+func (e *operationError) Error() string { return e.err.Error() }
+func (e *operationError) Unwrap() error { return e.err }
 
 func getRepoDir() (string, error) {
 	_, filename, _, ok := runtime.Caller(0)

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/api/serviceerror"
 )
 
 func TestGenericExecutorRunCounter(t *testing.T) {
@@ -33,8 +34,9 @@ func TestGenericExecutorRunCounter(t *testing.T) {
 
 		counts := counter.Snapshot()
 		require.Equal(t, RunCounts{
-			Iterations: &IterationCounts{Started: 3, Succeeded: 2, Failed: 1, Recovered: 2},
-			Failures:   []IterationFailure{{Iteration: 2, Attempt: 2, Error: "iteration 2 failed: iteration error"}},
+			Iterations:     &IterationCounts{Started: 3, Succeeded: 2, Failed: 1, Recovered: 2},
+			Failures:       []IterationFailure{{Iteration: 2, Attempt: 2, Error: "iteration 2 failed: iteration error"}},
+			FailureRecords: []FailureRecord{Classify(PhaseRun, "execute-iteration", errors.New("iteration error"))},
 			// Iterations 1 and 3 succeeded on their second attempt; iteration 2 never recovered.
 			Recoveries: []IterationRecovery{
 				{Iteration: 1, Attempt: 2, WorkflowIDs: []string{"w---1"}, Error: "iteration error"},
@@ -46,17 +48,31 @@ func TestGenericExecutorRunCounter(t *testing.T) {
 
 func TestGenericExecutorRunCounterFailureLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		configuration := RunConfiguration{Iterations: 101, ContinueOnIterationFailure: true}
+		configuration := RunConfiguration{Iterations: 101, MaxConcurrent: 1, ContinueOnIterationFailure: true}
 		counter := &RunCounter{}
 		configuration.Counter = counter
+		first := errors.New("first failure")
+		last := serviceerror.NewNotFound("missing")
 
-		err := execute(&GenericExecutor{Execute: func(context.Context, *Run) error { return errors.New("failed") }},
-			configuration)
+		err := execute(&GenericExecutor{Execute: func(_ context.Context, run *Run) error {
+			switch run.Iteration {
+			case 1:
+				return first
+			case 101:
+				return last
+			default:
+				return errors.New("another failure of the same class")
+			}
+		}}, configuration)
 		require.Error(t, err)
 
 		counts := counter.Snapshot()
 		require.Equal(t, &IterationCounts{Started: 101, Failed: 101}, counts.Iterations)
 		require.Len(t, counts.Failures, 100)
+		want := []FailureRecord{Classify(PhaseRun, "execute-iteration", first), Classify(PhaseRun, "execute-iteration", last)}
+		require.Equal(t, want, counts.FailureRecords)
+		counts.FailureRecords[0] = FailureRecord{}
+		require.Equal(t, want, counter.Snapshot().FailureRecords)
 	})
 }
 
