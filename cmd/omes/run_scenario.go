@@ -29,7 +29,7 @@ func runScenarioCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			ctx, cancel := withCancelOnInterrupt(cmd.Context())
 			defer cancel()
-			exitOnError(r.logger, r.run(ctx))
+			exitOnError(cmd, r.logger, loadgen.PhaseRun, r.run(ctx))
 		},
 	}
 	r.addCLIFlags(cmd.Flags())
