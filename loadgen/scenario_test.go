@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"testing"
 	"testing/synctest"
@@ -13,6 +14,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/omes/loadgen/kitchensink"
+	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/operatorservice/v1"
 	"go.temporal.io/api/operatorservicemock/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
@@ -135,6 +138,12 @@ func TestScenarioConfigValidation(t *testing.T) {
 }
 
 func TestRegisterDefaultSearchAttributes(t *testing.T) {
+	const namespace = "test-namespace"
+	expected := map[string]enums.IndexedValueType{
+		"KS_Keyword":                   enums.INDEXED_VALUE_TYPE_KEYWORD,
+		"KS_Int":                       enums.INDEXED_VALUE_TYPE_INT,
+		OmesExecutionIDSearchAttribute: enums.INDEXED_VALUE_TYPE_KEYWORD,
+	}
 	unexpected := serviceerror.NewUnavailable("visibility storage unavailable")
 	for _, tc := range []struct {
 		name    string
@@ -152,18 +161,99 @@ func TestRegisterDefaultSearchAttributes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			operatorClient := operatorservicemock.NewMockOperatorServiceClient(gomock.NewController(t))
-			operatorClient.EXPECT().AddSearchAttributes(gomock.Any(), gomock.Any()).Return(nil, tc.err)
+			add := operatorClient.EXPECT().AddSearchAttributes(gomock.Any(), &operatorservice.AddSearchAttributesRequest{
+				Namespace:        namespace,
+				SearchAttributes: expected,
+			}).Return(nil, tc.err)
+			if !tc.wantErr {
+				operatorClient.EXPECT().ListSearchAttributes(gomock.Any(), &operatorservice.ListSearchAttributesRequest{
+					Namespace: namespace,
+				}).After(add).Return(&operatorservice.ListSearchAttributesResponse{CustomAttributes: expected}, nil)
+			}
 			temporalClient := &sdkmocks.Client{}
 			temporalClient.On("OperatorService").Return(operatorClient)
-			info := ScenarioInfo{Client: temporalClient, Namespace: "test-namespace"}
+			info := ScenarioInfo{Client: temporalClient, Namespace: namespace}
 			err := info.RegisterDefaultSearchAttributes(t.Context())
 			if tc.wantErr {
 				require.ErrorIs(t, err, tc.err)
+				for name := range expected {
+					require.ErrorContains(t, err, name)
+				}
 			} else {
 				require.NoError(t, err)
 			}
 		})
 	}
+}
+
+func TestRegisterDefaultSearchAttributesVerifiesVisibility(t *testing.T) {
+	const namespace = "test-namespace"
+	expected := map[string]enums.IndexedValueType{
+		"KS_Keyword":                   enums.INDEXED_VALUE_TYPE_KEYWORD,
+		"KS_Int":                       enums.INDEXED_VALUE_TYPE_INT,
+		OmesExecutionIDSearchAttribute: enums.INDEXED_VALUE_TYPE_KEYWORD,
+	}
+	missing := maps.Clone(expected)
+	delete(missing, "KS_Int")
+	mistyped := maps.Clone(expected)
+	mistyped["KS_Keyword"] = enums.INDEXED_VALUE_TYPE_INT
+	for _, tc := range []struct {
+		name         string
+		first, retry map[string]enums.IndexedValueType
+		wantProblems []string
+	}{
+		{name: "visible after retry", first: missing, retry: expected},
+		{
+			name:         "never visible",
+			wantProblems: []string{"KS_Int (missing)", "KS_Keyword (missing)", OmesExecutionIDSearchAttribute + " (missing)"},
+		},
+		{
+			name: "wrong type", first: mistyped, retry: mistyped,
+			wantProblems: []string{fmt.Sprintf("KS_Keyword (got %s, want %s)",
+				enums.INDEXED_VALUE_TYPE_INT, enums.INDEXED_VALUE_TYPE_KEYWORD)},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			operatorClient := operatorservicemock.NewMockOperatorServiceClient(gomock.NewController(t))
+			request := &operatorservice.ListSearchAttributesRequest{Namespace: namespace}
+			gomock.InOrder(
+				operatorClient.EXPECT().AddSearchAttributes(gomock.Any(), gomock.Any()).Return(nil, nil),
+				operatorClient.EXPECT().ListSearchAttributes(gomock.Any(), request).
+					Return(&operatorservice.ListSearchAttributesResponse{CustomAttributes: tc.first}, nil),
+				operatorClient.EXPECT().ListSearchAttributes(gomock.Any(), request).
+					Return(&operatorservice.ListSearchAttributesResponse{CustomAttributes: tc.retry}, nil),
+			)
+			temporalClient := &sdkmocks.Client{}
+			temporalClient.On("OperatorService").Return(operatorClient)
+			info := ScenarioInfo{Client: temporalClient, Namespace: namespace}
+			waits := 0
+			err := info.registerDefaultSearchAttributes(t.Context(), func(ctx context.Context) error {
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok)
+				require.LessOrEqual(t, time.Until(deadline), searchAttributeVerificationTimeout)
+				waits++
+				if waits == 1 {
+					return nil
+				}
+				return context.DeadlineExceeded
+			})
+			if len(tc.wantProblems) == 0 {
+				require.NoError(t, err)
+				require.Equal(t, 1, waits)
+				return
+			}
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.Equal(t, 2, waits)
+			for _, problem := range tc.wantProblems {
+				require.ErrorContains(t, err, problem)
+			}
+		})
+	}
+}
+
+func TestRegisterDefaultSearchAttributesWithoutClient(t *testing.T) {
+	info := ScenarioInfo{}
+	require.NoError(t, info.RegisterDefaultSearchAttributes(t.Context()))
 }
 
 func TestExecuteKitchenSinkWorkflowPreservesClientActionError(t *testing.T) {
