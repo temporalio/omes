@@ -102,6 +102,7 @@ func (t *tpsExecutor) standaloneActivityOperatorLoad(info loadgen.ScenarioInfo) 
 		MaxConcurrent:                 t.config.StandaloneActivityOperator.MaxConcurrent,
 		MaxIterationsPerSecond:        t.config.StandaloneActivityOperator.MaxIterationsPerSecond,
 		MaxIterationAttempts:          info.Configuration.MaxIterationAttempts,
+		NamespaceNotActiveRetryWindow: info.Configuration.NamespaceNotActiveRetryWindow,
 		ContinueOnIterationFailure:    info.Configuration.ContinueOnIterationFailure,
 		DoNotRegisterSearchAttributes: true,
 	}

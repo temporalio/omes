@@ -2,6 +2,7 @@ package loadgen
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -11,6 +12,18 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/api/serviceerror"
 )
+
+func TestIterationCountsNamespaceNotActiveRetriesJSON(t *testing.T) {
+	counts := IterationCounts{Started: 1, Succeeded: 1}
+	encoded, err := json.Marshal(counts)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"started":1,"succeeded":1,"failed":0}`, string(encoded))
+
+	counts.NamespaceNotActiveRetries = 2
+	encoded, err = json.Marshal(counts)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"started":1,"succeeded":1,"failed":0,"namespaceNotActiveRetries":2}`, string(encoded))
+}
 
 func TestGenericExecutorRunCounter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

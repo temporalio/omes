@@ -145,6 +145,7 @@ func (t *tpsExecutor) nexusWorkerCallbacksLoad(info loadgen.ScenarioInfo) indepe
 		MaxConcurrent:                 t.config.NexusWorkerCallbacks.MaxConcurrent,
 		MaxIterationsPerSecond:        t.config.NexusWorkerCallbacks.MaxIterationsPerSecond,
 		MaxIterationAttempts:          info.Configuration.MaxIterationAttempts,
+		NamespaceNotActiveRetryWindow: info.Configuration.NamespaceNotActiveRetryWindow,
 		ContinueOnIterationFailure:    info.Configuration.ContinueOnIterationFailure,
 		DoNotRegisterSearchAttributes: true,
 	}
