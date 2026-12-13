@@ -56,6 +56,11 @@ func TestValidateInputClassifiesBadInputAsUsageErrors(t *testing.T) {
 			wantMsg: "cannot be combined",
 		},
 		{
+			name:    "negative namespace retry window",
+			mutate:  func(r *scenarioRunner) { r.namespaceNotActiveRetryWindow = -time.Second },
+			wantMsg: "--namespace-not-active-retry-window must not be negative",
+		},
+		{
 			name:    "result interval without file",
 			mutate:  func(r *scenarioRunner) { r.exportResultInterval = time.Second },
 			wantMsg: "--export-result-interval requires --export-result-file",
@@ -127,12 +132,47 @@ func TestValidateInputAcceptsGoodInput(t *testing.T) {
 
 func TestResultFileFlags(t *testing.T) {
 	for _, cmd := range []*cobra.Command{
-		runScenarioCmd(),
-		runScenarioWithWorkerCmd(),
+		new(scenarioRunner).command(),
+		new(workerWithScenarioRunner).command(),
 	} {
 		require.NotNil(t, cmd.Flags().Lookup("export-result-file"))
 		require.NotNil(t, cmd.Flags().Lookup("export-result-interval"))
 		require.NoError(t, cmd.ParseFlags([]string{"--export-result-file", "result.json", "--export-result-interval", "1s"}))
+	}
+}
+
+func TestNamespaceNotActiveRetryWindowFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want time.Duration
+	}{
+		{name: "default"},
+		{name: "enabled", args: []string{"--namespace-not-active-retry-window", "3s"}, want: 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			standalone := &scenarioRunner{}
+			withWorker := &workerWithScenarioRunner{}
+			for _, command := range []struct {
+				cmd    *cobra.Command
+				runner func() *scenarioRunner
+			}{
+				{cmd: standalone.command(), runner: func() *scenarioRunner { return standalone }},
+				{cmd: withWorker.command(), runner: withWorker.newScenarioRunner},
+			} {
+				t.Run(command.cmd.Name(), func(t *testing.T) {
+					require.NoError(t, command.cmd.ParseFlags(tc.args))
+					var configuration *loadgen.RunConfiguration
+					executor := loadgen.ExecutorFunc(func(_ context.Context, info loadgen.ScenarioInfo) error {
+						configuration = &info.Configuration
+						return nil
+					})
+					require.NoError(t, command.runner().runWithSnapshots(t.Context(), executor, loadgen.ScenarioInfo{}))
+					require.NotNil(t, configuration)
+					require.Equal(t, tc.want, configuration.NamespaceNotActiveRetryWindow)
+				})
+			}
+		})
 	}
 }
 
@@ -335,8 +375,7 @@ func TestRunningSnapshots(t *testing.T) {
 			var err error
 			defer func() { done <- err }()
 			defer runner.finish(t.Context(), &err)
-			info := loadgen.ScenarioInfo{Configuration: loadgen.RunConfiguration{Counter: runner.counter}}
-			err = runner.runWithSnapshots(t.Context(), executor, info)
+			err = runner.runWithSnapshots(t.Context(), executor, loadgen.ScenarioInfo{})
 		}()
 		return done
 	}

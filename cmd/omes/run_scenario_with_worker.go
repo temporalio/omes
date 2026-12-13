@@ -13,8 +13,7 @@ import (
 	"github.com/temporalio/omes/loadgen"
 )
 
-func runScenarioWithWorkerCmd() *cobra.Command {
-	var r workerWithScenarioRunner
+func (r *workerWithScenarioRunner) command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run-scenario-with-worker",
 		Short: "Run a worker and a scenario",
@@ -49,13 +48,17 @@ func (r *workerWithScenarioRunner) preRun() {
 	r.workerRunner.preRun()
 }
 
-func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
-	srunner := scenarioRunner{
+func (r *workerWithScenarioRunner) newScenarioRunner() *scenarioRunner {
+	return &scenarioRunner{
 		logger:            r.Logger,
 		scenario:          r.ScenarioID,
 		scenarioRunConfig: r.scenarioRunConfig,
 		metricsOptions:    r.metricsOptions,
 	}
+}
+
+func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
+	srunner := r.newScenarioRunner()
 	defer srunner.finish(ctx, &retErr)
 
 	ctx, cancel := context.WithCancel(ctx)
