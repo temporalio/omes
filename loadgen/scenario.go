@@ -595,11 +595,31 @@ func (r *Run) DefaultKitchenSinkWorkflowOptions() KitchenSinkWorkflowOptions {
 // ShouldRetry determines if another attempt should be made. It returns the backoff duration to wait
 // before retrying and a boolean indicating whether a retry should occur.
 func (r *Run) ShouldRetry(err error) (time.Duration, bool) {
+	backoff, retry := r.retryPolicy(err)
+	return backoff, retry != stopRetrying
+}
+
+type iterationRetry int
+
+const (
+	stopRetrying iterationRetry = iota
+	retryIteration
+)
+
+func (r *Run) retryPolicy(err error) (time.Duration, iterationRetry) {
 	r.attemptCount++
-	if r.attemptCount >= r.Configuration.MaxIterationAttempts {
+	backoff, retry := iterationRetryBackoff(r.attemptCount, r.Configuration.MaxIterationAttempts)
+	if !retry {
+		return 0, stopRetrying
+	}
+	return backoff, retryIteration
+}
+
+func iterationRetryBackoff(attempt, maxAttempts int) (time.Duration, bool) {
+	if attempt >= maxAttempts {
 		return 0, false
 	}
-	backoff := min(MaxIterationRetryBackoff, BaseIterationRetryBackoff*time.Duration(1<<uint(r.attemptCount-1)))
+	backoff := min(MaxIterationRetryBackoff, BaseIterationRetryBackoff*time.Duration(1<<uint(attempt-1)))
 	return backoff, true
 }
 
