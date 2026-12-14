@@ -79,12 +79,12 @@ func (e *ClientActionsExecutor) executeClientActionSet(ctx context.Context, acti
 		if err := errs.Wait(); err != nil {
 			return err
 		}
-		if actionSet.WaitAtEnd != nil {
-			select {
-			case <-time.After(actionSet.WaitAtEnd.AsDuration()):
-			case <-ctx.Done():
-				return fmt.Errorf("context done while waiting for end %w", ctx.Err())
-			}
+	}
+	if actionSet.WaitAtEnd != nil {
+		select {
+		case <-time.After(actionSet.WaitAtEnd.AsDuration()):
+		case <-ctx.Done():
+			return fmt.Errorf("context done while waiting for end %w", ctx.Err())
 		}
 	}
 	if actionSet.GetWaitForCurrentRunToFinishAtEnd() {
@@ -248,7 +248,10 @@ func (e *ClientActionsExecutor) executeStandaloneActivity(ctx context.Context, s
 		return fmt.Errorf("DoStandaloneActivity.activity is required")
 	}
 
-	actType, args := ActivityNameAndArgs(act)
+	actType, args, err := ActivityNameAndArgs(act)
+	if err != nil {
+		return err
+	}
 
 	handle, err := e.Client.ExecuteActivity(ctx, client.StartActivityOptions{
 		ID:                     fmt.Sprintf("standalone-activity-%s-%s", e.WorkflowOptions.ID, uuid.NewString()),

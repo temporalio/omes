@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"go.temporal.io/api/enums/v1"
@@ -562,13 +561,14 @@ func (r *Run) ExecuteKitchenSinkWorkflow(ctx context.Context, options *KitchenSi
 		return fmt.Errorf("failed to start kitchen sink workflow: %w", startErr)
 	}
 
-	var clientActionsErrPtr atomic.Pointer[error]
+	var clientActionsDone chan error
 	clientSeq := options.Params.ClientSequence
 	if clientSeq != nil && len(clientSeq.ActionSets) > 0 {
+		clientActionsDone = make(chan error, 1)
 		go func() {
 			err := executor.ExecuteClientSequence(cancelCtx, clientSeq)
+			clientActionsDone <- err
 			if err != nil {
-				clientActionsErrPtr.Store(&err)
 				cancel()
 
 				// TODO: Remove or change to "always terminate when exiting early" flag
@@ -581,13 +581,24 @@ func (r *Run) ExecuteKitchenSinkWorkflow(ctx context.Context, options *KitchenSi
 	}
 
 	executeErr := executor.Handle.Get(cancelCtx, nil)
-	if clientActionsErr := clientActionsErrPtr.Load(); clientActionsErr != nil {
-		return fmt.Errorf("kitchen sink client actions failed: %w", *clientActionsErr)
+	if executeErr != nil {
+		cancel()
+	}
+	var clientActionsErr error
+	if clientActionsDone != nil {
+		clientActionsErr = <-clientActionsDone
+	}
+	if clientActionsErr != nil {
+		clientActionsErr = fmt.Errorf("kitchen sink client actions failed: %w", clientActionsErr)
 	}
 	if executeErr != nil {
-		return fmt.Errorf("failed to execute kitchen sink workflow: %w", executeErr)
+		executeErr = fmt.Errorf("failed to execute kitchen sink workflow: %w", executeErr)
+		if clientActionsErr != nil && errors.Is(executeErr, context.Canceled) {
+			// The client action failure canceled Get; report the action error.
+			return clientActionsErr
+		}
 	}
-	return nil
+	return errors.Join(clientActionsErr, executeErr)
 }
 
 // ExecuteAnyWorkflow wraps calls to the client executing workflows to include some logging,

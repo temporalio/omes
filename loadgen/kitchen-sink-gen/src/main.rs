@@ -58,6 +58,10 @@ struct GenerateCmd {
     #[arg(short, long)]
     explicit_seed: Option<u64>,
 
+    /// Do not generate Nexus workflow actions for workers without Nexus support.
+    #[arg(long)]
+    disable_nexus: bool,
+
     #[command(flatten)]
     proto_output: OutputConfig,
 
@@ -95,19 +99,15 @@ struct GeneratorConfig {
     /// Server-gated standalone activity and Nexus client commands.
     #[serde(default)]
     enable_standalone_commands: bool,
+    /// Include the fixed Nexus lifecycle client action set when Nexus actions have weight.
+    #[serde(default = "default_true")]
+    enable_nexus_actions: bool,
     /// Generate external workflow signal and cancellation from Python workflows.
     #[serde(default)]
     enable_external_workflow_commands: bool,
-    /// Include the deterministic Nexus lifecycle when Nexus generation is enabled.
-    #[serde(default = "enabled_by_default")]
-    enable_nexus_lifecycle: bool,
     /// Await randomly generated Nexus workflow starts to avoid leaving operations unfinished.
     #[serde(default)]
     await_generated_nexus_starts: bool,
-}
-
-fn enabled_by_default() -> bool {
-    true
 }
 
 impl Default for GeneratorConfig {
@@ -123,11 +123,15 @@ impl Default for GeneratorConfig {
             max_initial_actions: 10,
             local_activities: false,
             enable_standalone_commands: false,
+            enable_nexus_actions: true,
             enable_external_workflow_commands: false,
-            enable_nexus_lifecycle: true,
             await_generated_nexus_starts: false,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(clap::Args, Debug)]
@@ -212,7 +216,7 @@ macro_rules! define_action_chances {
                         lower_bound += chance;
                     }
                     let upper_bound = lower_bound + self.$field;
-                    value >= lower_bound && value < upper_bound
+                    self.$field > 0.0 && value >= lower_bound && value < upper_bound
                 }
             )+
         }
@@ -298,12 +302,21 @@ fn generate(args: GenerateCmd) -> Result<(), Error> {
         (rand::rngs::StdRng::seed_from_u64(seed), seed)
     };
     eprintln!("Using seed: {}", seed);
-    let config = if let Some(path) = args.generator_config_override {
+    let mut config: GeneratorConfig = if let Some(path) = args.generator_config_override {
         let config_str = std::fs::read_to_string(path)?;
         serde_json::from_str(&config_str)?
     } else {
         GeneratorConfig::default()
     };
+    if args.disable_nexus {
+        if config.enable_external_workflow_commands {
+            return Err(anyhow::anyhow!(
+                "external workflow commands require Nexus actions"
+            ));
+        }
+        config.action_chances.timer += config.action_chances.nexus_operation;
+        config.action_chances.nexus_operation = 0.0;
+    }
     if !config.action_chances.verify() {
         return Err(anyhow::anyhow!(
             "ActionChances must sum to exactly 100, got {:?}",
@@ -314,6 +327,7 @@ fn generate(args: GenerateCmd) -> Result<(), Error> {
     let context = ArbContext {
         config,
         nexus_endpoint: args.nexus_endpoint,
+        nexus_enabled: !args.disable_nexus,
         cur_workflow_state: stable_workflow_state(),
         generating_initial_actions: false,
         action_set_nest_level: 0,
@@ -352,6 +366,7 @@ fn stable_workflow_state() -> WorkflowState {
 struct ArbContext {
     config: GeneratorConfig,
     nexus_endpoint: String,
+    nexus_enabled: bool,
     cur_workflow_state: WorkflowState,
     generating_initial_actions: bool,
     action_set_nest_level: usize,
@@ -392,7 +407,9 @@ impl<'a> Arbitrary<'a> for TestInput {
             with_start_action: with_start_action,
         };
         if ARB_CONTEXT.with_borrow(|c| {
-            c.config.enable_nexus_lifecycle && c.config.action_chances.nexus_operation > 0.0
+            c.nexus_enabled
+                && c.config.enable_nexus_actions
+                && c.config.action_chances.nexus_operation > 0.0
         }) {
             client_sequence
                 .action_sets
@@ -405,9 +422,10 @@ impl<'a> Arbitrary<'a> for TestInput {
         }
         client_sequence.action_sets.insert(0, signal_dedup_set());
         if ARB_CONTEXT.with_borrow(|c| c.config.enable_standalone_commands) {
-            client_sequence
-                .action_sets
-                .insert(0, standalone_command_set());
+            client_sequence.action_sets.insert(
+                0,
+                standalone_command_set(ARB_CONTEXT.with_borrow(|c| c.nexus_enabled)),
+            );
         }
 
         // Finally, return at the end
@@ -530,7 +548,7 @@ fn external_workflow_commands_set(u: &mut Unstructured<'_>) -> arbitrary::Result
     })
 }
 
-fn standalone_command_set() -> ClientActionSet {
+fn standalone_command_set(nexus_enabled: bool) -> ClientActionSet {
     let echo = ClientAction {
         variant: Some(client_action::Variant::DoStandaloneNexusOperation(
             DoStandaloneNexusOperation {
@@ -561,6 +579,12 @@ fn standalone_command_set() -> ClientActionSet {
             },
         )),
     };
+    if !nexus_enabled {
+        return ClientActionSet {
+            actions: vec![activity],
+            ..Default::default()
+        };
+    }
     let nexus_activity = ClientAction {
         variant: Some(client_action::Variant::DoStandaloneNexusOperation(
             DoStandaloneNexusOperation {
@@ -1116,11 +1140,11 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
 
         Ok(Self {
             activity_type: Some(activity_type),
-            // A client activity can run a nested action sequence. Five seconds
-            // makes an otherwise successful update time out and retry forever.
+            // A client activity can run a nested action sequence containing
+            // child workflows. Leave time for those to finish under load.
             start_to_close_timeout: Some(
                 Duration::from_secs(if is_client {
-                    60
+                    180
                 } else if is_retry_test {
                     2
                 } else {
@@ -1130,7 +1154,7 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
                 .unwrap(),
             ),
             schedule_to_close_timeout: if is_client {
-                Some(Duration::from_secs(90).try_into().unwrap())
+                Some(Duration::from_secs(210).try_into().unwrap())
             } else if is_retry_test {
                 Some(Duration::from_secs(20).try_into().unwrap())
             } else {

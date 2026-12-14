@@ -40,13 +40,16 @@ var (
 	javaMutex sync.Mutex
 
 	nexusUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangRuby:       "executenexusoperation is not supported",
-		clioptions.LangDotNet:     "executenexusoperation is not supported",
+		clioptions.LangRuby: "executenexusoperation is not supported",
 	}
 
 	nexusWorkflowActionUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangRuby:       "executenexusoperation is not supported",
-		clioptions.LangDotNet:     "executenexusoperation is not supported",
+		clioptions.LangRuby: "executenexusoperation is not supported",
+	}
+
+	nexusActivityUnsupportedSDKs = map[clioptions.Language]string{
+		clioptions.LangJava: "unsupported nexus request: start_activity",
+		clioptions.LangRuby: "executenexusoperation is not supported",
 	}
 
 	standaloneNexusUnsupportedSDKs = map[clioptions.Language]string{
@@ -66,8 +69,10 @@ var (
 
 type testCase struct {
 	name                    string
+	onlySDK                 clioptions.Language
 	testInput               *TestInput
 	historyMatcher          HistoryMatcher
+	firstRunHistoryMatcher  HistoryMatcher
 	expectedUnsupportedErrs map[clioptions.Language]string
 	expectedWorkflowError   string
 	expectedWorkflowOutput  *common.Payload
@@ -108,6 +113,7 @@ func TestKitchenSink(t *testing.T) {
 		"history.enableUpdateCallbacks": true,
 		// Enable StartActivityExecution for the standalone-activity subtest.
 		"activity.enableStandalone":                        true,
+		"activity.enableCallbacks":                         true,
 		"history.enableStandaloneActivityOperatorCommands": true,
 	}))
 
@@ -188,6 +194,23 @@ func TestKitchenSink(t *testing.T) {
 				},
 			},
 			historyMatcher: PartialHistoryMatcher(`MarkerRecorded`),
+		},
+		{
+			name:    "ExecActivity/PriorityAndFairness",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+					StartToCloseTimeout: durationpb.New(5 * time.Second),
+					Priority:            &common.Priority{PriorityKey: 1},
+					FairnessKey:         "tenant-a",
+					FairnessWeight:      2,
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"noop"},"priority":{"priorityKey":1,"fairnessKey":"tenant-a","fairnessWeight":2}}
+				ActivityTaskStarted
+				ActivityTaskCompleted`),
 		},
 		{
 			name: "ExecActivity/Noop (local)",
@@ -276,6 +299,31 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowTaskCompleted
 				ChildWorkflowExecutionCompleted
 			`),
+		},
+		{
+			name:    "ExecChildWorkflow/GeneratedOptions",
+			onlySDK: clioptions.LangGo,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					WorkflowId:   "child-options",
+					WorkflowType: "kitchenSink",
+					Input: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
+						NewEmptyReturnResultAction(),
+					)})},
+					WorkflowExecutionTimeout: durationpb.New(120 * time.Second),
+					WorkflowRunTimeout:       durationpb.New(60 * time.Second),
+					WorkflowTaskTimeout:      durationpb.New(10 * time.Second),
+					RetryPolicy: &common.RetryPolicy{
+						InitialInterval: durationpb.New(time.Second),
+						MaximumAttempts: 1,
+					},
+					Memo: map[string]*common.Payload{"fuzzer-child": ConvertToPayload("child")},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				StartChildWorkflowExecutionInitiated {"workflowId":"child-options","workflowExecutionTimeout":"120s","workflowRunTimeout":"60s","workflowTaskTimeout":"10s","retryPolicy":{"maximumAttempts":1},"memo":{"fields":{"fuzzer-child":{}}}}
+				ChildWorkflowExecutionStarted
+				ChildWorkflowExecutionCompleted`),
 		},
 		{
 			name: "ExecActivity/Client/Signal/DoActions",
@@ -529,6 +577,73 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
+			name:    "ExecActivity/Client/Concurrent/ExecutesActions",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				ClientActivity(&ClientSequence{ActionSets: []*ClientActionSet{{
+					Concurrent: true,
+					Actions: []*ClientAction{
+						{Variant: &ClientAction_DoSignal{DoSignal: &DoSignal{
+							Variant: &DoSignal_DoSignalActions_{DoSignalActions: &DoSignal_DoSignalActions{
+								Variant: &DoSignal_DoSignalActions_DoActions{DoActions: SingleActionSet(
+									NewSetWorkflowStateAction("concurrent", "done"),
+								)},
+							}},
+						}}},
+						{Variant: &ClientAction_DoDescribe{DoDescribe: &DoDescribe{}}},
+					},
+				}}}, DefaultRemoteActivity),
+				NewAwaitWorkflowStateAction("concurrent", "done"),
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"client"}}
+				WorkflowExecutionSignaled
+				...
+				ActivityTaskCompleted`),
+		},
+		{
+			name:    "ContinueAsNew/WaitForSignalHandler",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{},
+				ClientSequence: &ClientSequence{ActionSets: []*ClientActionSet{
+					{
+						Concurrent: true,
+						WaitAtEnd:  durationpb.New(100 * time.Millisecond),
+						Actions: []*ClientAction{{Variant: &ClientAction_DoSignal{DoSignal: &DoSignal{
+							Variant: &DoSignal_DoSignalActions_{DoSignalActions: &DoSignal_DoSignalActions{
+								Variant: &DoSignal_DoSignalActions_DoActions{DoActions: SingleActionSet(
+									NewTimerAction(2 * time.Second),
+								)},
+							}},
+						}}}},
+					},
+					{
+						WaitForCurrentRunToFinishAtEnd: true,
+						Actions: []*ClientAction{{Variant: &ClientAction_DoSignal{DoSignal: &DoSignal{
+							Variant: &DoSignal_DoSignalActions_{DoSignalActions: &DoSignal_DoSignalActions{
+								Variant: &DoSignal_DoSignalActions_DoActionsInMain{DoActionsInMain: SingleActionSet(
+									&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
+										WorkflowType: "kitchenSink",
+										Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{
+											InitialActions: ListActionSet(NewEmptyReturnResultAction()),
+										})},
+									}}},
+								)},
+							}},
+						}}}},
+					},
+				}},
+			},
+			expectedWorkflowOutput: ConvertToPayload(nil),
+			historyMatcher:         PartialHistoryMatcher(`WorkflowExecutionCompleted`),
+			firstRunHistoryMatcher: PartialHistoryMatcher(`
+				TimerStarted
+				TimerFired
+				...
+				WorkflowExecutionContinuedAsNew`),
+		},
+		{
 			name: "ExecActivity/Client/Nested",
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{
@@ -689,8 +804,7 @@ func TestKitchenSink(t *testing.T) {
 			},
 			historyMatcher: signalIDsHistoryMatcher{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
 			expectedUnsupportedErrs: map[clioptions.Language]string{
-				clioptions.LangRuby:       "signal deduplication not implemented",
-				clioptions.LangDotNet:     "signal deduplication not implemented",
+				clioptions.LangRuby: "signal deduplication not implemented",
 			},
 		},
 		{
@@ -716,8 +830,7 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowExecutionSignaled`),
 			expectedWorkflowError: "missing signal",
 			expectedUnsupportedErrs: map[clioptions.Language]string{
-				clioptions.LangRuby:       "signal deduplication not implemented",
-				clioptions.LangDotNet:     "signal deduplication not implemented",
+				clioptions.LangRuby: "signal deduplication not implemented",
 			},
 		},
 		{
@@ -744,8 +857,7 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowExecutionSignaled
 				WorkflowExecutionSignaled`),
 			expectedUnsupportedErrs: map[clioptions.Language]string{
-				clioptions.LangRuby:       "signal deduplication not implemented",
-				clioptions.LangDotNet:     "signal deduplication not implemented",
+				clioptions.LangRuby: "signal deduplication not implemented",
 			},
 		},
 		{
@@ -1047,6 +1159,28 @@ func TestKitchenSink(t *testing.T) {
 				NexusOperationScheduled {"operation":"execute"}
 				NexusOperationCompleted`),
 			expectedUnsupportedErrs: nexusUnsupportedSDKs,
+		},
+		{
+			name:                       "NexusOperation/Async/Activity",
+			requiresNativeNexusHandler: true,
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						NexusOperation(&ExecuteNexusOperation{
+							Input: &NexusOperationRequest{
+								Action: &NexusOperationRequest_StartActivity{StartActivity: &ExecuteActivityAction{
+									ActivityType: &ExecuteActivityAction_Noop{},
+								}},
+							},
+						}),
+					),
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				NexusOperationScheduled {"operation":"execute"}
+				NexusOperationStarted
+				NexusOperationCompleted`),
+			expectedUnsupportedErrs: nexusActivityUnsupportedSDKs,
 		},
 		{
 			name:                       "NexusOperation/Sync/ExpectedOutputMismatch",
@@ -1549,6 +1683,9 @@ func TestKitchenSink(t *testing.T) {
 			}
 
 			for _, sdk := range enabledSDKs {
+				if tc.onlySDK != "" && sdk != tc.onlySDK {
+					continue
+				}
 				env := testEnvironments[sdk]
 				t.Run(string(sdk), func(t *testing.T) {
 					t.Parallel()
@@ -1753,6 +1890,14 @@ func testSupportedFeature(
 	require.NoError(t, historyErr, "failed to get workflow history")
 	require.NotNilf(t, tc.historyMatcher, "Test case '%s': historyMatcher must be set", tc.name)
 	require.NoErrorf(t, tc.historyMatcher.Match(t, historyEvents), "Test case '%s': history matcher failed", tc.name)
+	if tc.firstRunHistoryMatcher != nil {
+		require.NotEmpty(t, historyEvents, "latest run has no history")
+		firstRunID := historyEvents[0].GetWorkflowExecutionStartedEventAttributes().GetFirstExecutionRunId()
+		require.NotEmpty(t, firstRunID, "latest run has no first execution run ID")
+		firstRunEvents, err := getWorkflowHistoryForRun(t, env.TemporalClient(), scenarioInfo.RunID, firstRunID)
+		require.NoError(t, err, "failed to get first run history")
+		require.NoError(t, tc.firstRunHistoryMatcher.Match(t, firstRunEvents), "first run history matcher failed")
+	}
 }
 
 // Match the data signals themselves, excluding the zero-ID completion barrier.
@@ -1798,7 +1943,16 @@ func getWorkflowHistory(
 	temporalClient client.Client,
 	workflowID string,
 ) ([]*history.HistoryEvent, error) {
-	historyIter := temporalClient.GetWorkflowHistory(t.Context(), workflowID, "", false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	return getWorkflowHistoryForRun(t, temporalClient, workflowID, "")
+}
+
+func getWorkflowHistoryForRun(
+	t *testing.T,
+	temporalClient client.Client,
+	workflowID string,
+	runID string,
+) ([]*history.HistoryEvent, error) {
+	historyIter := temporalClient.GetWorkflowHistory(t.Context(), workflowID, runID, false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	var historyEvents []*history.HistoryEvent
 	for historyIter.HasNext() {
 		event, err := historyIter.Next()

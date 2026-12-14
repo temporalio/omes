@@ -27,5 +27,5 @@
   "local_activities": false,
   "enable_standalone_commands": false,
   "enable_external_workflow_commands": false,
-  "enable_nexus_lifecycle": false
+  "enable_nexus_actions": false
 }
