@@ -79,7 +79,7 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 		r.scenarioOptions = append(r.scenarioOptions, loadgen.NexusActionsOption+"=false")
 		srunner.scenarioOptions = r.scenarioOptions
 	}
-	if r.SdkOptions.Language == clioptions.LangRuby && r.ScenarioID.Scenario == "fuzzer" &&
+	if r.ScenarioID.Scenario == "fuzzer" &&
 		!r.WorkerOptions.FlagSet().Changed("worker-err-on-unimplemented") {
 		if err := r.WorkerOptions.FlagSet().Set("worker-err-on-unimplemented", "true"); err != nil {
 			return err
