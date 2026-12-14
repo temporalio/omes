@@ -1173,9 +1173,9 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
                 locality
             }),
             priority,
-            // Retry probes deliberately outlive their first attempt timeout.
-            // A cancellation after start cannot be observed without a heartbeat
-            // and races that timeout instead of testing retry behavior.
+            // Retry fixtures deliberately exceed their first attempt's timeout.
+            // Cancelling while that attempt is running can only surface the
+            // expected timeout, rather than exercise a successful cancellation.
             awaitable_choice: Some(if is_retry_test {
                 AwaitableChoice {
                     condition: Some(awaitable_choice::Condition::WaitFinish(())),
