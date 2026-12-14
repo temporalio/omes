@@ -1,0 +1,5 @@
+review:
+  policy: first
+  strategy: codex
+fix:
+  strategy: codex
