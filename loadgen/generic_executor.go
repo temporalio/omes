@@ -247,15 +247,16 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 					break
 				}
 
-				// Capture the failed attempt's workflow ID before ShouldRetry advances the attempt.
+				// Capture the failed attempt's workflow ID before the retry policy advances the attempt.
 				failedID := run.DefaultStartWorkflowOptions().ID
-				backoff, retry := run.ShouldRetry(err)
-				if retry {
+				backoff, retry := run.retryPolicy(err)
+				switch retry {
+				case retryIteration:
 					run.failedAttemptIDs = append(run.failedAttemptIDs, failedID)
 					run.lastAttemptErr = err
 					err = fmt.Errorf("iteration %v encountered error: %w", run.Iteration, err)
 					g.logger.Error(err)
-				} else {
+				case stopRetrying:
 					err = fmt.Errorf("iteration %v failed: %w", run.Iteration, err)
 					break retryLoop
 				}

@@ -44,6 +44,35 @@ func TestEnsureNexusEndpointReusesExistingEndpoint(t *testing.T) {
 	require.False(t, created)
 }
 
+func TestIterationRetryBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		maxAttempts int
+		backoffs    []time.Duration
+	}{
+		{name: "single attempt", maxAttempts: 1},
+		{name: "exponential backoff", maxAttempts: 4, backoffs: []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}},
+		{name: "backoff cap", maxAttempts: 9, backoffs: []time.Duration{
+			time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second,
+			16 * time.Second, 32 * time.Second, time.Minute, time.Minute,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &Run{ScenarioInfo: &ScenarioInfo{Configuration: RunConfiguration{MaxIterationAttempts: tc.maxAttempts}}}
+			for i, want := range tc.backoffs {
+				backoff, retry := run.ShouldRetry(context.Canceled)
+				require.True(t, retry)
+				require.Equal(t, want, backoff)
+				require.Equal(t, i+1, run.attemptCount)
+			}
+			backoff, retry := run.ShouldRetry(errors.New("attempt failed"))
+			require.False(t, retry)
+			require.Zero(t, backoff)
+			require.Equal(t, tc.maxAttempts, run.attemptCount)
+		})
+	}
+}
+
 func TestScenarioConfigValidation(t *testing.T) {
 	tests := []struct {
 		name          string
