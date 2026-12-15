@@ -31,6 +31,7 @@ func TestSummarizeFailure(t *testing.T) {
 		{name: "unauthenticated", err: status.Error(codes.Unauthenticated, "auth"), code: "Unauthenticated", class: "permission"},
 		{name: "permission denied", err: serviceerror.NewPermissionDenied("forbidden", ""), code: "PermissionDenied", typ: "PermissionDenied", class: "permission"},
 		{name: "missing namespace", err: fmt.Errorf("dial: %w", serviceerror.NewNamespaceNotFound("missing")), code: "NotFound", typ: "NamespaceNotFound", class: "not-found"},
+		{name: "namespace not active", err: fmt.Errorf("start: %w", serviceerror.NewNamespaceNotActive("ns", "a", "b")), code: "FailedPrecondition", typ: "NamespaceNotActive", class: "not-active"},
 		{name: "already exists", err: serviceerror.NewAlreadyExists("duplicate"), code: "AlreadyExists", typ: "AlreadyExists", class: "already-exists"},
 		{name: "invalid argument", err: status.Error(codes.InvalidArgument, "invalid"), code: "InvalidArgument", class: "invalid"},
 		{name: "invalid input", err: NewUsageError("invalid"), class: "invalid"},

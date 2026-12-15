@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -30,7 +31,7 @@ type FailureSummary struct {
 	Code string `json:"code"`
 	// Type is the Temporal service error or failure type name, empty when unknown.
 	Type string `json:"type"`
-	// Class is one of timeout, unavailable, not-found, already-exists, permission, invalid, cancelled or other.
+	// Class is one of timeout, unavailable, not-active, not-found, already-exists, permission, invalid, cancelled or other.
 	Class string `json:"class"`
 	// TextHash identifies the message of the primary cause without publishing it.
 	TextHash string `json:"textHash"`
@@ -101,6 +102,9 @@ func SummarizeFailure(phase, operation string, err error) FailureSummary {
 		summary.Class = "not-found"
 	case errors.As(err, new(UsageError)):
 		summary.Class = "invalid"
+	case errors.As(err, new(*serviceerror.NamespaceNotActive)):
+		// A handover, not a bad request, though the server reports it as a failed precondition.
+		summary.Class = "not-active"
 	case st != nil:
 		// The status already decided the class; a context error joined to it only says when the run ended.
 	case errors.Is(err, context.DeadlineExceeded), summary.Type == "TimeoutError":
