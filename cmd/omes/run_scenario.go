@@ -221,9 +221,8 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 		return loadgen.InOperation(loadgen.PhaseSetup, "find-project-root", fmt.Errorf("failed to get root directory: %w", err))
 	}
 
-	if r.exportResultFile != "" {
-		r.counter = &loadgen.RunCounter{}
-	}
+	metricsHandler := metrics.NewHandler()
+	r.counter = loadgen.NewRunCounter(newIterationMetrics(metricsHandler, r.scenario.Scenario))
 
 	// Generate a random execution ID to ensure no two executions with the same RunID collide
 	executionID, err := generateExecutionID()
@@ -236,7 +235,7 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 		RunID:          r.scenario.RunID,
 		ExecutionID:    executionID,
 		Logger:         r.logger,
-		MetricsHandler: metrics.NewHandler(),
+		MetricsHandler: metricsHandler,
 		Client:         client,
 		ClientOptions:  r.clientOptions,
 		Configuration: loadgen.RunConfiguration{
