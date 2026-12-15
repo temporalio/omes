@@ -3,12 +3,14 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 
+	"github.com/spf13/cobra"
 	"github.com/temporalio/omes/loadgen"
 	"go.uber.org/zap"
 )
@@ -21,9 +23,12 @@ import (
 // wrapped it with run context; the wrapping is dropped from the output, since
 // prefixes like "scenario failed" describe a run that never started. Anything
 // else is a genuine failure and keeps the fatal-level treatment.
-func exitOnError(logger *zap.SugaredLogger, err error) {
+func exitOnError(cmd *cobra.Command, logger *zap.SugaredLogger, phase string, err error) {
 	if err == nil {
 		return
+	}
+	if enabled, _ := cmd.Flags().GetBool("json-errors"); enabled {
+		_ = json.NewEncoder(os.Stderr).Encode(loadgen.SummarizeFailure(phase, cmd.Name(), err))
 	}
 	var usage loadgen.UsageError
 	if errors.As(err, &usage) {
