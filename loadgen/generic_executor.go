@@ -89,7 +89,7 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 	if !g.info.Configuration.DoNotRegisterSearchAttributes {
 		err := g.info.RegisterDefaultSearchAttributes(ctx)
 		if err != nil {
-			return err
+			return InOperation(PhaseSetup, "register-search-attributes", err)
 		}
 	}
 

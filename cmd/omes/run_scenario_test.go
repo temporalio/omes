@@ -515,13 +515,13 @@ func TestExitOnErrorJSONErrors(t *testing.T) {
 			name:   "usage failure",
 			args:   []string{"--iterations", "1", "--duration", "1s"},
 			legacy: "--iterations and --duration cannot be combined; use --iterations to run a fixed number of times, or --duration to keep starting iterations for a period\n",
-			want:   loadgen.FailureSummary{Phase: "run", Operation: "run-scenario", Class: "invalid"},
+			want:   loadgen.FailureSummary{Phase: "setup", Operation: "validate-input", Class: "invalid"},
 		},
 		{
 			name:   "fatal failure",
 			args:   []string{"--tls-key-path", "unused"},
 			legacy: "failed dialing: failed to load TLS config: got TLS key with no cert",
-			want:   loadgen.FailureSummary{Phase: "run", Operation: "run-scenario", Class: "other"},
+			want:   loadgen.FailureSummary{Phase: "setup", Operation: "dial", Class: "other"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

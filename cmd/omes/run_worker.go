@@ -70,7 +70,7 @@ func (r *workerRunner) preRun() {
 func (r *workerRunner) run(ctx context.Context) error {
 	repoDir, err := getRepoDir()
 	if err != nil {
-		return fmt.Errorf("failed to get root directory: %w", err)
+		return loadgen.InOperation(loadgen.PhaseSetup, "find-project-root", fmt.Errorf("failed to get root directory: %w", err))
 	}
 	return r.Run(ctx, workerctl.BaseDir(repoDir, r.SdkOptions.Language))
 }

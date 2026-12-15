@@ -70,3 +70,29 @@ func TestSummarizeFailureHashesThePrimaryCause(t *testing.T) {
 
 	require.Equal(t, SummarizeFailure("run", "execute-iteration", down), joined)
 }
+
+func TestSummarizeFailureUsesTheInnermostOperation(t *testing.T) {
+	cause := status.Error(codes.Unavailable, "down")
+	inner := InOperation(PhaseSetup, "register-search-attributes", cause)
+	outer := InOperation(PhaseRun, "execute-scenario", fmt.Errorf("failed scenario: %w", inner))
+
+	for _, tc := range []struct {
+		name          string
+		err           error
+		phase, action string
+	}{
+		{name: "untagged keeps the arguments", err: cause, phase: PhaseVerify, action: "fallback"},
+		{name: "tagged", err: inner, phase: PhaseSetup, action: "register-search-attributes"},
+		{name: "innermost wins", err: outer, phase: PhaseSetup, action: "register-search-attributes"},
+		{name: "joined falls back to the tag", err: errors.Join(context.DeadlineExceeded, inner), phase: PhaseSetup, action: "register-search-attributes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SummarizeFailure(PhaseVerify, "fallback", tc.err)
+
+			require.Equal(t, tc.phase, got.Phase)
+			require.Equal(t, tc.action, got.Operation)
+		})
+	}
+	require.Equal(t, cause.Error(), inner.Error())
+	require.Equal(t, fmt.Errorf("failed scenario: %w", inner).Error(), outer.Error())
+}
