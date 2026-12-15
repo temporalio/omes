@@ -21,8 +21,10 @@ type IterationCounts struct {
 	Started   int64 `json:"started"`
 	Succeeded int64 `json:"succeeded"`
 	Failed    int64 `json:"failed"`
-	// Recovered counts succeeded iterations that needed more than one attempt.
+	// Recovered counts succeeded iterations that needed more than one attempt due to ordinary errors.
 	Recovered int64 `json:"recovered,omitempty"`
+	// NamespaceNotActiveRetries counts retries scheduled, so one iteration can contribute more than once.
+	NamespaceNotActiveRetries int64 `json:"namespaceNotActiveRetries,omitempty"`
 }
 
 // IterationFailure describes a terminal iteration failure after retries.
@@ -123,6 +125,15 @@ func (s *RunCounter) iterationStarted() {
 	if s.observer != nil {
 		s.observer.IterationStarted()
 	}
+}
+
+func (s *RunCounter) namespaceNotActiveRetried() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.Iterations.NamespaceNotActiveRetries++
 }
 
 func (s *RunCounter) iterationFinished(iteration, attempt int, err error, stopping bool) {

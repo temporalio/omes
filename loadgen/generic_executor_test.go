@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -67,6 +68,197 @@ func TestRunHappyPathIterations(t *testing.T) {
 		)
 		require.NoError(t, err)
 		tracker.assertSeen(t, 5)
+	})
+}
+
+func TestRunRetriesNamespaceNotActive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		counter := &RunCounter{}
+		notActive := &serviceerror.NamespaceNotActive{Message: "namespace is not active"}
+		otherNotActive := &serviceerror.NamespaceNotActive{Message: "namespace is still not active"}
+		var workflowIDs []string
+		start := time.Now()
+		err := executeInfo(&GenericExecutor{
+			Execute: func(_ context.Context, run *Run) error {
+				workflowIDs = append(workflowIDs, run.DefaultStartWorkflowOptions().ID)
+				switch len(workflowIDs) {
+				case 1:
+					return fmt.Errorf("starting workflow: %w", notActive)
+				case 2:
+					return errors.Join(notActive, fmt.Errorf("other schedule: %w", errors.Join(otherNotActive)))
+				default:
+					return nil
+				}
+			},
+		}, ScenarioInfo{
+			RunID:       "run",
+			ExecutionID: "exec",
+			Configuration: RunConfiguration{
+				Iterations: 1, MaxIterationAttempts: 1, NamespaceNotActiveRetryWindow: time.Second, Counter: counter,
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"w-run-exec-1", "w-run-exec-1-a1", "w-run-exec-1-a2"}, workflowIDs)
+		require.Equal(t, 2*namespaceNotActiveRetryBackoff, time.Since(start))
+		require.Equal(t, RunCounts{
+			Iterations: &IterationCounts{Started: 1, Succeeded: 1, NamespaceNotActiveRetries: 2},
+			Failures:   []IterationFailure{},
+		}, counter.Snapshot())
+	})
+}
+
+func TestRunNamespaceNotActiveUsesOrdinaryBudget(t *testing.T) {
+	notActive := &serviceerror.NamespaceNotActive{Message: "namespace is not active"}
+	permissionDenied := serviceerror.NewPermissionDenied("schedule forbidden", "")
+	for _, tc := range []struct {
+		name   string
+		window time.Duration
+		cause  error
+	}{
+		{name: "disabled", cause: notActive},
+		{name: "mixed join", window: time.Second, cause: errors.Join(notActive, fmt.Errorf("other schedule: %w", errors.Join(permissionDenied)))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			counter := &RunCounter{}
+			attempts := 0
+			err := execute(&GenericExecutor{
+				Execute: func(context.Context, *Run) error {
+					attempts++
+					if attempts == 1 {
+						return tc.cause
+					}
+					return nil
+				},
+			}, RunConfiguration{
+				Iterations: 1, MaxIterationAttempts: 1, NamespaceNotActiveRetryWindow: tc.window, Counter: counter,
+			})
+			require.ErrorIs(t, err, tc.cause)
+			require.Equal(t, 1, attempts)
+			require.Equal(t, &IterationCounts{Started: 1, Failed: 1}, counter.Snapshot().Iterations)
+		})
+	}
+}
+
+func TestRunNamespaceNotActiveRetryWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		counter := &RunCounter{}
+		notActive := &serviceerror.NamespaceNotActive{Message: "namespace is not active"}
+		window := namespaceNotActiveRetryBackoff + time.Millisecond
+		start := time.Now()
+		err := execute(&GenericExecutor{
+			Execute: func(context.Context, *Run) error { return notActive },
+		}, RunConfiguration{
+			Iterations: 1, MaxIterationAttempts: 3, NamespaceNotActiveRetryWindow: window, Counter: counter,
+		})
+		require.ErrorIs(t, err, notActive)
+		require.Equal(t, namespaceNotActiveRetryBackoff, time.Since(start))
+		require.Equal(t, RunCounts{
+			Iterations:       &IterationCounts{Started: 1, Failed: 1, NamespaceNotActiveRetries: 1},
+			Failures:         []IterationFailure{{Iteration: 1, Attempt: 2, Error: "iteration 1 failed: namespace is not active"}},
+			FailureSummaries: []FailureSummary{SummarizeFailure(PhaseRun, "execute-iteration", notActive)},
+		}, counter.Snapshot())
+	})
+}
+
+func TestRunOrdinaryRetryAfterNamespaceNotActive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		counter := &RunCounter{}
+		notActive := &serviceerror.NamespaceNotActive{Message: "namespace is not active"}
+		attempts := 0
+		start := time.Now()
+		err := executeInfo(&GenericExecutor{
+			Execute: func(context.Context, *Run) error {
+				attempts++
+				switch attempts {
+				case 1:
+					return notActive
+				case 2:
+					return errors.New("ordinary failure")
+				default:
+					return nil
+				}
+			},
+		}, ScenarioInfo{
+			RunID:       "run",
+			ExecutionID: "exec",
+			Configuration: RunConfiguration{
+				Iterations: 1, MaxIterationAttempts: 2, NamespaceNotActiveRetryWindow: time.Second, Counter: counter,
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, namespaceNotActiveRetryBackoff+BaseIterationRetryBackoff, time.Since(start))
+		require.Equal(t, RunCounts{
+			Iterations: &IterationCounts{Started: 1, Succeeded: 1, Recovered: 1, NamespaceNotActiveRetries: 1},
+			Failures:   []IterationFailure{},
+			Recoveries: []IterationRecovery{{Iteration: 1, Attempt: 3, WorkflowIDs: []string{"w-run-exec-1", "w-run-exec-1-a1"}, Error: "ordinary failure"}},
+		}, counter.Snapshot())
+	})
+}
+
+func TestRunNamespaceNotActiveAfterOrdinaryFailureRecovers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		counter := &RunCounter{}
+		notActive := &serviceerror.NamespaceNotActive{Message: "namespace is not active"}
+		attempts := 0
+		err := executeInfo(&GenericExecutor{
+			Execute: func(context.Context, *Run) error {
+				attempts++
+				switch attempts {
+				case 1:
+					return errors.New("ordinary failure")
+				case 2:
+					return notActive
+				default:
+					return nil
+				}
+			},
+		}, ScenarioInfo{
+			RunID:       "run",
+			ExecutionID: "exec",
+			Configuration: RunConfiguration{
+				Iterations: 1, MaxIterationAttempts: 2, NamespaceNotActiveRetryWindow: time.Second, Counter: counter,
+			},
+		})
+		require.NoError(t, err)
+		require.Equal(t, RunCounts{
+			Iterations: &IterationCounts{Started: 1, Succeeded: 1, Recovered: 1, NamespaceNotActiveRetries: 1},
+			Failures:   []IterationFailure{},
+			Recoveries: []IterationRecovery{{Iteration: 1, Attempt: 3, WorkflowIDs: []string{"w-run-exec-1", "w-run-exec-1-a1"}, Error: notActive.Error()}},
+		}, counter.Snapshot())
+	})
+}
+
+func TestRunStopsDuringNamespaceNotActiveBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		counter := &RunCounter{}
+		failure := errors.New("earlier iteration failed")
+		notActive := &serviceerror.NamespaceNotActive{Message: "namespace is not active"}
+		err := execute(&GenericExecutor{
+			Execute: func(_ context.Context, run *Run) error {
+				if run.Iteration == 1 {
+					return failure
+				}
+				return notActive
+			},
+		}, RunConfiguration{
+			Iterations:                    2,
+			MaxConcurrent:                 1,
+			ContinueOnIterationFailure:    true,
+			NamespaceNotActiveRetryWindow: time.Second,
+			Timeout:                       namespaceNotActiveRetryBackoff / 2,
+			Counter:                       counter,
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, failure)
+		require.NotErrorAs(t, err, new(*serviceerror.NamespaceNotActive), "the abandoned attempt's error must not surface")
+		// The result is the same whether the scheduler consumes the abandoned completion or drains it.
+		require.Equal(t, 1, strings.Count(err.Error(), context.DeadlineExceeded.Error()))
+		require.Equal(t, RunCounts{
+			Iterations:       &IterationCounts{Started: 2, Failed: 1, NamespaceNotActiveRetries: 1},
+			Failures:         []IterationFailure{{Iteration: 1, Attempt: 1, Error: "iteration 1 failed: earlier iteration failed"}},
+			FailureSummaries: []FailureSummary{SummarizeFailure(PhaseRun, "execute-iteration", failure)},
+			TimedOut:         true,
+		}, counter.Snapshot())
 	})
 }
 

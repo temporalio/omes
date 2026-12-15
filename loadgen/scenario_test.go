@@ -73,6 +73,39 @@ func TestIterationRetryBackoff(t *testing.T) {
 	}
 }
 
+func TestShouldRetryNamespaceNotActive(t *testing.T) {
+	shouldRetry := func(run *Run, err error, now time.Time) (time.Duration, bool) {
+		backoff, retry := run.retryPolicy(err, now)
+		return backoff, retry != stopRetrying
+	}
+	start := time.Unix(0, 0)
+	window := 2 * namespaceNotActiveRetryBackoff
+	info := &ScenarioInfo{
+		Configuration: RunConfiguration{MaxIterationAttempts: 2, NamespaceNotActiveRetryWindow: window},
+		Logger:        zap.NewNop().Sugar(),
+	}
+	first := info.NewRun(1)
+	second := info.NewRun(2)
+	notActive := &serviceerror.NamespaceNotActive{Message: "namespace is not active"}
+	stillNotActive := &serviceerror.NamespaceNotActive{Message: "namespace is still not active"}
+
+	backoff, retry := shouldRetry(first, notActive, start)
+	require.True(t, retry)
+	require.Equal(t, namespaceNotActiveRetryBackoff, backoff)
+
+	backoff, retry = shouldRetry(first, stillNotActive, start.Add(window-namespaceNotActiveRetryBackoff))
+	require.False(t, retry, "backoff reaches the deadline")
+	require.Zero(t, backoff)
+
+	backoff, retry = shouldRetry(second, errors.New(notActive.Error()), start)
+	require.True(t, retry)
+	require.Equal(t, BaseIterationRetryBackoff, backoff)
+
+	backoff, retry = shouldRetry(second, stillNotActive, start.Add(BaseIterationRetryBackoff))
+	require.True(t, retry, "another iteration's window must not affect this iteration")
+	require.Equal(t, namespaceNotActiveRetryBackoff, backoff)
+}
+
 func TestScenarioConfigValidation(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -141,6 +174,11 @@ func TestScenarioConfigValidation(t *testing.T) {
 			name:          "negative duration",
 			configuration: RunConfiguration{Duration: -time.Second},
 			expectedErr:   "Duration cannot be negative",
+		},
+		{
+			name:          "negative namespace retry window",
+			configuration: RunConfiguration{NamespaceNotActiveRetryWindow: -time.Second},
+			expectedErr:   "NamespaceNotActiveRetryWindow cannot be negative",
 		},
 		{
 			name:          "both duration and iterations",

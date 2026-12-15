@@ -190,6 +190,7 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 			// Mark it done only after callbacks and error reporting finish.
 			defer inFlight.Done()
 			var err error
+			var retryAbandoned bool
 			iterStart := time.Now()
 
 			defer func() {
@@ -204,7 +205,7 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 				// Both conditions are needed: the run's context is also done once a
 				// run simply finishes, and an iteration can fail with its own
 				// cancellation while the run is healthy.
-				stopping := ctx.Err() != nil && (errors.Is(iterErr, context.Canceled) ||
+				stopping := retryAbandoned || ctx.Err() != nil && (errors.Is(iterErr, context.Canceled) ||
 					errors.As(iterErr, new(*serviceerror.Canceled)))
 
 				g.config.Counter.iterationFinished(run.Iteration, run.attemptCount, iterErr, stopping)
@@ -215,7 +216,7 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 				case iterErr == nil:
 					run.Duration = elapsed
 					g.completed.Add(1)
-					if len(run.failedAttemptIDs) > 0 {
+					if run.ordinaryRetries() > 0 {
 						g.logger.Warnf("Iteration %v recovered on attempt %v; failed attempts %v: %v",
 							run.Iteration, run.attemptCount+1, run.failedAttemptIDs, run.lastAttemptErr)
 						g.config.Counter.iterationRecovered(run.Iteration, run.attemptCount+1, run.failedAttemptIDs, run.lastAttemptErr)
@@ -249,11 +250,17 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 
 				// Capture the failed attempt's workflow ID before the retry policy advances the attempt.
 				failedID := run.DefaultStartWorkflowOptions().ID
-				backoff, retry := run.retryPolicy(err)
+				backoff, retry := run.retryPolicy(err, time.Now())
 				switch retry {
-				case retryIteration:
+				case retryIteration, retryNamespaceNotActive:
+					// A recovery lists every replayed attempt, though only ordinary retries make the iteration recovered.
 					run.failedAttemptIDs = append(run.failedAttemptIDs, failedID)
 					run.lastAttemptErr = err
+					if retry == retryNamespaceNotActive {
+						// Count the retry when it is scheduled, so no lock is taken between the last deadline check and Execute.
+						g.config.Counter.namespaceNotActiveRetried()
+						break
+					}
 					err = fmt.Errorf("iteration %v encountered error: %w", run.Iteration, err)
 					g.logger.Error(err)
 				case stopRetrying:
@@ -265,7 +272,21 @@ func (g *genericRun) Run(ctx context.Context) (retErr error) {
 				case <-time.After(backoff):
 					// wait for backoff, then try again
 				case <-ctx.Done():
-					break retryLoop
+					if retry == retryIteration {
+						break retryLoop
+					}
+				}
+				if retry == retryNamespaceNotActive {
+					if ctx.Err() != nil {
+						// The scheduler reports the context error. Keep it from replacing an earlier iteration failure.
+						err = nil
+						retryAbandoned = true
+						break retryLoop
+					}
+					if !time.Now().Before(run.namespaceNotActiveDeadline) {
+						err = fmt.Errorf("iteration %v failed: %w", run.Iteration, err)
+						break retryLoop
+					}
 				}
 			}
 		}()

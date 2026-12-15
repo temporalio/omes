@@ -35,6 +35,20 @@ func TestRunResultEncoding(t *testing.T) {
 }`, string(encoded))
 }
 
+func TestRunResultNamespaceNotActiveRetries(t *testing.T) {
+	result := newRunResult(runEnd{finished: true}, loadgen.RunCounts{
+		Iterations: &loadgen.IterationCounts{Started: 1, Succeeded: 1, NamespaceNotActiveRetries: 2},
+	}, nil)
+	encoded, err := json.Marshal(result)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+  "outcome": "passed",
+  "iterations": {"started": 1, "succeeded": 1, "failed": 0, "namespaceNotActiveRetries": 2},
+  "failures": [],
+  "scenarioState": null
+}`, string(encoded))
+}
+
 func TestRunResultOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

@@ -296,6 +296,7 @@ const DefaultMaxConcurrentIterations = 10
 const DefaultMaxIterationAttempts = 1
 const BaseIterationRetryBackoff = 1 * time.Second
 const MaxIterationRetryBackoff = 60 * time.Second
+const namespaceNotActiveRetryBackoff = 250 * time.Millisecond
 
 type RunConfiguration struct {
 	// Counter, if set, counts generic executor iterations and terminal failures.
@@ -309,6 +310,10 @@ type RunConfiguration struct {
 	// MaxIterationAttempts is the maximum number of attempts to run the scenario.
 	// Default (and minimum) is 1.
 	MaxIterationAttempts int
+	// NamespaceNotActiveRetryWindow bounds generic executor retries from the first
+	// NamespaceNotActive failure in each iteration. Zero disables these retries.
+	// Enable only for iterations that can safely replay from the start.
+	NamespaceNotActiveRetryWindow time.Duration
 	// Duration limit of this scenario (mutually exclusive with Iterations). If neither iterations
 	// nor duration is set, default is DefaultIterations. When the Duration is elapsed, no new
 	// iterations will be started, but we will wait for any currently running iterations to
@@ -370,6 +375,9 @@ func (r RunConfiguration) Validate() error {
 	if r.Duration < 0 {
 		return fmt.Errorf("Duration cannot be negative")
 	}
+	if r.NamespaceNotActiveRetryWindow < 0 {
+		return fmt.Errorf("NamespaceNotActiveRetryWindow cannot be negative")
+	}
 	if rate := r.MaxIterationsPerSecond; rate != 0 {
 		interval := float64(time.Second) / rate
 		if rate < 0 || math.IsNaN(rate) || interval < 1 || interval >= float64(math.MaxInt64) {
@@ -403,6 +411,9 @@ type Run struct {
 
 	// tracks how many attempts have been made for this iteration
 	attemptCount int
+	// Keep workflow IDs unique across retries while charging only ordinary errors to the attempt budget.
+	namespaceNotActiveRetries  int
+	namespaceNotActiveDeadline time.Time
 	// failedAttemptIDs holds the workflow IDs of this iteration's failed attempts that were
 	// retried. If the iteration then succeeds, they are reported as a recovery.
 	failedAttemptIDs []string
@@ -595,8 +606,13 @@ func (r *Run) DefaultKitchenSinkWorkflowOptions() KitchenSinkWorkflowOptions {
 // ShouldRetry determines if another attempt should be made. It returns the backoff duration to wait
 // before retrying and a boolean indicating whether a retry should occur.
 func (r *Run) ShouldRetry(err error) (time.Duration, bool) {
-	backoff, retry := r.retryPolicy(err)
+	backoff, retry := r.retryPolicy(err, time.Now())
 	return backoff, retry != stopRetrying
+}
+
+// ordinaryRetries counts the retries charged to the attempt budget, as opposed to NamespaceNotActive retries.
+func (r *Run) ordinaryRetries() int {
+	return r.attemptCount - r.namespaceNotActiveRetries
 }
 
 type iterationRetry int
@@ -604,15 +620,45 @@ type iterationRetry int
 const (
 	stopRetrying iterationRetry = iota
 	retryIteration
+	retryNamespaceNotActive
 )
 
-func (r *Run) retryPolicy(err error) (time.Duration, iterationRetry) {
+func (r *Run) retryPolicy(err error, now time.Time) (time.Duration, iterationRetry) {
 	r.attemptCount++
-	backoff, retry := iterationRetryBackoff(r.attemptCount, r.Configuration.MaxIterationAttempts)
+	if window := r.Configuration.NamespaceNotActiveRetryWindow; window > 0 && onlyNamespaceNotActive(err) {
+		if r.namespaceNotActiveDeadline.IsZero() {
+			r.namespaceNotActiveDeadline = now.Add(window)
+		}
+		if !now.Add(namespaceNotActiveRetryBackoff).Before(r.namespaceNotActiveDeadline) {
+			return 0, stopRetrying
+		}
+		r.namespaceNotActiveRetries++
+		return namespaceNotActiveRetryBackoff, retryNamespaceNotActive
+	}
+
+	backoff, retry := iterationRetryBackoff(r.attemptCount-r.namespaceNotActiveRetries, r.Configuration.MaxIterationAttempts)
 	if !retry {
 		return 0, stopRetrying
 	}
 	return backoff, retryIteration
+}
+
+// A joined failure earns the separate budget only if every cause qualifies.
+func onlyNamespaceNotActive(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		causes := joined.Unwrap()
+		for _, cause := range causes {
+			if !onlyNamespaceNotActive(cause) {
+				return false
+			}
+		}
+		return len(causes) > 0
+	}
+	if cause := errors.Unwrap(err); cause != nil {
+		return onlyNamespaceNotActive(cause)
+	}
+	_, ok := err.(*serviceerror.NamespaceNotActive)
+	return ok
 }
 
 func iterationRetryBackoff(attempt, maxAttempts int) (time.Duration, bool) {
