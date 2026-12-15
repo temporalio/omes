@@ -104,6 +104,59 @@ func TestGenericExecutorRunCounterInitiallyUnavailable(t *testing.T) {
 	require.Equal(t, &IterationCounts{Started: DefaultIterations, Succeeded: DefaultIterations}, counter.Snapshot().Iterations)
 }
 
+func TestRunCounterObserver(t *testing.T) {
+	observer := &observedIterations{t: t}
+	withObserver := NewRunCounter(observer)
+	observer.counter = withObserver
+	withoutObserver := NewRunCounter(nil)
+	var zeroValue RunCounter
+	failure := errors.New("failed")
+	for _, counter := range []*RunCounter{withObserver, withoutObserver, &zeroValue} {
+		counter.runStarted()
+		counter.iterationStarted()
+		counter.iterationFinished(1, 1, nil, false)
+		counter.iterationStarted()
+		counter.iterationFinished(2, 1, failure, false)
+		counter.iterationStarted()
+		counter.iterationFinished(3, 1, context.Canceled, true)
+		require.Equal(t, RunCounts{
+			Iterations:       &IterationCounts{Started: 3, Succeeded: 1, Failed: 1},
+			Failures:         []IterationFailure{{Iteration: 2, Attempt: 1, Error: "failed"}},
+			FailureSummaries: []FailureSummary{SummarizeFailure(PhaseRun, "execute-iteration", failure)},
+		}, counter.Snapshot())
+	}
+	require.Equal(t, []string{"started", "finished", "started", "finished", "started"}, observer.events)
+	require.Equal(t, []error{nil, failure}, observer.results)
+}
+
+type observedIterations struct {
+	t       *testing.T
+	counter *RunCounter
+	events  []string
+	results []error
+}
+
+// unlocked records the lock contract: the counter calls its observer after releasing its own lock.
+func (o *observedIterations) unlocked() {
+	o.t.Helper()
+	if o.counter == nil {
+		return
+	}
+	require.True(o.t, o.counter.mu.TryLock(), "observer called while the counter holds its lock")
+	o.counter.mu.Unlock()
+}
+
+func (o *observedIterations) IterationStarted() {
+	o.unlocked()
+	o.events = append(o.events, "started")
+}
+
+func (o *observedIterations) IterationFinished(err error) {
+	o.unlocked()
+	o.events = append(o.events, "finished")
+	o.results = append(o.results, err)
+}
+
 func TestRunCounterTruncatesErrors(t *testing.T) {
 	counter := &RunCounter{}
 	counter.runStarted()

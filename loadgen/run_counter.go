@@ -47,8 +47,22 @@ type IterationRecovery struct {
 // The zero value is ready to use. Counts stay unavailable (Iterations is nil) until
 // a generic executor runs, distinguishing unavailable counts from zero iterations.
 type RunCounter struct {
-	mu    sync.Mutex
-	state RunCounts
+	mu       sync.Mutex
+	state    RunCounts
+	observer IterationObserver
+}
+
+// IterationObserver receives logical iteration events. It must support concurrent calls
+// because the executor can start and finish different iterations in parallel.
+type IterationObserver interface {
+	IterationStarted()
+	// IterationFinished receives nil on success and the terminal error on failure.
+	// The executor can abandon an iteration during shutdown without reporting a finish.
+	IterationFinished(error)
+}
+
+func NewRunCounter(observer IterationObserver) *RunCounter {
+	return &RunCounter{observer: observer}
 }
 
 // RunCounts is a point-in-time copy of what a run counted: iterations, failures and timeout.
@@ -104,14 +118,24 @@ func (s *RunCounter) iterationStarted() {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.state.Iterations.Started++
+	s.mu.Unlock()
+	if s.observer != nil {
+		s.observer.IterationStarted()
+	}
 }
 
 func (s *RunCounter) iterationFinished(iteration, attempt int, err error, stopping bool) {
 	if s == nil || stopping {
 		return
 	}
+	s.recordIterationFinished(iteration, attempt, err)
+	if s.observer != nil {
+		s.observer.IterationFinished(err)
+	}
+}
+
+func (s *RunCounter) recordIterationFinished(iteration, attempt int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil {
