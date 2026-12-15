@@ -61,7 +61,7 @@ overrides each value, and the options it accepts.
 
 ### 1. Built-in run flags (typed)
 
-These apply to every scenario and override its defaults:
+These flags configure the scenario run:
 
 | Flag | Meaning |
 | --- | --- |
@@ -70,7 +70,20 @@ These apply to every scenario and override its defaults:
 | `--max-concurrent` | Max iterations running at once. |
 | `--max-iterations-per-second` | Rate limit on starting iterations (0 = unlimited). |
 | `--max-iteration-attempts` | Attempts per iteration (default 1). |
+| `--namespace-not-active-retry-window` | Per-iteration retry window for `NamespaceNotActive` in the generic executor. The default is `0` (disabled). |
 | `--timeout` | Hard stop; cancels in-flight iterations and exits non-zero. |
+
+A positive `--namespace-not-active-retry-window` starts a separate retry budget at the first failure
+whose causes are all `NamespaceNotActive`. Each retry replays the iteration from its start, and starts
+a new workflow with a new default ID where the scenario starts one, unless `--ignore-already-started` is set.
+`--max-iteration-attempts` governs only the ordinary attempts. Enable it only for
+scenarios whose iterations are safe to repeat. A retry is made only if its short backoff fits in the
+window, so an iteration whose window has run out fails even when ordinary attempts remain.
+
+The retry applies to scenarios that run on the generic executor. `ebb_and_flow` and
+`state_transitions_steady` use their own loops. Scenarios that run through the project harness cannot
+use it: the harness reports handler errors to the executor as gRPC statuses, so the typed
+`NamespaceNotActive` error never reaches the retry.
 
 If you set neither `--iterations` nor `--duration`, the scenario's own default applies — and most
 scenarios declare none, in which case omes's default does. `list-scenarios` states which is the case for
@@ -229,6 +242,7 @@ Use `--export-result-file <path>` with `run-scenario` or `run-scenario-with-work
 - Outcomes: `passed` succeeded; `failed` has run/iteration errors; `timedOut` exceeded the run timeout;
   `interrupted` was cancelled; `running` is a snapshot taken while the scenario executes.
 - `iterations` matches run logs and counts each scenario iteration once, however many attempts it took.
+  `iterations.namespaceNotActiveRetries` counts the retries scheduled during a handover, including one abandoned while it waited, and is omitted when zero.
 - `failures` retains up to 100 terminal failures after retries; messages keep at most 1 KiB plus a
   truncation marker.
 - `scenarioState` contains the scenario's own state, or null if unsupported.

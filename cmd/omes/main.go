@@ -18,8 +18,8 @@ func main() {
 	rootCmd.AddCommand(cleanupScenarioCmd())
 	rootCmd.AddCommand(listScenariosCmd())
 	rootCmd.AddCommand(prepareWorkerCmd())
-	rootCmd.AddCommand(runScenarioCmd())
-	rootCmd.AddCommand(runScenarioWithWorkerCmd())
+	rootCmd.AddCommand(new(scenarioRunner).command())
+	rootCmd.AddCommand(new(workerWithScenarioRunner).command())
 	rootCmd.AddCommand(runWorkerCmd())
 
 	// Execute prints the error itself. Printing it again here would land a second

@@ -18,8 +18,7 @@ import (
 	"github.com/temporalio/omes/loadgen"
 )
 
-func runScenarioCmd() *cobra.Command {
-	var r scenarioRunner
+func (r *scenarioRunner) command() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run-scenario",
 		Short: "Run scenario",
@@ -56,6 +55,7 @@ type scenarioRunConfig struct {
 	maxConcurrent                 int
 	maxIterationsPerSecond        float64
 	maxIterationAttempts          int
+	namespaceNotActiveRetryWindow time.Duration
 	scenarioOptions               []string
 	timeout                       time.Duration
 	doNotRegisterSearchAttributes bool
@@ -83,6 +83,10 @@ func (r *scenarioRunConfig) addCLIFlags(fs *pflag.FlagSet) {
 	fs.Float64Var(&r.maxIterationsPerSecond, "max-iterations-per-second", 0, "Override iterations per second rate limit for the scenario."+
 		" This is the maximum rate at which we will start new iterations of the scenario.")
 	fs.IntVar(&r.maxIterationAttempts, "max-iteration-attempts", 1, "Maximum attempts per iteration")
+	fs.DurationVar(&r.namespaceNotActiveRetryWindow, "namespace-not-active-retry-window", 0,
+		"Per-iteration retry window for NamespaceNotActive errors (0 disables)."+
+			" Each retry replays the iteration from its start, so enable it only for iterations safe to repeat."+
+			" It applies to the generic executor; ebb_and_flow, state_transitions_steady and project scenarios cannot use it.")
 	fs.DurationVar(&r.timeout, "timeout", 0, "If set, the scenario will stop after this amount of"+
 		" time has elapsed. Any still-running iterations will be cancelled, and omes will exit nonzero.")
 	fs.IntVar(&r.maxConcurrent, "max-concurrent", 0, "Override max-concurrent for the scenario")
@@ -120,6 +124,8 @@ func (r *scenarioRunner) validateInput() (*loadgen.Scenario, *loadgen.OptionSet,
 		return nil, nil, loadgen.NewUsageError("--iterations and --duration cannot be combined; " +
 			"use --iterations to run a fixed number of times, or --duration to keep starting " +
 			"iterations for a period")
+	} else if r.namespaceNotActiveRetryWindow < 0 {
+		return nil, nil, loadgen.NewUsageError("--namespace-not-active-retry-window must not be negative")
 	} else if r.exportResultInterval < 0 {
 		return nil, nil, loadgen.NewUsageError("--export-result-interval must not be negative")
 	} else if r.exportResultInterval > 0 && r.exportResultFile == "" {
@@ -238,21 +244,9 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 		MetricsHandler: metricsHandler,
 		Client:         client,
 		ClientOptions:  r.clientOptions,
-		Configuration: loadgen.RunConfiguration{
-			Iterations:                    r.iterations,
-			Duration:                      r.duration,
-			MaxConcurrent:                 r.maxConcurrent,
-			MaxIterationsPerSecond:        r.maxIterationsPerSecond,
-			MaxIterationAttempts:          r.maxIterationAttempts,
-			Timeout:                       r.timeout,
-			DoNotRegisterSearchAttributes: r.doNotRegisterSearchAttributes,
-			IgnoreAlreadyStarted:          r.ignoreAlreadyStarted,
-			ContinueOnIterationFailure:    r.continueOnIterationFailure,
-			Counter:                       r.counter,
-		},
-		Options:   resolvedOptions,
-		Namespace: r.clientOptions.Namespace,
-		RootPath:  repoDir,
+		Options:        resolvedOptions,
+		Namespace:      r.clientOptions.Namespace,
+		RootPath:       repoDir,
 		ExportOptions: loadgen.ExportOptions{
 			ExportHistoriesDir:    r.exportHistoriesDir,
 			ExportHistoriesFilter: r.exportHistoriesFilter,
@@ -271,6 +265,19 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 }
 
 func (r *scenarioRunner) runWithSnapshots(ctx context.Context, executor loadgen.Executor, info loadgen.ScenarioInfo) error {
+	info.Configuration = loadgen.RunConfiguration{
+		Iterations:                    r.iterations,
+		Duration:                      r.duration,
+		MaxConcurrent:                 r.maxConcurrent,
+		MaxIterationsPerSecond:        r.maxIterationsPerSecond,
+		MaxIterationAttempts:          r.maxIterationAttempts,
+		NamespaceNotActiveRetryWindow: r.namespaceNotActiveRetryWindow,
+		Timeout:                       r.timeout,
+		DoNotRegisterSearchAttributes: r.doNotRegisterSearchAttributes,
+		IgnoreAlreadyStarted:          r.ignoreAlreadyStarted,
+		ContinueOnIterationFailure:    r.continueOnIterationFailure,
+		Counter:                       r.counter,
+	}
 	if r.exportResultFile != "" {
 		r.state = scenarioState(executor)
 	}
