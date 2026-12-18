@@ -20,6 +20,7 @@ func init() {
 			o.String("seed", "", "Explicit seed for action generation.")
 			o.String("config", "", "Generator config override.")
 			o.Bool(loadgen.NexusActionsOption, true, "Generate Nexus actions (disable for workers without Nexus support).")
+			o.Bool(loadgen.ChildWorkflowMemoOption, true, "Generate child workflow memo (disable for workers without child memo support).")
 			o.String("output-file", defaultFuzzOutputFile,
 				"Path to write the generated actions to for replay. Empty writes nothing.")
 		},
@@ -35,6 +36,9 @@ func init() {
 					args := []string{"generate"}
 					if !info.OptionBool(loadgen.NexusActionsOption) {
 						args = append(args, "--disable-nexus")
+					}
+					if !info.OptionBool(loadgen.ChildWorkflowMemoOption) {
+						args = append(args, "--disable-child-memo")
 					}
 					if seed := info.OptionString("seed"); seed != "" {
 						args = append(args, "--explicit-seed", seed)

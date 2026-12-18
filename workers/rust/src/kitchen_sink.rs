@@ -1,14 +1,18 @@
 //! Deterministic Kitchen Sink interpreter: no OS time, RNG or threads in workflows.
-use crate::{proto as p, wire};
+use crate::{proto as p, wire, workflow_headers::Headers};
 use futures::{FutureExt, future::LocalBoxFuture};
+use serde::de::DeserializeOwned;
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     task::Poll,
     time::Duration,
 };
 use temporalio_common::{
-    ActivityCloseTimeouts, UntypedActivity, UntypedWorkflow, data_converters::RawValue,
+    ActivityCloseTimeouts, UntypedActivity, UntypedWorkflow,
+    data_converters::RawValue,
     error::ApplicationFailure,
+    protos::temporal::api::common::v1::Payload,
+    search_attributes::{SearchAttributeKey, SearchAttributeUpdate, SearchAttributeValue},
 };
 use temporalio_macros::{workflow, workflow_methods};
 use temporalio_sdk::{
@@ -335,9 +339,10 @@ fn action(
                         );
                     }
                 });
-                wire::unsupported(!can.headers.is_empty(), "headers")?;
                 return ctx
-                    .continue_as_new(RawValue::new(can.arguments), options)
+                    .with_context_value_sync::<Headers, _>(can.headers, || {
+                        ctx.continue_as_new(RawValue::new(can.arguments), options)
+                    })
                     .map(|never| match never {});
             }
             Variant::SetPatchMarker(patch) => {
@@ -364,14 +369,17 @@ fn action(
             Variant::SendSignal(signal) => {
                 let token = ctx.cancellation_token().child_token();
                 let target = ctx.external_workflow(signal.workflow_id, nonempty(signal.run_id));
-                wire::unsupported(!signal.headers.is_empty(), "headers")?;
-                let completion = target.signal(
-                    temporalio_client::UntypedSignal::<UntypedWorkflow>::new(signal.signal_name),
-                    RawValue::new(signal.arg.into_iter().collect()),
-                    temporalio_sdk::SignalWorkflowOptions::builder()
-                        .cancellation_token(token.clone())
-                        .build(),
-                );
+                let completion = ctx.with_context_value_sync::<Headers, _>(signal.headers, || {
+                    target.signal(
+                        temporalio_client::UntypedSignal::<UntypedWorkflow>::new(
+                            signal.signal_name,
+                        ),
+                        RawValue::new(signal.arg.into_iter().collect()),
+                        temporalio_sdk::SignalWorkflowOptions::builder()
+                            .cancellation_token(token.clone())
+                            .build(),
+                    )
+                });
                 await_choice_with_started(
                     ctx,
                     signal.awaitable_choice,
@@ -388,8 +396,8 @@ fn action(
                     ctx.state_mut(|s| s.pending.push(completion));
                 }
             }
-            Variant::UpsertSearchAttributes(_) => {
-                wire::unsupported(true, "UpsertSearchAttributes")?;
+            Variant::UpsertSearchAttributes(upsert) => {
+                upsert_search_attributes(&ctx, upsert.search_attributes)?;
             }
             Variant::UpsertMemo(upsert) => {
                 let fields = upsert.upserted_memo.unwrap_or_default().fields;
@@ -413,6 +421,49 @@ fn action(
         Ok(None)
     }
     .boxed_local()
+}
+
+fn upsert_search_attributes(
+    ctx: &WorkflowContext<KitchenSink>,
+    fields: BTreeMap<String, Payload>,
+) -> Result<(), ApplicationFailure> {
+    fn update<T: SearchAttributeValue + DeserializeOwned>(
+        key: SearchAttributeKey<T>,
+        payload: Payload,
+    ) -> Result<SearchAttributeUpdate, ApplicationFailure> {
+        if payload == Payload::default() {
+            return Ok(key.value_unset());
+        }
+        if payload.metadata.get("encoding").map(Vec::as_slice) != Some(b"json/plain") {
+            return Err(wire::invalid(format!("{} requires json/plain", key.name())));
+        }
+        let value = serde_json::from_slice::<Option<T>>(&payload.data)
+            .map_err(|err| wire::invalid(format!("invalid {}: {err}", key.name())))?;
+        match value {
+            Some(value) => key
+                .try_value_set(value)
+                .map_err(|err| wire::invalid(format!("invalid {}: {err}", key.name()))),
+            None => Ok(key.value_unset()),
+        }
+    }
+
+    let mut updates = Vec::with_capacity(fields.len());
+    for (name, payload) in fields {
+        // SDK 1.1 requires static typed keys; use the scenario's registered attributes.
+        updates.push(match name.as_str() {
+            "KS_Keyword" => update(SearchAttributeKey::keyword("KS_Keyword"), payload)?,
+            "KS_Int" => update(SearchAttributeKey::int("KS_Int"), payload)?,
+            "OmesExecutionID" => update(SearchAttributeKey::keyword("OmesExecutionID"), payload)?,
+            _ => {
+                wire::unsupported(true, &format!("upserting search attribute {name}"))?;
+                continue;
+            }
+        });
+    }
+    if !updates.is_empty() {
+        ctx.upsert_search_attributes(updates);
+    }
+    Ok(())
 }
 
 pub fn duration(
@@ -581,7 +632,6 @@ async fn execute_activity(
     activity: p::ExecuteActivityAction,
 ) -> WorkflowResult<()> {
     use p::execute_activity_action::Locality;
-    wire::unsupported(!activity.headers.is_empty(), "headers")?;
     let (definition, args) = activity_input(&activity)?;
     let token = ctx.cancellation_token().child_token();
     let schedule = duration(activity.schedule_to_close_timeout)?;
@@ -608,7 +658,9 @@ async fn execute_activity(
         let activity_ctx = ctx.clone();
         async move {
             activity_ctx
-                .execute_local_activity(definition, args, options)
+                .with_context_value_sync::<Headers, _>(activity.headers, || {
+                    activity_ctx.execute_local_activity(definition, args, options)
+                })
                 .await
                 .map(|_| ())
                 .map_err(Into::into)
@@ -648,7 +700,9 @@ async fn execute_activity(
         let activity_ctx = ctx.clone();
         async move {
             activity_ctx
-                .execute_activity(definition, args, options)
+                .with_context_value_sync::<Headers, _>(activity.headers, || {
+                    activity_ctx.execute_activity(definition, args, options)
+                })
                 .await
                 .map(|_| ())
                 .map_err(Into::into)
@@ -668,7 +722,6 @@ async fn execute_child(
     )?;
     wire::unsupported(!child.memo.is_empty(), "child memo")?;
     wire::unsupported(child.versioning_intent != 0, "child versioning intent")?;
-    wire::unsupported(!child.headers.is_empty(), "headers")?;
     let token = ctx.cancellation_token().child_token();
     let mut options = ChildWorkflowOptions::builder()
         .maybe_workflow_id(nonempty(child.workflow_id))
@@ -712,11 +765,13 @@ async fn execute_child(
         _ => return Err(wire::invalid("unknown child workflow ID reuse policy").into()),
     };
     let workflow_type = nonempty(child.workflow_type).unwrap_or_else(|| "kitchenSink".into());
-    let future = ctx.start_child_workflow(
-        UntypedWorkflow::new(workflow_type),
-        RawValue::new(child.input),
-        options,
-    );
+    let future = ctx.with_context_value_sync::<Headers, _>(child.headers, || {
+        ctx.start_child_workflow(
+            UntypedWorkflow::new(workflow_type),
+            RawValue::new(child.input),
+            options,
+        )
+    });
     use p::awaitable_choice::Condition;
     let choice = child.awaitable_choice.and_then(|c| c.condition);
     if matches!(choice, Some(Condition::CancelBeforeStarted(_))) {

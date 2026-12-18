@@ -28,6 +28,15 @@ func newRunner(scenario string) *scenarioRunner {
 	}
 }
 
+func TestRustFuzzerOptions(t *testing.T) {
+	require.Equal(t, []string{"child-workflow-memo=false", "nexus-actions=false"},
+		rustFuzzerOptions(nil))
+	require.Equal(t, []string{"child-workflow-memo=true", "nexus-actions=true"},
+		rustFuzzerOptions([]string{"child-workflow-memo=true", "nexus-actions=true"}))
+	require.Equal(t, []string{"nexus-endpoint=my-endpoint", "child-workflow-memo=false"},
+		rustFuzzerOptions([]string{"nexus-endpoint=my-endpoint"}))
+}
+
 // Bad input must be reported as a usage error rather than as a failure during a
 // run: that is what keeps a stack trace off the screen for a typo.
 func TestValidateInputClassifiesBadInputAsUsageErrors(t *testing.T) {
