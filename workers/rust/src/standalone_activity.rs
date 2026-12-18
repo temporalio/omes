@@ -5,7 +5,10 @@ use crate::{kitchen_sink, proto as p, wire};
 use temporalio_client::{
     ActivityHandle, ActivityStartOptions, Client, errors::ActivityResultError,
 };
-use temporalio_common::{ActivityCloseTimeouts, UntypedActivity, error::ApplicationFailure};
+use temporalio_common::{
+    ActivityCloseTimeouts, UntypedActivity, error::ApplicationFailure,
+    protos::temporal::api::common::v1::Header,
+};
 use temporalio_sdk::activities::ActivityError;
 use uuid::Uuid;
 
@@ -48,7 +51,6 @@ pub(crate) fn options(
         )?,
         None => {}
     }
-    wire::unsupported(!activity.headers.is_empty(), "headers")?;
     wire::unsupported(
         !matches!(
             activity.awaitable_choice.and_then(|c| c.condition),
@@ -81,6 +83,9 @@ pub(crate) fn options(
         .maybe_schedule_to_start_timeout(timeout(activity.schedule_to_start_timeout)?)
         .maybe_heartbeat_timeout(timeout(activity.heartbeat_timeout)?)
         .maybe_retry_policy(activity.retry_policy.clone())
+        .maybe_header((!activity.headers.is_empty()).then(|| Header {
+            fields: activity.headers.clone().into_iter().collect(),
+        }))
         .priority(kitchen_sink::activity_priority(activity))
         .build())
 }
