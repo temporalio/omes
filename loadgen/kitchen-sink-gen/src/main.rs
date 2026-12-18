@@ -1127,6 +1127,14 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
             &activity_type,
             execute_activity_action::ActivityType::Heartbeat(_)
         );
+        // A client action can query or update the workflow that is running this
+        // activity. As a local activity it can hold that workflow task open.
+        let locality =
+            if is_client && matches!(&locality, execute_activity_action::Locality::IsLocal(_)) {
+                execute_activity_action::Locality::Remote(RemoteActivityOptions::default())
+            } else {
+                locality
+            };
         let is_remote =
             is_retry_test || matches!(&locality, execute_activity_action::Locality::Remote(_));
         let priority = if is_remote && u.ratio(1, 10)? {
