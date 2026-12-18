@@ -37,6 +37,9 @@ from protos.kitchen_sink_pb2 import (
     WorkflowState,
 )
 
+with workflow.unsafe.imports_passed_through():
+    from workflow_commands import workflow_command_options
+
 KITCHEN_SINK_SERVICE_NAME = "kitchen-sink"
 
 
@@ -173,25 +176,22 @@ class KitchenSinkWorkflow:
             raise exceptions.ApplicationError(action.return_error.failure.message)
         elif action.HasField("continue_as_new"):
             new = action.continue_as_new
-            if new.headers:
-                raise exceptions.ApplicationError(
-                    "continue-as-new headers are unsupported"
-                )
             args = [RawValue(i) for i in new.arguments]
             await workflow.wait_condition(lambda: workflow.all_handlers_finished())
-            workflow.continue_as_new(  # type: ignore[misc]
-                args=args,
-                workflow=new.workflow_type or "kitchenSink",
-                task_queue=new.task_queue or None,
-                run_timeout=duration_or_none(new, "workflow_run_timeout"),
-                task_timeout=duration_or_none(new, "workflow_task_timeout"),
-                retry_policy=retry_policy_or_none(new),
-                memo={k: RawValue(v) for k, v in new.memo.items()} or None,
-                search_attributes=decode_search_attributes(new.search_attributes),
-                versioning_intent=workflow.VersioningIntent(new.versioning_intent)
-                if new.versioning_intent
-                else None,
-            )
+            with workflow_command_options(new.headers):
+                workflow.continue_as_new(  # type: ignore[misc]
+                    args=args,
+                    workflow=new.workflow_type or "kitchenSink",
+                    task_queue=new.task_queue or None,
+                    run_timeout=duration_or_none(new, "workflow_run_timeout"),
+                    task_timeout=duration_or_none(new, "workflow_task_timeout"),
+                    retry_policy=retry_policy_or_none(new),
+                    memo={k: RawValue(v) for k, v in new.memo.items()} or None,
+                    search_attributes=decode_search_attributes(new.search_attributes),
+                    versioning_intent=workflow.VersioningIntent(new.versioning_intent)
+                    if new.versioning_intent
+                    else None,
+                )
         elif action.HasField("timer"):
             await handle_awaitable_choice(
                 asyncio.sleep(action.timer.milliseconds / 1000),
@@ -206,47 +206,55 @@ class KitchenSinkWorkflow:
             )
         elif action.HasField("exec_child_workflow"):
             child_action = action.exec_child_workflow
-            if child_action.namespace or child_action.headers:
+            if child_action.namespace:
                 raise exceptions.ApplicationError(
-                    "child workflow namespace and headers are unsupported"
+                    "the Python SDK only supports starting child workflows in the parent namespace"
                 )
             child = child_action.workflow_type or "kitchenSink"
             args = [RawValue(i) for i in child_action.input]
-            await handle_awaitable_choice(
-                workflow.start_child_workflow(
-                    child,
-                    id=child_action.workflow_id or None,
-                    args=args,
-                    result_type=RawValue,
-                    task_queue=child_action.task_queue or None,
-                    execution_timeout=duration_or_none(
-                        child_action, "workflow_execution_timeout"
-                    ),
-                    run_timeout=duration_or_none(child_action, "workflow_run_timeout"),
-                    task_timeout=duration_or_none(
-                        child_action, "workflow_task_timeout"
-                    ),
-                    parent_close_policy=workflow.ParentClosePolicy(
-                        child_action.parent_close_policy
-                    ),
-                    cancellation_type=workflow.ChildWorkflowCancellationType(
-                        child_action.cancellation_type
-                    ),
-                    id_reuse_policy=WorkflowIDReusePolicy(
-                        cast(int, child_action.workflow_id_reuse_policy) or 1
-                    ),
-                    retry_policy=retry_policy_or_none(child_action),
-                    cron_schedule=child_action.cron_schedule,
-                    memo={k: RawValue(v) for k, v in child_action.memo.items()} or None,
-                    search_attributes=decode_search_attributes(
-                        child_action.search_attributes
-                    ),
-                    versioning_intent=workflow.VersioningIntent(
-                        child_action.versioning_intent
+
+            async def start_child() -> ChildWorkflowHandle:
+                with workflow_command_options(child_action.headers):
+                    return await workflow.start_child_workflow(
+                        child,
+                        id=child_action.workflow_id or None,
+                        args=args,
+                        result_type=RawValue,
+                        task_queue=child_action.task_queue or None,
+                        execution_timeout=duration_or_none(
+                            child_action, "workflow_execution_timeout"
+                        ),
+                        run_timeout=duration_or_none(
+                            child_action, "workflow_run_timeout"
+                        ),
+                        task_timeout=duration_or_none(
+                            child_action, "workflow_task_timeout"
+                        ),
+                        parent_close_policy=workflow.ParentClosePolicy(
+                            child_action.parent_close_policy
+                        ),
+                        cancellation_type=workflow.ChildWorkflowCancellationType(
+                            child_action.cancellation_type
+                        ),
+                        id_reuse_policy=WorkflowIDReusePolicy(
+                            cast(int, child_action.workflow_id_reuse_policy) or 1
+                        ),
+                        retry_policy=retry_policy_or_none(child_action),
+                        cron_schedule=child_action.cron_schedule,
+                        memo={k: RawValue(v) for k, v in child_action.memo.items()}
+                        or None,
+                        search_attributes=decode_search_attributes(
+                            child_action.search_attributes
+                        ),
+                        versioning_intent=workflow.VersioningIntent(
+                            child_action.versioning_intent
+                        )
+                        if child_action.versioning_intent
+                        else None,
                     )
-                    if child_action.versioning_intent
-                    else None,
-                ),
+
+            await handle_awaitable_choice(
+                start_child(),
                 child_action.awaitable_choice,
                 after_started_fn=wait_task_complete,
                 after_completed_fn=wait_child_wf_complete,
@@ -325,11 +333,15 @@ def decode_search_attributes(fields: Any) -> Any:
 
 
 def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
+    with workflow_command_options(
+        execute_activity.headers,
+        disable_eager=execute_activity.remote.do_not_eagerly_execute,
+    ):
+        return _launch_activity(execute_activity)
+
+
+def _launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
     act_type, args = activity_name_and_args(execute_activity)
-    if execute_activity.headers:
-        raise exceptions.ApplicationError(
-            "activity headers are unsupported by the Python worker", non_retryable=True
-        )
 
     if execute_activity.HasField("is_local"):
         if execute_activity.HasField("priority") or execute_activity.fairness_key:
@@ -349,13 +361,8 @@ def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
                 execute_activity, "schedule_to_start_timeout"
             ),
             retry_policy=retry_policy_or_none(execute_activity),
-            # TODO: cancel type can be in local
         )
     else:
-        if execute_activity.remote.do_not_eagerly_execute:
-            raise exceptions.ApplicationError(
-                "do_not_eagerly_execute is unsupported", non_retryable=True
-            )
         priority = Priority(
             priority_key=execute_activity.priority.priority_key or None,
             fairness_key=execute_activity.fairness_key or None,
@@ -485,7 +492,8 @@ async def handle_send_signal(
         ext_handle = workflow.get_external_workflow_handle(
             action.workflow_id, run_id=action.run_id or None
         )
-        await ext_handle.signal(action.signal_name, arg=RawValue(action.arg))
+        with workflow_command_options(action.headers):
+            await ext_handle.signal(action.signal_name, arg=RawValue(action.arg))
 
     await handle_awaitable_choice(deliver(), action.awaitable_choice, pending=pending)
 
