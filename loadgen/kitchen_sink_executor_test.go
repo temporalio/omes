@@ -69,7 +69,7 @@ var (
 
 type testCase struct {
 	name                    string
-	onlySDK                 clioptions.Language
+	onlySDKs                []clioptions.Language
 	testInput               *TestInput
 	historyMatcher          HistoryMatcher
 	firstRunHistoryMatcher  HistoryMatcher
@@ -127,6 +127,10 @@ func TestKitchenSink(t *testing.T) {
 
 	// Default workflow execution timeout for tests
 	defaultWorkflowTimeout := 30 * time.Second
+	pythonCommandHeaders := map[string]*common.Payload{
+		"ks-test": {Metadata: map[string][]byte{"encoding": []byte("binary/plain")}, Data: []byte{0xff, 0x00}},
+	}
+	const pythonHeaderSpec = `"header":{"fields":{"ks-test":{"metadata":{"encoding":"YmluYXJ5L3BsYWlu"},"data":"/wA="}}}`
 
 	for _, tc := range []testCase{
 		{
@@ -185,6 +189,95 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
+			name:     "ExecActivity/HeadersAndDisableEager",
+			onlySDKs: []clioptions.Language{clioptions.LangPython},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+					StartToCloseTimeout: durationpb.New(5 * time.Second),
+					Headers:             pythonCommandHeaders,
+					Locality: &ExecuteActivityAction_Remote{
+						Remote: &RemoteActivityOptions{DoNotEagerlyExecute: true},
+					},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {` + pythonHeaderSpec + `}
+				ActivityTaskStarted
+				ActivityTaskCompleted`),
+		},
+		{
+			name:     "ExecActivity/FractionalTimeout",
+			onlySDKs: []clioptions.Language{clioptions.LangPython},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType: &ExecuteActivityAction_Timeout{
+						Timeout: &ExecuteActivityAction_TimeoutActivity{
+							FailAttempts:    1,
+							FailureDuration: durationpb.New(2900 * time.Millisecond),
+							SuccessDuration: durationpb.New(200 * time.Millisecond),
+						},
+					},
+					StartToCloseTimeout: durationpb.New(2400 * time.Millisecond),
+					RetryPolicy: &common.RetryPolicy{
+						InitialInterval: durationpb.New(100 * time.Millisecond),
+						MaximumAttempts: 2,
+					},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"timeout"}}
+				ActivityTaskStarted {"attempt":2}
+				ActivityTaskCompleted`),
+		},
+		{
+			name:     "ContinueAsNew/Headers",
+			onlySDKs: []clioptions.Language{clioptions.LangPython},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
+					Headers: pythonCommandHeaders,
+					Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{
+						InitialActions: ListActionSet(NewEmptyReturnResultAction()),
+					})},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionStarted {` + pythonHeaderSpec + `}
+				...
+				WorkflowExecutionCompleted`),
+		},
+		{
+			name:     "ChildWorkflowAndExternalSignal/Headers",
+			onlySDKs: []clioptions.Language{clioptions.LangPython},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					WorkflowId: "python-headers-target",
+					Headers:    pythonCommandHeaders,
+					Input: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
+						NewAwaitWorkflowStateAction("status", "done"),
+						NewEmptyReturnResultAction(),
+					)})},
+					AwaitableChoice: &AwaitableChoice{Condition: &AwaitableChoice_WaitStarted{WaitStarted: &emptypb.Empty{}}},
+				}}},
+				&Action{Variant: &Action_SendSignal{SendSignal: &SendSignalAction{
+					WorkflowId: "python-headers-target",
+					SignalName: "do_actions_signal",
+					Headers:    pythonCommandHeaders,
+					Arg: ConvertToPayload(&DoSignal_DoSignalActions{
+						Variant: &DoSignal_DoSignalActions_DoActions{
+							DoActions: SingleActionSet(NewSetWorkflowStateAction("status", "done")),
+						},
+					}),
+				}}},
+				&Action{Variant: &Action_AwaitPendingActions{AwaitPendingActions: &AwaitPendingActions{}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				StartChildWorkflowExecutionInitiated {` + pythonHeaderSpec + `}
+				...
+				SignalExternalWorkflowExecutionInitiated {` + pythonHeaderSpec + `}
+				ExternalWorkflowExecutionSignaled`),
+		},
+		{
 			name: "ExecActivity/GenericNoop",
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{
@@ -196,8 +289,8 @@ func TestKitchenSink(t *testing.T) {
 			historyMatcher: PartialHistoryMatcher(`MarkerRecorded`),
 		},
 		{
-			name:    "ExecActivity/PriorityAndFairness",
-			onlySDK: clioptions.LangDotNet,
+			name:     "ExecActivity/PriorityAndFairness",
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangPython},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
 					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
@@ -301,8 +394,8 @@ func TestKitchenSink(t *testing.T) {
 			`),
 		},
 		{
-			name:    "ExecChildWorkflow/GeneratedOptions",
-			onlySDK: clioptions.LangGo,
+			name:     "ExecChildWorkflow/GeneratedOptions",
+			onlySDKs: []clioptions.Language{clioptions.LangGo, clioptions.LangPython},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
 					WorkflowId:   "child-options",
@@ -577,8 +670,8 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
-			name:    "ExecActivity/Client/Concurrent/ExecutesActions",
-			onlySDK: clioptions.LangDotNet,
+			name:     "ExecActivity/Client/Concurrent/ExecutesActions",
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangPython},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				ClientActivity(&ClientSequence{ActionSets: []*ClientActionSet{{
 					Concurrent: true,
@@ -602,8 +695,8 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
-			name:    "ContinueAsNew/WaitForSignalHandler",
-			onlySDK: clioptions.LangDotNet,
+			name:     "ContinueAsNew/WaitForSignalHandler",
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangPython},
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{},
 				ClientSequence: &ClientSequence{ActionSets: []*ClientActionSet{
@@ -1683,7 +1776,7 @@ func TestKitchenSink(t *testing.T) {
 			}
 
 			for _, sdk := range enabledSDKs {
-				if tc.onlySDK != "" && sdk != tc.onlySDK {
+				if len(tc.onlySDKs) != 0 && !slices.Contains(tc.onlySDKs, sdk) {
 					continue
 				}
 				env := testEnvironments[sdk]
