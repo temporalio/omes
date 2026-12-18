@@ -62,7 +62,7 @@ var (
 
 type testCase struct {
 	name                    string
-	onlySDK                 clioptions.Language
+	onlySDKs                []clioptions.Language
 	testInput               *TestInput
 	historyMatcher          HistoryMatcher
 	firstRunHistoryMatcher  HistoryMatcher
@@ -194,8 +194,8 @@ func TestKitchenSink(t *testing.T) {
 			historyMatcher: PartialHistoryMatcher(`MarkerRecorded`),
 		},
 		{
-			name:    "ExecActivity/PriorityAndFairness",
-			onlySDK: clioptions.LangDotNet,
+			name:     "ExecActivity/PriorityAndFairness",
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangGo},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
 					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
@@ -342,8 +342,8 @@ func TestKitchenSink(t *testing.T) {
 			`),
 		},
 		{
-			name:    "ExecChildWorkflow/GeneratedOptions",
-			onlySDK: clioptions.LangGo,
+			name:     "ExecChildWorkflow/GeneratedOptions",
+			onlySDKs: []clioptions.Language{clioptions.LangGo},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
 					WorkflowId:   "child-options",
@@ -628,8 +628,8 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
-			name:    "ExecActivity/Client/Concurrent/ExecutesActions",
-			onlySDK: clioptions.LangDotNet,
+			name:     "ExecActivity/Client/Concurrent/ExecutesActions",
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				ClientActivity(&ClientSequence{ActionSets: []*ClientActionSet{{
 					Concurrent: true,
@@ -653,8 +653,8 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
-			name:    "ContinueAsNew/WaitForSignalHandler",
-			onlySDK: clioptions.LangDotNet,
+			name:     "ContinueAsNew/WaitForSignalHandler",
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet},
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{},
 				ClientSequence: &ClientSequence{ActionSets: []*ClientActionSet{
@@ -693,6 +693,56 @@ func TestKitchenSink(t *testing.T) {
 				TimerFired
 				...
 				WorkflowExecutionContinuedAsNew`),
+		},
+		{
+			name:     "ActionHeaders",
+			onlySDKs: []clioptions.Language{clioptions.LangGo},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+					StartToCloseTimeout: durationpb.New(5 * time.Second),
+					Headers:             map[string]*common.Payload{"activity": {Data: []byte("activity")}},
+				}}},
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					WorkflowId: "action-headers-child",
+					Input: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
+						NewAwaitWorkflowStateAction("finish", "yes"),
+					)})},
+					Headers: map[string]*common.Payload{"child": {Data: []byte("child")}},
+					AwaitableChoice: &AwaitableChoice{
+						Condition: &AwaitableChoice_WaitStarted{WaitStarted: &emptypb.Empty{}},
+					},
+				}}},
+				&Action{Variant: &Action_SendSignal{SendSignal: &SendSignalAction{
+					WorkflowId: "action-headers-child",
+					SignalName: "do_actions_signal",
+					Arg: ConvertToPayload(&DoSignal_DoSignalActions{
+						Variant: &DoSignal_DoSignalActions_DoActions{DoActions: SingleActionSet(
+							NewSetWorkflowStateAction("finish", "yes"),
+							NewEmptyReturnResultAction(),
+						)},
+					}),
+					Headers: map[string]*common.Payload{"signal": {Data: []byte("signal")}},
+				}}},
+				&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
+					Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
+						NewEmptyReturnResultAction(),
+					)})},
+					Headers: map[string]*common.Payload{"next-run": {Data: []byte("next-run")}},
+				}}},
+			)}},
+			firstRunHistoryMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"header":{"fields":{"activity":{"data":"YWN0aXZpdHk="}}}}
+				...
+				StartChildWorkflowExecutionInitiated {"header":{"fields":{"child":{"data":"Y2hpbGQ="}}}}
+				...
+				SignalExternalWorkflowExecutionInitiated {"header":{"fields":{"signal":{"data":"c2lnbmFs"}}}}
+				...
+				WorkflowExecutionContinuedAsNew {"header":{"fields":{"next-run":{"data":"bmV4dC1ydW4="}}}}`),
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionStarted {"header":{"fields":{"next-run":{"data":"bmV4dC1ydW4="}}}}
+				...
+				WorkflowExecutionCompleted`),
 		},
 		{
 			name: "ExecActivity/Client/Nested",
@@ -1768,7 +1818,7 @@ func TestKitchenSink(t *testing.T) {
 			}
 
 			for _, sdk := range enabledSDKs {
-				if tc.onlySDK != "" && sdk != tc.onlySDK {
+				if len(tc.onlySDKs) > 0 && !slices.Contains(tc.onlySDKs, sdk) {
 					continue
 				}
 				env := testEnvironments[sdk]

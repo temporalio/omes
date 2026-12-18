@@ -60,6 +60,7 @@ func buildWorker(client sdkclient.Client, context harness.WorkerContext) sdkwork
 func buildClient(config harness.ClientConfig) (sdkclient.Client, error) {
 	options := harness.BuildSDKClientOptions(config)
 	options.DataConverter = clioptions.OmesDataConverter()
+	options.ContextPropagators = append(options.ContextPropagators, kitchensink.HeaderPropagator{})
 	client, err := sdkclient.Dial(options)
 	if err != nil {
 		return nil, fmt.Errorf("failed to dial: %w", err)

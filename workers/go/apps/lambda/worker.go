@@ -103,6 +103,7 @@ func configureLambdaWorker(opts *lambdaworker.Options) error {
 		TLS: tlsConfig,
 	}
 	opts.ClientOptions.Credentials = credentials
+	opts.ClientOptions.ContextPropagators = append(opts.ClientOptions.ContextPropagators, kitchensink.HeaderPropagator{})
 	opts.WorkerOptions.DeploymentOptions.DefaultVersioningBehavior = workflow.VersioningBehaviorPinned
 
 	ebbFlowActivities := ebbandflow.Activities{}
