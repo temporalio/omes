@@ -12,6 +12,7 @@ import {
   defineSignal,
   defineUpdate,
   deprecatePatch,
+  getExternalWorkflowHandle,
   isCancellation,
   patched,
   scheduleActivity,
@@ -53,86 +54,20 @@ import ActivityCancellationType = temporal.omes.kitchen_sink.ActivityCancellatio
 import IWorkflowState = temporal.omes.kitchen_sink.IWorkflowState;
 import NexusOperationRequest = temporal.omes.kitchen_sink.NexusOperationRequest;
 import { kitchenSinkNexusService } from '../nexus-definition';
+import { withHeaders } from './headers';
+import {
+  describePayload,
+  normalizeHeaders,
+  payloadBytes,
+  payloadsMatch,
+  rawPayload,
+} from '../payloads';
 
 const reportStateQuery = defineQuery<IWorkflowState, [Payload]>('report_state');
 const actionsSignal = defineSignal<[DoSignalActions]>('do_actions_signal');
 const actionsUpdate = defineUpdate<RawValue | IWorkflowState, [DoActionsUpdate]>(
   'do_actions_update',
 );
-
-// Actions sent through Go client updates can arrive as JSON. JSON.stringify
-// turns Uint8Array into an object with numeric keys, which protobufjs does not
-// accept as bytes when building a Payload for a child or workflow result.
-function payloadBytes(value: unknown): Uint8Array {
-  if (value == null) return new Uint8Array();
-  if (value instanceof Uint8Array) return value;
-  if (Array.isArray(value)) return Uint8Array.from(value);
-  if (typeof value === 'object') {
-    const entries = Object.entries(value);
-    if (entries.every(([key, byte]) => /^\d+$/.test(key) && Number.isInteger(byte))) {
-      return Uint8Array.from(
-        entries.sort(([a], [b]) => Number(a) - Number(b)).map(([, byte]) => byte as number),
-      );
-    }
-  }
-  throw ApplicationFailure.nonRetryable('Invalid protobuf payload bytes');
-}
-
-function rawPayload(value: IPayload): RawValue {
-  const metadata: Record<string, Uint8Array> = {};
-  for (const [key, bytes] of Object.entries(value.metadata ?? {})) {
-    metadata[key] = payloadBytes(bytes);
-  }
-  return RawValue.fromPayload(Payload.create({ metadata, data: payloadBytes(value.data) }));
-}
-
-function payloadsMatch(expected: IPayload, actual: IPayload): boolean {
-  const messageType = 'temporal.omes.kitchen_sink.WorkflowState';
-  const decoder = new TextDecoder();
-  if (
-    decoder.decode(payloadBytes(expected.metadata?.messageType)) === messageType &&
-    decoder.decode(payloadBytes(actual.metadata?.messageType)) === messageType
-  ) {
-    const decodeState = (payload: IPayload): IWorkflowState => {
-      const encoding = decoder.decode(payloadBytes(payload.metadata?.encoding));
-      if (encoding === 'binary/protobuf') return WorkflowState.decode(payloadBytes(payload.data));
-      if (encoding === 'json/protobuf') {
-        return WorkflowState.fromObject(JSON.parse(decoder.decode(payloadBytes(payload.data))));
-      }
-      throw ApplicationFailure.nonRetryable(`Unsupported WorkflowState encoding ${encoding}`);
-    };
-    const expectedState = decodeState(expected).kvs ?? {};
-    const actualState = decodeState(actual).kvs ?? {};
-    const sortedEntries = (state: Record<string, string>) =>
-      Object.entries(state).sort(([a], [b]) => a.localeCompare(b));
-    return (
-      JSON.stringify(sortedEntries(expectedState)) === JSON.stringify(sortedEntries(actualState))
-    );
-  }
-  const expectedMetadata = expected.metadata ?? {};
-  const actualMetadata = actual.metadata ?? {};
-  const keys = Object.keys(expectedMetadata).sort();
-  if (JSON.stringify(keys) !== JSON.stringify(Object.keys(actualMetadata).sort())) return false;
-  for (const key of keys) {
-    if (
-      JSON.stringify(Array.from(payloadBytes(expectedMetadata[key]))) !==
-      JSON.stringify(Array.from(payloadBytes(actualMetadata[key])))
-    )
-      return false;
-  }
-  return (
-    JSON.stringify(Array.from(payloadBytes(expected.data))) ===
-    JSON.stringify(Array.from(payloadBytes(actual.data)))
-  );
-}
-
-function describePayload(payload: IPayload): string {
-  const encoding = new TextDecoder().decode(payloadBytes(payload.metadata?.encoding));
-  const data = payloadBytes(payload.data);
-  return encoding === 'json/plain'
-    ? new TextDecoder().decode(data)
-    : `${encoding} bytes [${Array.from(data).join(',')}]`;
-}
 
 export async function kitchenSink(input: WorkflowInput | undefined): Promise<RawValue | undefined> {
   let workflowState: IWorkflowState = WorkflowState.create();
@@ -144,7 +79,7 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
       : Array.from({ length: input?.expectedSignalCount ?? 0 }, (_, index) => index + 1),
   );
   const receivedSignalIds = new Set<number>(input?.receivedSignalIds ?? []);
-  const signalWaitTimeout = Math.max((workflowInfo().executionTimeoutMs ?? 70_000) - 10_000, 1000);
+  const signalWaitTimeout = Math.max((workflowInfo().executionTimeoutMs || 70_000) - 10_000, 1000);
   const signalDeadline = Date.now() + signalWaitTimeout;
 
   async function waitForExpectedSignals(): Promise<void> {
@@ -248,8 +183,11 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     } else if (action.returnError) {
       throw new ApplicationFailure(action.returnError.failure?.message);
     } else if (action.continueAsNew) {
+      const nextRun = action.continueAsNew;
       await condition(allHandlersFinished);
-      await continueAsNew(...(action.continueAsNew.arguments ?? []).map(rawPayload));
+      await withHeaders(normalizeHeaders(nextRun.headers), () =>
+        continueAsNew(...(nextRun.arguments ?? []).map(rawPayload)),
+      );
     } else if (action.timer) {
       const ms = numify(action.timer.milliseconds);
       const sleeper = () => sleep(ms);
@@ -263,16 +201,17 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     } else if (action.execChildWorkflow) {
       const execChild = action.execChildWorkflow;
       await handleAwaitableChoice(
-        () => {
-          return startChild(execChild.workflowType || 'kitchenSink', {
-            args: (execChild.input ?? []).map(rawPayload),
-            // Do not set workflowId field if not supplied
-            ...(execChild.workflowId && { workflowId: execChild.workflowId }),
-            typedSearchAttributes: decodeTypedSearchAttributes(
-              action?.execChildWorkflow?.searchAttributes,
-            ),
-          });
-        },
+        () =>
+          withHeaders(normalizeHeaders(execChild.headers), () =>
+            startChild(execChild.workflowType || 'kitchenSink', {
+              args: (execChild.input ?? []).map(rawPayload),
+              // Do not set workflowId field if not supplied
+              ...(execChild.workflowId && { workflowId: execChild.workflowId }),
+              typedSearchAttributes: decodeTypedSearchAttributes(
+                action?.execChildWorkflow?.searchAttributes,
+              ),
+            }),
+          ),
         action.execChildWorkflow.awaitableChoice,
         async (task) => {
           await task;
@@ -284,6 +223,22 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
           }
         },
       );
+    } else if (action.sendSignal) {
+      const signal = action.sendSignal;
+      const target = getExternalWorkflowHandle(signal.workflowId ?? '', signal.runId || undefined);
+      await handleAwaitableChoice(
+        () =>
+          withHeaders(normalizeHeaders(signal.headers), () =>
+            target.signal(signal.signalName ?? '', ...(signal.arg ? [rawPayload(signal.arg)] : [])),
+          ),
+        signal.awaitableChoice,
+        async (task) => {
+          await task;
+        },
+      );
+    } else if (action.cancelWorkflow) {
+      const cancel = action.cancelWorkflow;
+      await getExternalWorkflowHandle(cancel.workflowId ?? '', cancel.runId || undefined).cancel();
     } else if (action.setPatchMarker) {
       let wasPatched: boolean;
       if (action.setPatchMarker.deprecated) {
@@ -450,18 +405,26 @@ function launchActivity(execActivity: IExecuteActivityAction): Promise<unknown> 
     startToCloseTimeout: durationConvertMaybeUndefined(execActivity.startToCloseTimeout),
     scheduleToStartTimeout: durationConvertMaybeUndefined(execActivity.scheduleToStartTimeout),
     retry: retryPolicyFromProto(execActivity.retryPolicy),
-    priority: decodePriority(execActivity.priority),
   };
 
-  if (execActivity.isLocal) {
-    return scheduleLocalActivity(actType, args, actArgs);
-  } else {
-    const remoteArgs = actArgs as ActivityOptions;
-    remoteArgs.taskQueue = execActivity.taskQueue ?? undefined;
-    remoteArgs.cancellationType = convertCancelType(execActivity.remote?.cancellationType);
-    remoteArgs.heartbeatTimeout = durationConvert(execActivity.heartbeatTimeout);
-    return scheduleActivity(actType, args, remoteArgs);
-  }
+  return withHeaders(normalizeHeaders(execActivity.headers), () => {
+    if (execActivity.isLocal) {
+      return scheduleLocalActivity(actType, args, actArgs);
+    }
+    const priority = decodePriority(execActivity.priority);
+    return scheduleActivity(actType, args, {
+      ...actArgs,
+      taskQueue: execActivity.taskQueue || undefined,
+      cancellationType: convertCancelType(execActivity.remote?.cancellationType),
+      heartbeatTimeout: durationConvert(execActivity.heartbeatTimeout),
+      allowEagerDispatch: !execActivity.remote?.doNotEagerlyExecute,
+      priority: {
+        ...priority,
+        fairnessKey: execActivity.fairnessKey || priority.fairnessKey,
+        fairnessWeight: execActivity.fairnessWeight || priority.fairnessWeight,
+      },
+    });
+  });
 }
 
 function convertCancelType(
