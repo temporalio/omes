@@ -293,8 +293,8 @@ func (ws *KSWorkflowState) handleAction(
 		if len(can.Arguments) != 1 {
 			return nil, fmt.Errorf("continue-as-new requires exactly one input, got %d", len(can.Arguments))
 		}
-		if len(can.Headers) > 0 || can.GetVersioningIntent() != kitchensink.VersioningIntent_UNSPECIFIED {
-			return nil, fmt.Errorf("continue-as-new headers and versioning intent are not supported")
+		if can.GetVersioningIntent() != kitchensink.VersioningIntent_UNSPECIFIED {
+			return nil, fmt.Errorf("continue-as-new versioning intent is not supported")
 		}
 		if len(can.Memo) > 0 {
 			memo := make(map[string]any, len(can.Memo))
@@ -324,7 +324,7 @@ func (ws *KSWorkflowState) handleAction(
 			ctx = workflow.WithWorkflowTaskTimeout(ctx, can.WorkflowTaskTimeout.AsDuration())
 		}
 		workflowType := cmp.Or(can.WorkflowType, "kitchenSink")
-		return nil, workflow.NewContinueAsNewErrorWithOptions(ctx, workflow.ContinueAsNewErrorOptions{
+		return nil, workflow.NewContinueAsNewErrorWithOptions(withHeaders(ctx, can.Headers), workflow.ContinueAsNewErrorOptions{
 			RetryPolicy: kitchensink.ConvertFromPBRetryPolicy(can.RetryPolicy),
 		}, workflowType, converter.NewRawValue(can.Arguments[0]))
 	} else if timer := action.GetTimer(); timer != nil {
@@ -346,8 +346,8 @@ func (ws *KSWorkflowState) handleAction(
 		if len(child.Input) != 1 {
 			return nil, fmt.Errorf("child workflow requires exactly one input, got %d", len(child.Input))
 		}
-		if len(child.Headers) > 0 || child.GetVersioningIntent() != kitchensink.VersioningIntent_UNSPECIFIED {
-			return nil, fmt.Errorf("child workflow headers and versioning intent are not supported")
+		if child.GetVersioningIntent() != kitchensink.VersioningIntent_UNSPECIFIED {
+			return nil, fmt.Errorf("child workflow versioning intent is not supported")
 		}
 		memo := make(map[string]any, len(child.Memo))
 		for k, v := range child.Memo {
@@ -357,7 +357,7 @@ func (ws *KSWorkflowState) handleAction(
 		for k, v := range child.SearchAttributes {
 			searchAttributes[k] = converter.NewRawValue(v)
 		}
-		cCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
+		cCtx := workflow.WithChildOptions(withHeaders(ctx, child.Headers), workflow.ChildWorkflowOptions{
 			Namespace:                child.Namespace,
 			WorkflowID:               child.WorkflowId,
 			TaskQueue:                child.TaskQueue,
@@ -432,7 +432,17 @@ func launchActivity(ctx workflow.Context, ws *KSWorkflowState, act *kitchensink.
 	if err != nil {
 		return err
 	}
+	ctx = withHeaders(ctx, act.Headers)
+	prio := act.GetPriority()
+	priority := temporal.Priority{
+		PriorityKey:    int(prio.GetPriorityKey()),
+		FairnessKey:    cmp.Or(act.GetFairnessKey(), prio.GetFairnessKey()),
+		FairnessWeight: cmp.Or(act.GetFairnessWeight(), prio.GetFairnessWeight()),
+	}
 	if act.GetIsLocal() != nil {
+		if priority.FairnessKey != "" || priority.FairnessWeight != 0 {
+			return fmt.Errorf("local activity fairness is not supported: Go SDK workflow.LocalActivityOptions has no Priority field")
+		}
 		opts := workflow.LocalActivityOptions{
 			ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
 			StartToCloseTimeout:    act.StartToCloseTimeout.AsDuration(),
@@ -444,30 +454,14 @@ func launchActivity(ctx workflow.Context, ws *KSWorkflowState, act *kitchensink.
 			return workflow.ExecuteLocalActivity(ctx, actType, args...)
 		}, act.GetAwaitableChoice())
 	} else {
-		waitForCancel := false
-		if remote := act.GetRemote(); remote != nil {
-			if remote.GetCancellationType() == kitchensink.ActivityCancellationType_WAIT_CANCELLATION_COMPLETED {
-				waitForCancel = true
-			}
-		}
-
-		var priority temporal.Priority
-		if prio := act.GetPriority(); prio != nil {
-			priority.PriorityKey = int(prio.PriorityKey)
-		}
-		if fk := act.GetFairnessKey(); fk != "" {
-			return fmt.Errorf("fairness key is not supported yet")
-		}
-		if fw := act.GetFairnessWeight(); fw > 0 {
-			return fmt.Errorf("fairness weight is not supported yet")
-		}
-
+		remote := act.GetRemote()
 		opts := workflow.ActivityOptions{
 			TaskQueue:              act.TaskQueue,
 			ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
 			StartToCloseTimeout:    act.StartToCloseTimeout.AsDuration(),
 			ScheduleToStartTimeout: act.ScheduleToStartTimeout.AsDuration(),
-			WaitForCancellation:    waitForCancel,
+			WaitForCancellation:    remote.GetCancellationType() == kitchensink.ActivityCancellationType_WAIT_CANCELLATION_COMPLETED,
+			DisableEagerExecution:  remote.GetDoNotEagerlyExecute(),
 			HeartbeatTimeout:       act.HeartbeatTimeout.AsDuration(),
 			RetryPolicy:            kitchensink.ConvertFromPBRetryPolicy(act.GetRetryPolicy()),
 			Priority:               priority,
@@ -564,7 +558,7 @@ func handleNexusOperation(ctx workflow.Context, nexusOp *kitchensink.ExecuteNexu
 
 func handleSendSignal(ctx workflow.Context, ws *KSWorkflowState, action *kitchensink.SendSignalAction) error {
 	return withAwaitableChoiceCustom(ctx, ws, func(ctx workflow.Context) workflow.Future {
-		return workflow.SignalExternalWorkflow(ctx, action.WorkflowId, action.RunId, action.SignalName, action.Arg)
+		return workflow.SignalExternalWorkflow(withHeaders(ctx, action.Headers), action.WorkflowId, action.RunId, action.SignalName, action.Arg)
 	}, action.AwaitableChoice,
 		func(ctx workflow.Context, fut workflow.Future) error {
 			return fut.Get(ctx, nil)
