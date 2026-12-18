@@ -56,14 +56,12 @@ var (
 		clioptions.LangJava:       "dostandalonenexusoperation is not supported",
 		clioptions.LangRuby:       "dostandalonenexusoperation is not supported",
 		clioptions.LangTypeScript: "dostandalonenexusoperation is not supported",
-		clioptions.LangDotNet:     "dostandalonenexusoperation is not supported",
 	}
 
 	standaloneActivityOperatorCommandsUnsupportedSDKs = map[clioptions.Language]string{
 		clioptions.LangJava:       "dostandaloneactivityoperatorcommands is not supported",
 		clioptions.LangRuby:       "dostandaloneactivityoperatorcommands is not supported",
 		clioptions.LangTypeScript: "dostandaloneactivityoperatorcommands is not supported",
-		clioptions.LangDotNet:     "dostandaloneactivityoperatorcommands is not supported",
 	}
 )
 
@@ -745,8 +743,161 @@ func TestKitchenSink(t *testing.T) {
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangRuby:       "unrecognized action",
 				clioptions.LangTypeScript: "unrecognized action",
-				clioptions.LangDotNet:     "unrecognized action",
 			},
+		},
+		{
+			name:    "CancelWorkflow/ExternalChild",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						&Action{
+							Variant: &Action_ExecChildWorkflow{
+								ExecChildWorkflow: &ExecuteChildWorkflowAction{
+									WorkflowId:   "cancel-workflow-target",
+									WorkflowType: "kitchenSink",
+									Input: []*common.Payload{ConvertToPayload(&WorkflowInput{
+										InitialActions: ListActionSet(
+											NewTimerAction(30 * time.Second),
+										),
+									})},
+									AwaitableChoice: &AwaitableChoice{
+										Condition: &AwaitableChoice_Abandon{Abandon: &emptypb.Empty{}},
+									},
+								},
+							},
+						},
+						NewTimerAction(100*time.Millisecond),
+						&Action{
+							Variant: &Action_CancelWorkflow{
+								CancelWorkflow: &CancelWorkflowAction{
+									WorkflowId: "cancel-workflow-target",
+								},
+							},
+						},
+						NewTimerAction(100*time.Millisecond),
+					),
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				StartChildWorkflowExecutionInitiated {"workflowId":"cancel-workflow-target"}
+				ChildWorkflowExecutionStarted
+				...
+				RequestCancelExternalWorkflowExecutionInitiated {"workflowExecution":{"workflowId":"cancel-workflow-target"}}
+				ExternalWorkflowExecutionCancelRequested
+				...
+				ChildWorkflowExecutionCanceled`),
+		},
+		{
+			name:    "ExecActivity/DoNotEagerlyExecute",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						&Action{
+							Variant: &Action_ExecActivity{
+								ExecActivity: &ExecuteActivityAction{
+									ActivityType: &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+									Locality: &ExecuteActivityAction_Remote{
+										Remote: &RemoteActivityOptions{
+											DoNotEagerlyExecute: true,
+										},
+									},
+									StartToCloseTimeout: durationpb.New(5 * time.Second),
+								},
+							},
+						},
+					),
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"noop"}}
+				ActivityTaskStarted
+				ActivityTaskCompleted`),
+		},
+		{
+			name:    "Headers/ActivityChildSignalAndContinueAsNew",
+			onlySDK: clioptions.LangDotNet,
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						&Action{
+							Variant: &Action_ExecActivity{
+								ExecActivity: &ExecuteActivityAction{
+									ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+									StartToCloseTimeout: durationpb.New(5 * time.Second),
+									Headers: map[string]*common.Payload{
+										"h-act": ConvertToPayload("act-val"),
+									},
+								},
+							},
+						},
+						&Action{
+							Variant: &Action_ExecChildWorkflow{
+								ExecChildWorkflow: &ExecuteChildWorkflowAction{
+									WorkflowId:   "headers-child-target",
+									WorkflowType: "kitchenSink",
+									Headers: map[string]*common.Payload{
+										"h-child": ConvertToPayload("child-val"),
+									},
+									Input: []*common.Payload{ConvertToPayload(&WorkflowInput{
+										InitialActions: ListActionSet(
+											NewAwaitWorkflowStateAction("sig", "ok"),
+											NewEmptyReturnResultAction(),
+										),
+									})},
+									AwaitableChoice: &AwaitableChoice{
+										Condition: &AwaitableChoice_Abandon{Abandon: &emptypb.Empty{}},
+									},
+								},
+							},
+						},
+						NewTimerAction(50*time.Millisecond),
+						&Action{
+							Variant: &Action_SendSignal{
+								SendSignal: &SendSignalAction{
+									WorkflowId: "headers-child-target",
+									SignalName: "do_actions_signal",
+									Headers: map[string]*common.Payload{
+										"h-sig": ConvertToPayload("sig-val"),
+									},
+									Arg: ConvertToPayload(&DoSignal_DoSignalActions{
+										Variant: &DoSignal_DoSignalActions_DoActions{
+											DoActions: SingleActionSet(NewSetWorkflowStateAction("sig", "ok")),
+										},
+									}),
+								},
+							},
+						},
+						NewTimerAction(100*time.Millisecond),
+						&Action{
+							Variant: &Action_ContinueAsNew{
+								ContinueAsNew: &ContinueAsNewAction{
+									WorkflowType: "kitchenSink",
+									Headers: map[string]*common.Payload{
+										"h-can": ConvertToPayload("can-val"),
+									},
+									Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{
+										InitialActions: ListActionSet(NewEmptyReturnResultAction()),
+									})},
+								},
+							},
+						},
+					),
+				},
+			},
+			expectedWorkflowOutput: ConvertToPayload(nil),
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionStarted {"header":{"fields":{"h-can":{}}}}
+				WorkflowExecutionCompleted`),
+			firstRunHistoryMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"noop"},"header":{"fields":{"h-act":{}}}}
+				...
+				StartChildWorkflowExecutionInitiated {"workflowId":"headers-child-target","header":{"fields":{"h-child":{}}}}
+				...
+				SignalExternalWorkflowExecutionInitiated {"header":{"fields":{"h-sig":{}}}}
+				...
+				WorkflowExecutionContinuedAsNew {"header":{"fields":{"h-can":{}}}}`),
 		},
 		{
 			name: "ClientSequence/Signal/DoActions",
@@ -1649,6 +1800,41 @@ func TestKitchenSink(t *testing.T) {
 				NexusOperationStarted {"links":[{"workflowEvent":{"workflowId":"nexus-async-update-target","requestIdRef":{"eventType":"EVENT_TYPE_WORKFLOW_EXECUTION_UPDATE_ACCEPTED"}}}]}
 				NexusOperationCompleted`),
 			expectedUnsupportedErrs: nexusWorkflowActionUnsupportedSDKs,
+		},
+		{
+			name:                       "NexusOperation/Sync/UpdateWithStart",
+			onlySDK:                    clioptions.LangDotNet,
+			requiresNativeNexusHandler: true,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				NexusOperation(&ExecuteNexusOperation{
+					Input: &NexusOperationRequest{
+						Action: &NexusOperationRequest_WorkflowAction{WorkflowAction: &NexusWorkflowAction{
+							WorkflowId: "nexus-update-with-start-target",
+							StartOptions: &NexusWorkflowStartOptions{
+								WorkflowInput: &WorkflowInput{
+									InitialActions: ListActionSet(
+										NewAwaitWorkflowStateAction("status", "done"),
+										NewEmptyReturnResultAction(),
+									),
+								},
+							},
+							Action: &NexusWorkflowAction_Update{Update: &DoUpdate{
+								WithStart: true,
+								Variant: &DoUpdate_DoActions{DoActions: &DoActionsUpdate{
+									Variant: &DoActionsUpdate_DoActions{DoActions: SingleActionSet(
+										NewSetWorkflowStateAction("status", "done"),
+										NewReturnResultAction(ConvertToPayload("update-with-start-ok")),
+									)},
+								}},
+							}},
+						}},
+					},
+					ExpectedOutput: ConvertToPayload("update-with-start-ok"),
+				}),
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				NexusOperationScheduled {"operation":"execute"}
+				NexusOperationCompleted`),
 		},
 		{
 			name: "UnsupportedAction",

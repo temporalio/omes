@@ -103,10 +103,6 @@ public class KitchenSinkNexusService
 
             if (action.Update is { } update)
             {
-                if (update.WithStart)
-                {
-                    throw new HandlerException(HandlerErrorType.BadRequest, "Nexus update with start is unsupported");
-                }
                 string updateName;
                 object[] updateArgs;
                 if (update.DoActions is { } doActions)
@@ -122,6 +118,25 @@ public class KitchenSinkNexusService
                 else
                 {
                     throw new HandlerException(HandlerErrorType.BadRequest, "Nexus update requires a variant");
+                }
+                if (update.WithStart)
+                {
+                    var withStartOptions = new WorkflowOptions(id: workflowId, taskQueue: taskQueue)
+                    {
+                        IdConflictPolicy = start.WorkflowIdConflictPolicy == Temporalio.Api.Enums.V1.WorkflowIdConflictPolicy.Unspecified
+                            ? Temporalio.Api.Enums.V1.WorkflowIdConflictPolicy.UseExisting
+                            : start.WorkflowIdConflictPolicy,
+                    };
+                    var startOperation = WithStartWorkflowOperation.Create(
+                        "kitchenSink",
+                        new object[] { start.WorkflowInput ?? new WorkflowInput() },
+                        withStartOptions);
+                    var withStartUpdateOptions = string.IsNullOrEmpty(update.UpdateId)
+                        ? new WorkflowUpdateWithStartOptions(startOperation)
+                        : new WorkflowUpdateWithStartOptions(update.UpdateId, startOperation);
+                    var result = await client.TemporalClient.ExecuteUpdateWithStartWorkflowAsync<RawValue>(
+                        updateName, updateArgs, withStartUpdateOptions);
+                    return TemporalOperationResult<RawValue>.SyncResult(result);
                 }
                 var updateOptions = string.IsNullOrEmpty(update.UpdateId)
                     ? new WorkflowUpdateStartOptions(WorkflowUpdateStage.Accepted)
