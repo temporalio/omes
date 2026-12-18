@@ -69,6 +69,10 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 			r.scenarioOptions = options
 			srunner.scenarioOptions = options
 		}
+		if r.ScenarioID.Scenario == "fuzzer" {
+			r.scenarioOptions = rustFuzzerOptions(r.scenarioOptions)
+			srunner.scenarioOptions = r.scenarioOptions
+		}
 	}
 	if r.SdkOptions.Language == clioptions.LangRuby && r.ScenarioID.Scenario == "fuzzer" &&
 		!slices.ContainsFunc(r.scenarioOptions, func(option string) bool {
@@ -128,6 +132,23 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 		return fmt.Errorf("worker failed: %w", workerErr)
 	}
 	return nil
+}
+
+func rustFuzzerOptions(options []string) []string {
+	hasOption := func(name string) bool {
+		return slices.ContainsFunc(options, func(option string) bool {
+			key, _, _ := strings.Cut(option, "=")
+			return key == name
+		})
+	}
+	options = slices.Clone(options)
+	if !hasOption(loadgen.ChildWorkflowMemoOption) {
+		options = append(options, loadgen.ChildWorkflowMemoOption+"=false")
+	}
+	if !hasOption(loadgen.NexusActionsOption) && !hasOption(loadgen.NexusEndpointOption) {
+		options = append(options, loadgen.NexusActionsOption+"=false")
+	}
+	return options
 }
 
 // disableSelfTargetedNexus turns off Nexus load for a scenario whose default

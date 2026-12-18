@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use clap::ValueEnum;
 use std::time::Duration;
 use temporalio_client::Client;
-use temporalio_sdk::WorkerOptions;
+use temporalio_sdk::{WorkerOptions, workflow_interceptors::WorkflowInterceptorConstructor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum App {
@@ -37,6 +37,9 @@ impl App {
             Self::Worker => options
                 .register_activities(crate::activities::Activities)
                 .register_workflow::<crate::kitchen_sink::KitchenSink>()?
+                .workflow_interceptor(WorkflowInterceptorConstructor::new(|_| {
+                    crate::workflow_headers::PropagateHeaders
+                }))
                 .build(),
             Self::Helloworld => options
                 .register_workflow::<helloworld::HelloWorld>()?
