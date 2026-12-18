@@ -1,6 +1,7 @@
 package io.temporal.omes.harness;
 
 import io.temporal.client.WorkflowClient;
+import io.temporal.common.interceptors.WorkerInterceptor;
 import io.temporal.serviceclient.ServiceStubs;
 import io.temporal.worker.Worker;
 import io.temporal.worker.WorkerFactory;
@@ -41,7 +42,10 @@ public final class WorkerHarness {
   private WorkerHarness() {}
 
   static void runWorkerCli(
-      WorkerRegistrar workerRegistrar, HarnessClients.ClientFactory clientFactory, String... argv)
+      WorkerRegistrar workerRegistrar,
+      HarnessClients.ClientFactory clientFactory,
+      WorkerInterceptor[] workerInterceptors,
+      String... argv)
       throws Exception {
     Arguments args = parseArguments(argv);
     Logger logger = HarnessHelpers.configure(args.logLevel, args.logEncoding);
@@ -60,7 +64,8 @@ public final class WorkerHarness {
     WorkerFactory workerFactory =
         WorkerFactory.newInstance(
             client,
-            buildWorkerFactoryOptions(System.getenv(WorkerProfiles.WORKER_PROFILE_ENV_VAR)));
+            buildWorkerFactoryOptions(
+                System.getenv(WorkerProfiles.WORKER_PROFILE_ENV_VAR), workerInterceptors));
     AtomicBoolean shutdown = new AtomicBoolean(false);
     CountDownLatch stopSignal = new CountDownLatch(1);
     Thread shutdownHook =
@@ -177,9 +182,12 @@ public final class WorkerHarness {
     return workerOptions.build();
   }
 
-  static WorkerFactoryOptions buildWorkerFactoryOptions(String profileName) {
+  static WorkerFactoryOptions buildWorkerFactoryOptions(
+      String profileName, WorkerInterceptor... workerInterceptors) {
     WorkerFactoryOptions.Builder factoryOptions =
-        WorkerFactoryOptions.newBuilder().setMaxWorkflowThreadCount(1000);
+        WorkerFactoryOptions.newBuilder()
+            .setMaxWorkflowThreadCount(1000)
+            .setWorkerInterceptors(workerInterceptors);
     if (profileName != null && !profileName.isEmpty()) {
       Integer workflowCacheSize =
           WorkerProfiles.lookupWorkerProfile(profileName).workflowCacheSize();
