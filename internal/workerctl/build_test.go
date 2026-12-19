@@ -107,3 +107,28 @@ func TestUsePnpmInsteadOfCorepackIgnoresOtherCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestDotNetSDKRemovedStartContext(t *testing.T) {
+	writeHandler := func(t *testing.T, content string) string {
+		t.Helper()
+		dir := t.TempDir()
+		handlerDir := filepath.Join(dir, "src", "Temporalio", "Nexus")
+		if err := os.MkdirAll(handlerDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(handlerDir, "TemporalOperationHandler.cs"), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	if dotNetSDKRemovedStartContext(writeHandler(t, "public class TemporalOperationStartContext {}")) {
+		t.Error("expected false when TemporalOperationStartContext is declared")
+	}
+	if !dotNetSDKRemovedStartContext(writeHandler(t, "public class TemporalOperationHandler {}")) {
+		t.Error("expected true when TemporalOperationStartContext is removed")
+	}
+	if dotNetSDKRemovedStartContext(t.TempDir()) {
+		t.Error("expected false when TemporalOperationHandler.cs does not exist")
+	}
+}

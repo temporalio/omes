@@ -370,10 +370,10 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		endIndex := strings.Index(csproj[beginIndex:], packageRefStr) + beginIndex
 		csproj = csproj[:beginIndex] + depLine + csproj[endIndex+len(packageRefStr):]
 
-		// sdk-dotnet removed TemporalOperationStartContext on main after 1.23.0; detect its absence
-		// so source builds compile against both pinned releases and sdk-dotnet main.
-		startCtxPath := filepath.Join(version, "src/Temporalio/Nexus/TemporalOperationStartContext.cs")
-		if _, err := os.Stat(startCtxPath); os.IsNotExist(err) {
+		// sdk-dotnet removed TemporalOperationStartContext from TemporalOperationHandler.cs on main
+		// after 1.23.0; detect its absence so source builds compile against both pinned releases and
+		// sdk-dotnet main.
+		if dotNetSDKRemovedStartContext(version) {
 			csproj = strings.Replace(
 				csproj,
 				"</PropertyGroup>",
@@ -411,6 +411,15 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		return nil, fmt.Errorf("failed preparing: %w", err)
 	}
 	return prog, nil
+}
+
+func dotNetSDKRemovedStartContext(sdkDir string) bool {
+	handlerPath := filepath.Join(sdkDir, "src", "Temporalio", "Nexus", "TemporalOperationHandler.cs")
+	contents, err := os.ReadFile(handlerPath)
+	if err != nil {
+		return false
+	}
+	return !strings.Contains(string(contents), "TemporalOperationStartContext")
 }
 
 func (b *Builder) buildRuby(ctx context.Context, baseDir string) (sdkbuild.Program, error) {
