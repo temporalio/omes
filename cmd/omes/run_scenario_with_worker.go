@@ -75,7 +75,7 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 			key, _, _ := strings.Cut(option, "=")
 			return key == loadgen.NexusActionsOption
 		}) {
-		r.Logger.Info("Ruby Kitchen Sink does not support Nexus; defaulting --option nexus-actions=false")
+		r.Logger.Info("Ruby workers cannot handle Nexus operations; defaulting --option nexus-actions=false")
 		r.scenarioOptions = append(r.scenarioOptions, loadgen.NexusActionsOption+"=false")
 		srunner.scenarioOptions = r.scenarioOptions
 	}
