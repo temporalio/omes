@@ -12,6 +12,7 @@ import {
   TemporalOperationResult,
   type TemporalNexusClient,
 } from '@temporalio/nexus';
+import { getHandlerContext } from '@temporalio/nexus/lib/context';
 import { convertWorkflowEventLinkToNexusLink } from '@temporalio/nexus/lib/link-converter';
 import { temporal } from './protos/root';
 import { kitchenSinkNexusService } from './nexus-definition';
@@ -65,12 +66,15 @@ function resultAsRawValue(result: unknown): RawValue {
 }
 
 async function linkCompletedUpdate(
-  ctx: StartOperationContext,
+  ctx: StartOperationContext | undefined,
   client: TemporalNexusClient,
   workflowId: string,
   runId: string,
   updateId: string,
 ): Promise<void> {
+  if (!ctx) {
+    throw new HandlerError(HandlerErrorType.INTERNAL, 'Missing Nexus start operation context');
+  }
   const namespace = client.client.options.namespace;
   let nextPageToken: Uint8Array | undefined;
   for (let page = 0; page < 20; page++) {
@@ -132,11 +136,12 @@ function updateNameAndArgs(update: temporal.omes.kitchen_sink.IDoUpdate): [strin
 }
 
 async function workflowAction(
-  ctx: StartOperationContext,
+  ctx: StartOperationContext | undefined,
+  requestId: string,
   client: TemporalNexusClient,
   action: INexusWorkflowAction,
 ): Promise<TemporalOperationResult<RawValue>> {
-  const workflowId = action.workflowId || ctx.requestId;
+  const workflowId = action.workflowId || requestId;
   const start = action.startOptions;
   const taskQueue = start?.taskQueue || operationInfo().taskQueue;
   const workflowInput = WorkflowInput.create(start?.workflowInput ?? {});
@@ -254,13 +259,31 @@ async function workflowAction(
 
 export const kitchenSinkNexusHandler = serviceHandler(kitchenSinkNexusService, {
   execute: new TemporalOperationHandler<INexusOperationRequest, RawValue>({
-    start: async (ctx, client, input) => {
-      if (input.workflowAction) return await workflowAction(ctx, client, input.workflowAction);
+    start: async (
+      arg0: StartOperationContext | TemporalNexusClient,
+      arg1: TemporalNexusClient | INexusOperationRequest,
+      arg2?: INexusOperationRequest,
+    ): Promise<TemporalOperationResult<RawValue>> => {
+      // @temporalio/nexus <= 1.28 passes (ctx, client, input); newer versions pass (client, input)
+      // and store StartOperationContext on the handler context.
+      const hasExplicitCtx = arg2 !== undefined;
+      const ctx = hasExplicitCtx
+        ? (arg0 as StartOperationContext)
+        : (getHandlerContext() as { nexusStartOperationContext?: StartOperationContext })
+            .nexusStartOperationContext;
+      const client = (hasExplicitCtx ? arg1 : arg0) as TemporalNexusClient;
+      const input = (hasExplicitCtx ? arg2 : arg1) as INexusOperationRequest;
+      const requestId =
+        ctx?.requestId ?? (operationInfo() as { requestId?: string }).requestId ?? '';
+
+      if (input.workflowAction) {
+        return await workflowAction(ctx, requestId, client, input.workflowAction);
+      }
       if (input.startActivity) {
         const activity = input.startActivity;
         const [name, args] = activityNameAndArgs(activity);
         return (await client.startActivity(name, {
-          id: `nexus-standalone-activity-${ctx.requestId}`,
+          id: `nexus-standalone-activity-${requestId}`,
           taskQueue: activity.taskQueue || operationInfo().taskQueue,
           args,
           startToCloseTimeout:

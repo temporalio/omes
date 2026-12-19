@@ -370,6 +370,18 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		endIndex := strings.Index(csproj[beginIndex:], packageRefStr) + beginIndex
 		csproj = csproj[:beginIndex] + depLine + csproj[endIndex+len(packageRefStr):]
 
+		// sdk-dotnet removed TemporalOperationStartContext on main after 1.23.0; detect its absence
+		// so source builds compile against both pinned releases and sdk-dotnet main.
+		startCtxPath := filepath.Join(version, "src/Temporalio/Nexus/TemporalOperationStartContext.cs")
+		if _, err := os.Stat(startCtxPath); os.IsNotExist(err) {
+			csproj = strings.Replace(
+				csproj,
+				"</PropertyGroup>",
+				"        <DefineConstants>$(DefineConstants);TEMPORAL_NEXUS_NO_START_CONTEXT</DefineConstants>\n    </PropertyGroup>",
+				1,
+			)
+		}
+
 		// Write new csproj
 		if err := os.WriteFile(tempCsProjPath, []byte(csproj), 0644); err != nil {
 			return nil, fmt.Errorf("failed writing temp csproj: %w", err)
