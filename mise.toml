@@ -1,6 +1,6 @@
 [tools]
 buf = "1.72.0"
-dotnet = "8.0.100"
+dotnet = "10.0.400"
 go = "1.26.5"
 go-junit-report = "2.1.0"
 java = "temurin-11"
