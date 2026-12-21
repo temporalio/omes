@@ -72,7 +72,11 @@ async function linkCompletedUpdate(
   runId: string,
   updateId: string,
 ): Promise<void> {
-  if (!ctx) {
+  const startCtx =
+    ctx ??
+    (getHandlerContext() as { nexusStartOperationContext?: StartOperationContext })
+      .nexusStartOperationContext;
+  if (!startCtx) {
     throw new HandlerError(HandlerErrorType.INTERNAL, 'Missing Nexus start operation context');
   }
   const namespace = client.client.options.namespace;
@@ -86,7 +90,7 @@ async function linkCompletedUpdate(
     });
     for (const event of response.history?.events ?? []) {
       if (event.workflowExecutionUpdateAcceptedEventAttributes?.protocolInstanceId === updateId) {
-        ctx.outboundLinks.push(
+        startCtx.outboundLinks.push(
           convertWorkflowEventLinkToNexusLink({
             namespace,
             workflowId,
@@ -257,6 +261,12 @@ async function workflowAction(
   throw new HandlerError(HandlerErrorType.BAD_REQUEST, 'Nexus workflow action has no variant');
 }
 
+function isStartOperationContext(
+  value: StartOperationContext | TemporalNexusClient,
+): value is StartOperationContext {
+  return 'requestId' in value && 'outboundLinks' in value;
+}
+
 export const kitchenSinkNexusHandler = serviceHandler(kitchenSinkNexusService, {
   execute: new TemporalOperationHandler<INexusOperationRequest, RawValue>({
     start: async (
@@ -265,16 +275,21 @@ export const kitchenSinkNexusHandler = serviceHandler(kitchenSinkNexusService, {
       arg2?: INexusOperationRequest,
     ): Promise<TemporalOperationResult<RawValue>> => {
       // @temporalio/nexus <= 1.28 passes (ctx, client, input); newer versions pass (client, input)
-      // and store StartOperationContext on the handler context.
-      const hasExplicitCtx = arg2 !== undefined;
-      const ctx = hasExplicitCtx
-        ? (arg0 as StartOperationContext)
-        : (getHandlerContext() as { nexusStartOperationContext?: StartOperationContext })
-            .nexusStartOperationContext;
-      const client = (hasExplicitCtx ? arg1 : arg0) as TemporalNexusClient;
-      const input = (hasExplicitCtx ? arg2 : arg1) as INexusOperationRequest;
-      const requestId =
-        ctx?.requestId ?? (operationInfo() as { requestId?: string }).requestId ?? '';
+      // and expose requestId via operationInfo() while storing StartOperationContext on the handler context.
+      let ctx: StartOperationContext | undefined;
+      let client: TemporalNexusClient;
+      let input: INexusOperationRequest;
+      let requestId: string;
+      if (isStartOperationContext(arg0)) {
+        ctx = arg0;
+        client = arg1 as TemporalNexusClient;
+        input = arg2 as INexusOperationRequest;
+        requestId = ctx.requestId;
+      } else {
+        client = arg0;
+        input = arg1 as INexusOperationRequest;
+        requestId = (operationInfo() as { requestId?: string }).requestId ?? '';
+      }
 
       if (input.workflowAction) {
         return await workflowAction(ctx, requestId, client, input.workflowAction);

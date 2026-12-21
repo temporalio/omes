@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/temporalio/features/sdkbuild"
 	"github.com/temporalio/omes/clioptions"
 	"go.uber.org/zap"
+	"golang.org/x/mod/semver"
 )
 
 type Builder struct {
@@ -370,23 +372,22 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		endIndex := strings.Index(csproj[beginIndex:], packageRefStr) + beginIndex
 		csproj = csproj[:beginIndex] + depLine + csproj[endIndex+len(packageRefStr):]
 
-		// sdk-dotnet removed TemporalOperationStartContext from TemporalOperationHandler.cs on main
-		// after 1.23.0; detect its absence so source builds compile against both pinned releases and
-		// sdk-dotnet main.
-		if dotNetSDKRemovedStartContext(version) {
-			csproj = strings.Replace(
-				csproj,
-				"</PropertyGroup>",
-				"        <DefineConstants>$(DefineConstants);TEMPORAL_NEXUS_NO_START_CONTEXT</DefineConstants>\n    </PropertyGroup>",
-				1,
-			)
-		}
-
 		// Write new csproj
 		if err := os.WriteFile(tempCsProjPath, []byte(csproj), 0644); err != nil {
 			return nil, fmt.Errorf("failed writing temp csproj: %w", err)
 		}
 		omesProjPath = "../Temporalio.Omes.temp.csproj"
+	}
+
+	// sdk-dotnet removed TemporalOperationStartContext after 1.23.0; pass the MSBuild property so
+	// both pinned releases (<= 1.23.x) and newer source/package builds (>= 1.24.0 / main) compile.
+	removedStartContext, err := dotNetSDKRemovedStartContext(version)
+	if err != nil {
+		return nil, err
+	}
+	projectRefAttrs := `Include="` + omesProjPath + `"`
+	if removedStartContext {
+		projectRefAttrs += ` AdditionalProperties="TemporalNexusNoStartContext=true"`
 	}
 
 	prog, err := sdkbuild.BuildDotNetProgram(ctx, sdkbuild.BuildDotNetProgramOptions{
@@ -401,7 +402,7 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 				<TargetFramework>net8.0</TargetFramework>
 			</PropertyGroup>
 			<ItemGroup>
-				<ProjectReference Include="` + omesProjPath + `" />
+				<ProjectReference ` + projectRefAttrs + ` />
 			</ItemGroup>
 		</Project>`,
 		Stdout: b.stdout,
@@ -413,13 +414,48 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 	return prog, nil
 }
 
-func dotNetSDKRemovedStartContext(sdkDir string) bool {
-	handlerPath := filepath.Join(sdkDir, "src", "Temporalio", "Nexus", "TemporalOperationHandler.cs")
-	contents, err := os.ReadFile(handlerPath)
-	if err != nil {
-		return false
+func dotNetSDKRemovedStartContext(version string) (bool, error) {
+	if strings.ContainsAny(version, `/\`) {
+		srcDir := filepath.Join(version, "src", "Temporalio")
+		found := false
+		err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				switch d.Name() {
+				case "bin", "obj", "target":
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if filepath.Ext(path) != ".cs" {
+				return nil
+			}
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(contents), "class TemporalOperationStartContext") {
+				found = true
+				return filepath.SkipAll
+			}
+			return nil
+		})
+		if err != nil {
+			return false, fmt.Errorf("failed scanning .NET SDK sources in %s: %w", srcDir, err)
+		}
+		return !found, nil
 	}
-	return !strings.Contains(string(contents), "TemporalOperationStartContext")
+
+	v := version
+	if !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
+	if !semver.IsValid(v) {
+		return false, nil
+	}
+	return semver.Compare(semver.MajorMinor(v), "v1.24") >= 0, nil
 }
 
 func (b *Builder) buildRuby(ctx context.Context, baseDir string) (sdkbuild.Program, error) {

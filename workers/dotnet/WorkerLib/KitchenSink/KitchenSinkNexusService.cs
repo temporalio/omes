@@ -26,7 +26,8 @@ public class KitchenSinkNexusService
         NexusOperationRequest input)
     {
 #if TEMPORAL_NEXUS_NO_START_CONTEXT
-        var requestId = NexusOperationExecutionContext.Current.Info.RequestId ?? string.Empty;
+        var requestId = NexusOperationExecutionContext.Current.Info.RequestId
+            ?? throw new InvalidOperationException("Missing Nexus start operation request ID");
 #else
         var requestId = context.RequestId;
 #endif
