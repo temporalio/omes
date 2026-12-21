@@ -227,10 +227,11 @@ public class KitchenSinkWorkflow
         }
         else if (action.ContinueAsNew is { } can)
         {
-            if (can.VersioningIntent != Temporal.Omes.KitchenSink.VersioningIntent.Unspecified)
+            if (can.Headers.Count > 0 ||
+                can.VersioningIntent != Temporal.Omes.KitchenSink.VersioningIntent.Unspecified)
             {
                 throw new ApplicationFailureException(
-                    "Continue-as-new versioning intent is not supported",
+                    "Continue-as-new headers or versioning intent are not supported",
                     "UnsupportedOperation", nonRetryable: true);
             }
             var args = can.Arguments.Select(p => new RawValue(p)).ToArray();
@@ -247,12 +248,9 @@ public class KitchenSinkWorkflow
                     ? null : SearchAttributeCollection.FromProto(
                         new SearchAttributes { IndexedFields = { can.SearchAttributes } }),
             };
-            using (KitchenSinkHeaderInterceptor.PushHeaders(can.Headers))
-            {
-                throw Workflow.CreateContinueAsNewException(
-                    string.IsNullOrEmpty(can.WorkflowType) ? "kitchenSink" : can.WorkflowType,
-                    args, options);
-            }
+            throw Workflow.CreateContinueAsNewException(
+                string.IsNullOrEmpty(can.WorkflowType) ? "kitchenSink" : can.WorkflowType,
+                args, options);
         }
         else if (action.Timer is { } timer)
         {
@@ -271,7 +269,8 @@ public class KitchenSinkWorkflow
         }
         else if (action.ExecChildWorkflow is { } execChild)
         {
-            if (execChild.VersioningIntent != Temporal.Omes.KitchenSink.VersioningIntent.Unspecified ||
+            if (execChild.Headers.Count > 0 ||
+                execChild.VersioningIntent != Temporal.Omes.KitchenSink.VersioningIntent.Unspecified ||
                 !string.IsNullOrEmpty(execChild.Namespace) ||
                 !string.IsNullOrEmpty(execChild.CronSchedule) ||
                 (int)execChild.ParentClosePolicy != 0 ||
@@ -301,11 +300,7 @@ public class KitchenSinkWorkflow
                     ? SearchAttributeCollection.Empty
                     : SearchAttributeCollection.FromProto(new SearchAttributes { IndexedFields = { execChild.SearchAttributes } }),
             };
-            Task<ChildWorkflowHandle> childTask;
-            using (KitchenSinkHeaderInterceptor.PushHeaders(execChild.Headers))
-            {
-                childTask = Workflow.StartChildWorkflowAsync(childType, args, options);
-            }
+            var childTask = Workflow.StartChildWorkflowAsync(childType, args, options);
             await HandleAwaitableChoiceAsync(childTask, tokenSrc, execChild.AwaitableChoice,
                 afterStartedFn: async t => await t,
                 afterCompletedFn: async t =>
@@ -443,6 +438,12 @@ public class KitchenSinkWorkflow
         }
         else if (action.SendSignal is { } sendSignal)
         {
+            if (sendSignal.Headers.Count > 0)
+            {
+                throw new ApplicationFailureException(
+                    "External signal headers are not supported",
+                    "UnsupportedOperation", nonRetryable: true);
+            }
             var handle = Workflow.GetExternalWorkflowHandle(
                 sendSignal.WorkflowId,
                 string.IsNullOrEmpty(sendSignal.RunId) ? null : sendSignal.RunId);
@@ -453,11 +454,7 @@ public class KitchenSinkWorkflow
             {
                 CancellationToken = tokenSrc.Token,
             };
-            Task signalTask;
-            using (KitchenSinkHeaderInterceptor.PushHeaders(sendSignal.Headers))
-            {
-                signalTask = handle.SignalAsync(sendSignal.SignalName, args, options);
-            }
+            var signalTask = handle.SignalAsync(sendSignal.SignalName, args, options);
             await HandleAwaitableChoiceAsync(
                 ToBool(signalTask),
                 tokenSrc,
@@ -566,8 +563,6 @@ public class KitchenSinkWorkflow
     private Task LaunchActivity(ExecuteActivityAction eaa, CancellationTokenSource tokenSrc)
     {
         var (actType, args) = ActivityDispatch.NameAndArgs(eaa);
-
-        using var _ = KitchenSinkHeaderInterceptor.PushHeaders(eaa.Headers);
 
         if (eaa.IsLocal != null)
         {
