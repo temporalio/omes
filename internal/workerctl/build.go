@@ -329,22 +329,27 @@ func isCorepackExecutable(path string) bool {
 }
 
 func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Program, error) {
-	// Get version from dotnet.csproj if not present
-	version := b.SdkOptions.Version
+	// Get pinned version from Temporalio.Omes.csproj
+	const packageVersionPrefix = `<PackageReference Include="Temporalio" Version="`
 	csprojBytes, err := os.ReadFile(filepath.Join(baseDir, "Temporalio.Omes.csproj"))
 	if err != nil {
 		return nil, fmt.Errorf("failed reading dotnet.csproj: %w", err)
 	}
+	csproj := string(csprojBytes)
+	versionStart := strings.Index(csproj, packageVersionPrefix)
+	if versionStart == -1 {
+		return nil, fmt.Errorf("cannot find Temporal dependency in csproj")
+	}
+	versionStart += len(packageVersionPrefix)
+	versionLen := strings.Index(csproj[versionStart:], `"`)
+	if versionLen == -1 {
+		return nil, fmt.Errorf("cannot parse Temporal dependency version in csproj")
+	}
+	pinnedVersion := csproj[versionStart : versionStart+versionLen]
+
+	version := b.SdkOptions.Version
 	if version == "" {
-		const prefix = `<PackageReference Include="Temporalio" Version="`
-		csproj := string(csprojBytes)
-		beginIndex := strings.Index(csproj, prefix)
-		if beginIndex == -1 {
-			return nil, fmt.Errorf("cannot find Temporal dependency in csproj")
-		}
-		beginIndex += len(prefix)
-		length := strings.Index(csproj[beginIndex:], `"`)
-		version = csproj[beginIndex : beginIndex+length]
+		version = pinnedVersion
 	}
 	omesProjPath := "../Temporalio.Omes.csproj"
 
@@ -354,7 +359,7 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		return nil, fmt.Errorf("failed removing temp csproj: %w", err)
 	}
 
-	// Prepare replaced csproj if using path-dependency
+	// Prepare replaced csproj if using a path-dependency or overriding the pinned package version
 	if strings.ContainsAny(version, `/\`) {
 		// Get absolute path of csproj file
 		absCsproj, err := filepath.Abs(filepath.Join(version, "src/Temporalio/Temporalio.csproj"))
@@ -366,14 +371,19 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		depLine := `<ProjectReference Include="` + html.EscapeString(absCsproj) + `" />`
 
 		// Remove whole original package reference tag
-		csproj := string(csprojBytes)
 		beginIndex := strings.Index(csproj, `<PackageReference Include="Temporalio"`)
 		packageRefStr := "</PackageReference>"
 		endIndex := strings.Index(csproj[beginIndex:], packageRefStr) + beginIndex
-		csproj = csproj[:beginIndex] + depLine + csproj[endIndex+len(packageRefStr):]
+		updatedCsproj := csproj[:beginIndex] + depLine + csproj[endIndex+len(packageRefStr):]
 
 		// Write new csproj
-		if err := os.WriteFile(tempCsProjPath, []byte(csproj), 0644); err != nil {
+		if err := os.WriteFile(tempCsProjPath, []byte(updatedCsproj), 0644); err != nil {
+			return nil, fmt.Errorf("failed writing temp csproj: %w", err)
+		}
+		omesProjPath = "../Temporalio.Omes.temp.csproj"
+	} else if pkgVersion := strings.TrimPrefix(version, "v"); pkgVersion != pinnedVersion {
+		updatedCsproj := csproj[:versionStart] + html.EscapeString(pkgVersion) + csproj[versionStart+versionLen:]
+		if err := os.WriteFile(tempCsProjPath, []byte(updatedCsproj), 0644); err != nil {
 			return nil, fmt.Errorf("failed writing temp csproj: %w", err)
 		}
 		omesProjPath = "../Temporalio.Omes.temp.csproj"
