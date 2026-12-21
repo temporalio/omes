@@ -10,6 +10,7 @@ require_relative '../../protos/kitchen_sink_pb'
 require_relative 'activity_dispatch'
 
 KS = Temporal::Omes::KitchenSink
+KITCHEN_SINK_NEXUS_SERVICE = 'kitchen-sink'.freeze
 
 # rubocop:disable Metrics/ClassLength
 class KitchenSinkWorkflow < Temporalio::Workflow::Definition
@@ -106,7 +107,7 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
 
   def wait_for_expected_signals
     execution_timeout = Temporalio::Workflow.info.execution_timeout
-    wait_timeout = execution_timeout ? [execution_timeout - 10, 1].max : 60
+    wait_timeout = execution_timeout&.positive? ? [execution_timeout - 10, 1].max : 60
     Temporalio::Workflow.timeout(wait_timeout) do
       Temporalio::Workflow.wait_condition do
         @expected_signal_ids.empty? && Temporalio::Workflow.all_handlers_finished?
@@ -208,6 +209,30 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
         after_started_fn: lambda(&:wait),
         after_completed_fn: ->(task) { task.wait.result }
       )
+    when :send_signal
+      signal_action = action.send_signal
+      unless signal_action.headers.size.zero?
+        raise Temporalio::Error::ApplicationError, 'signal headers are unsupported'
+      end
+
+      handle = Temporalio::Workflow.external_workflow_handle(
+        signal_action.workflow_id,
+        run_id: signal_action.run_id.empty? ? nil : signal_action.run_id
+      )
+      args = signal_action.arg.nil? ? [] : [Temporalio::Converters::RawValue.new(signal_action.arg)]
+      handle_awaitable_choice(
+        lambda { |cancellation|
+          handle.signal(signal_action.signal_name, *args, cancellation: cancellation)
+        },
+        signal_action.awaitable_choice
+      )
+    when :cancel_workflow
+      cancel_action = action.cancel_workflow
+      handle = Temporalio::Workflow.external_workflow_handle(
+        cancel_action.workflow_id,
+        run_id: cancel_action.run_id.empty? ? nil : cancel_action.run_id
+      )
+      handle.cancel
     when :set_patch_marker
       marker = action.set_patch_marker
       if marker.deprecated
@@ -236,10 +261,7 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
     when :nested_action_set
       return handle_action_set(action.nested_action_set)
     when :nexus_operation
-      raise Temporalio::Error::ApplicationError.new(
-        'ExecuteNexusOperation is not supported',
-        non_retryable: true
-      )
+      handle_nexus_operation(action.nexus_operation)
     when :await_pending_actions
       @pending_actions.each { |task, completed| completed.call(task) }
       @pending_actions.clear
@@ -250,6 +272,41 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
     nil
   end
   # rubocop:enable Metrics
+
+  # Ruby SDK 1.13.0 supports workflow Nexus callers (create_nexus_client / start_operation)
+  # but does not yet ship native Nexus service handlers (worker initializes SDK Core with
+  # enable_nexus: false). Cross-worker Nexus caller tests run against a Go handler worker.
+  def handle_nexus_operation(nexus_op)
+    client = Temporalio::Workflow.create_nexus_client(
+      endpoint: nexus_op.endpoint,
+      service: KITCHEN_SINK_NEXUS_SERVICE
+    )
+    input = nexus_op.input || KS::NexusOperationRequest.new
+    expected = nexus_op.expected_output
+
+    handle_awaitable_choice(
+      lambda { |cancellation|
+        client.start_operation(
+          nexus_op.operation,
+          input,
+          cancellation: cancellation
+        )
+      },
+      nexus_op.awaitable_choice,
+      after_started_fn: lambda(&:wait),
+      after_completed_fn: lambda { |task|
+        result = task.wait.result
+        if expected
+          expected_val = Temporalio::Workflow.payload_converter.from_payload(expected)
+          if result != expected_val
+            raise Temporalio::Error::ApplicationError,
+                  "Nexus operation output mismatch: expected #{expected_val.inspect}, got #{result.inspect}"
+          end
+        end
+      },
+      after_canceled_fn: ->(task) { task.wait.result }
+    )
+  end
 
   def launch_activity(exec_activity, cancellation:)
     act_type, args = ActivityDispatch.name_and_args(exec_activity)
@@ -295,7 +352,8 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
     start_fn,
     choice,
     after_started_fn: method(:brief_wait),
-    after_completed_fn: method(:wait_task_complete)
+    after_completed_fn: method(:wait_task_complete),
+    after_canceled_fn: nil
   )
     if choice.nil? || choice.condition.nil?
       after_completed_fn.call(Temporalio::Workflow::Future.new do
@@ -304,6 +362,7 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
       return
     end
 
+    cancel_wait_fn = after_canceled_fn || after_completed_fn
     cancellation, cancel = Temporalio::Cancellation.new(Temporalio::Workflow.cancellation)
     case choice.condition
     when :abandon
@@ -311,12 +370,12 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
     when :cancel_before_started
       cancel.call
       task = Temporalio::Workflow::Future.new { start_fn.call(cancellation) }
-      wait_for_requested_cancellation(task)
+      wait_for_requested_cancellation(task, cancel_wait_fn)
     when :cancel_after_started
       task = Temporalio::Workflow::Future.new { start_fn.call(cancellation) }
       after_started_fn.call(task)
       cancel.call
-      wait_for_requested_cancellation(task)
+      wait_for_requested_cancellation(task, cancel_wait_fn)
     when :cancel_after_completed
       task = Temporalio::Workflow::Future.new { start_fn.call(cancellation) }
       after_completed_fn.call(task)
@@ -340,11 +399,12 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
     task.wait
   end
 
-  def wait_for_requested_cancellation(task)
-    task.wait
+  def wait_for_requested_cancellation(task, wait_fn = method(:wait_task_complete))
+    wait_fn.call(task)
   rescue Temporalio::Error::CanceledError
     nil
-  rescue Temporalio::Error::ActivityError, Temporalio::Error::ChildWorkflowError => e
+  rescue Temporalio::Error::ActivityError, Temporalio::Error::ChildWorkflowError,
+         Temporalio::Error::NexusOperationError => e
     raise unless e.cause.is_a?(Temporalio::Error::CanceledError)
   end
 
