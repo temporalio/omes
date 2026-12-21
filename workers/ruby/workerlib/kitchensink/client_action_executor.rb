@@ -4,7 +4,6 @@ require 'securerandom'
 require 'temporalio/api'
 require 'temporalio/client'
 require_relative 'activity_dispatch'
-require_relative 'headers_interceptor'
 
 class ClientActionExecutor
   KITCHEN_SINK_NEXUS_SERVICE = 'kitchen-sink'
@@ -82,20 +81,19 @@ class ClientActionExecutor
   end
 
   def start_standalone_activity(act, id:)
+    raise 'standalone activity headers are unsupported' if act.headers.size.positive?
+
     act_type, args = ActivityDispatch.name_and_args(act)
-    headers = KitchenSinkHeadersInterceptor.raw_headers(act.headers)
-    KitchenSinkHeadersInterceptor.with_client_headers(headers) do
-      @client.start_activity(
-        act_type, *args,
-        id: id,
-        task_queue: act.task_queue.empty? ? @task_queue : act.task_queue,
-        schedule_to_close_timeout: ActivityDispatch.duration_or_nil(act, :schedule_to_close_timeout),
-        schedule_to_start_timeout: ActivityDispatch.duration_or_nil(act, :schedule_to_start_timeout),
-        start_to_close_timeout: ActivityDispatch.duration_or_nil(act, :start_to_close_timeout),
-        heartbeat_timeout: ActivityDispatch.duration_or_nil(act, :heartbeat_timeout),
-        retry_policy: ActivityDispatch.retry_policy_from_proto(act.retry_policy)
-      )
-    end
+    @client.start_activity(
+      act_type, *args,
+      id: id,
+      task_queue: act.task_queue.empty? ? @task_queue : act.task_queue,
+      schedule_to_close_timeout: ActivityDispatch.duration_or_nil(act, :schedule_to_close_timeout),
+      schedule_to_start_timeout: ActivityDispatch.duration_or_nil(act, :schedule_to_start_timeout),
+      start_to_close_timeout: ActivityDispatch.duration_or_nil(act, :start_to_close_timeout),
+      heartbeat_timeout: ActivityDispatch.duration_or_nil(act, :heartbeat_timeout),
+      retry_policy: ActivityDispatch.retry_policy_from_proto(act.retry_policy)
+    )
   end
 
   def execute_standalone_activity_operator_commands(command)

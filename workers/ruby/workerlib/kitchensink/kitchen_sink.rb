@@ -8,7 +8,6 @@ require 'json'
 # rubocop:disable Style/ZeroLengthPredicate
 require_relative '../../protos/kitchen_sink_pb'
 require_relative 'activity_dispatch'
-require_relative 'headers_interceptor'
 
 KS = Temporal::Omes::KitchenSink
 KITCHEN_SINK_NEXUS_SERVICE = 'kitchen-sink'.freeze
@@ -152,6 +151,9 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
       raise Temporalio::Error::ApplicationError, action.return_error.failure.message
     when :continue_as_new
       continued = action.continue_as_new
+      unless continued.headers.size.zero?
+        raise Temporalio::Error::ApplicationError, 'continue-as-new headers are unsupported'
+      end
 
       # A queued continue-as-new can overtake signal handlers that are still
       # running. Let them finish before closing the current run.
@@ -166,8 +168,7 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
         task_timeout: duration_seconds(continued.workflow_task_timeout),
         retry_policy: ActivityDispatch.retry_policy_from_proto(continued.retry_policy),
         memo: raw_memo(continued.memo),
-        search_attributes: decode_search_attributes(continued.search_attributes),
-        headers: KitchenSinkHeadersInterceptor.raw_headers(continued.headers)
+        search_attributes: decode_search_attributes(continued.search_attributes)
       )
     when :timer
       handle_awaitable_choice(
@@ -184,27 +185,25 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
       child_type = child_action.workflow_type.empty? ? 'kitchenSink' : child_action.workflow_type
       args = child_action.input.map { |a| Temporalio::Converters::RawValue.new(a) }
 
-      raise Temporalio::Error::ApplicationError, 'child namespace is unsupported' unless child_action.namespace.empty?
+      raise Temporalio::Error::ApplicationError, 'child namespace and headers are unsupported' if
+        !child_action.namespace.empty? || !child_action.headers.size.zero?
 
-      headers = KitchenSinkHeadersInterceptor.raw_headers(child_action.headers)
       handle_awaitable_choice(
         lambda { |cancellation|
-          KitchenSinkHeadersInterceptor.with_workflow_headers(headers) do
-            Temporalio::Workflow.start_child_workflow(
-              child_type,
-              *args,
-              id: child_action.workflow_id.empty? ? Temporalio::Workflow.random.uuid : child_action.workflow_id,
-              task_queue: child_action.task_queue.empty? ? nil : child_action.task_queue,
-              execution_timeout: duration_seconds(child_action.workflow_execution_timeout),
-              run_timeout: duration_seconds(child_action.workflow_run_timeout),
-              task_timeout: duration_seconds(child_action.workflow_task_timeout),
-              retry_policy: ActivityDispatch.retry_policy_from_proto(child_action.retry_policy),
-              memo: raw_memo(child_action.memo),
-              search_attributes: decode_search_attributes(child_action.search_attributes),
-              cancellation: cancellation,
-              result_hint: Temporalio::Converters::RawValue
-            )
-          end
+          Temporalio::Workflow.start_child_workflow(
+            child_type,
+            *args,
+            id: child_action.workflow_id.empty? ? Temporalio::Workflow.random.uuid : child_action.workflow_id,
+            task_queue: child_action.task_queue.empty? ? nil : child_action.task_queue,
+            execution_timeout: duration_seconds(child_action.workflow_execution_timeout),
+            run_timeout: duration_seconds(child_action.workflow_run_timeout),
+            task_timeout: duration_seconds(child_action.workflow_task_timeout),
+            retry_policy: ActivityDispatch.retry_policy_from_proto(child_action.retry_policy),
+            memo: raw_memo(child_action.memo),
+            search_attributes: decode_search_attributes(child_action.search_attributes),
+            cancellation: cancellation,
+            result_hint: Temporalio::Converters::RawValue
+          )
         },
         child_action.awaitable_choice,
         after_started_fn: lambda(&:wait),
@@ -212,17 +211,18 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
       )
     when :send_signal
       signal_action = action.send_signal
+      unless signal_action.headers.size.zero?
+        raise Temporalio::Error::ApplicationError, 'signal headers are unsupported'
+      end
+
       handle = Temporalio::Workflow.external_workflow_handle(
         signal_action.workflow_id,
         run_id: signal_action.run_id.empty? ? nil : signal_action.run_id
       )
       args = signal_action.arg.nil? ? [] : [Temporalio::Converters::RawValue.new(signal_action.arg)]
-      headers = KitchenSinkHeadersInterceptor.raw_headers(signal_action.headers)
       handle_awaitable_choice(
         lambda { |cancellation|
-          KitchenSinkHeadersInterceptor.with_workflow_headers(headers) do
-            handle.signal(signal_action.signal_name, *args, cancellation: cancellation)
-          end
+          handle.signal(signal_action.signal_name, *args, cancellation: cancellation)
         },
         signal_action.awaitable_choice
       )
@@ -310,7 +310,9 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
 
   def launch_activity(exec_activity, cancellation:)
     act_type, args = ActivityDispatch.name_and_args(exec_activity)
-    headers = KitchenSinkHeadersInterceptor.raw_headers(exec_activity.headers)
+    unless exec_activity.headers.size.zero?
+      raise Temporalio::Error::ApplicationError, 'activity headers are unsupported'
+    end
 
     options = {
       cancellation: cancellation,
@@ -326,9 +328,7 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
       raise Temporalio::Error::ApplicationError, 'local activity priority is unsupported' if
         !exec_activity.priority.nil? || !exec_activity.fairness_key.empty?
 
-      KitchenSinkHeadersInterceptor.with_workflow_headers(headers) do
-        Temporalio::Workflow.execute_local_activity(act_type, *args, **options)
-      end
+      Temporalio::Workflow.execute_local_activity(act_type, *args, **options)
     else
       options[:priority] = Temporalio::Priority.new(
         priority_key: exec_activity.priority&.priority_key,
@@ -344,9 +344,7 @@ class KitchenSinkWorkflow < Temporalio::Workflow::Definition
         options[:disable_eager_execution] = exec_activity.remote.do_not_eagerly_execute
       end
 
-      KitchenSinkHeadersInterceptor.with_workflow_headers(headers) do
-        Temporalio::Workflow.execute_activity(act_type, *args, **options)
-      end
+      Temporalio::Workflow.execute_activity(act_type, *args, **options)
     end
   end
 
