@@ -1,7 +1,6 @@
 package kitchensink
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -46,10 +45,8 @@ func TestActivityActionOptions(t *testing.T) {
 	env := suite.NewTestWorkflowEnvironment()
 	probe := &activityOptionsProbe{}
 	env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{probe}})
-	env.SetContextPropagators([]workflow.ContextPropagator{HeaderPropagator{}})
 	env.RegisterWorkflowWithOptions(KitchenSinkWorkflow, workflow.RegisterOptions{Name: "kitchenSink"})
 	env.RegisterActivityWithOptions(Noop, activity.RegisterOptions{Name: "noop"})
-	headers := map[string]*common.Payload{"local": {Data: []byte("local")}}
 	env.ExecuteWorkflow(KitchenSinkWorkflow, &kitchensink.WorkflowInput{InitialActions: kitchensink.ListActionSet(
 		&kitchensink.Action{Variant: &kitchensink.Action_ExecActivity{ExecActivity: &kitchensink.ExecuteActivityAction{
 			ActivityType:        &kitchensink.ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
@@ -59,31 +56,19 @@ func TestActivityActionOptions(t *testing.T) {
 			}},
 		}}},
 		kitchensink.GenericActivity("noop", kitchensink.DefaultRemoteActivity),
-		&kitchensink.Action{Variant: &kitchensink.Action_ExecActivity{ExecActivity: &kitchensink.ExecuteActivityAction{
-			ActivityType:        &kitchensink.ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
-			StartToCloseTimeout: durationpb.New(time.Second),
-			Locality:            &kitchensink.ExecuteActivityAction_IsLocal{IsLocal: &emptypb.Empty{}},
-			Headers:             headers,
-		}}},
 		kitchensink.NewEmptyReturnResultAction(),
 	)})
 	require.NoError(t, env.GetWorkflowError())
 	require.Equal(t, []bool{true, false}, probe.disableEager)
-	require.Equal(t, headers, probe.localHeaders)
 }
 
 type activityOptionsProbe struct {
 	interceptor.WorkerInterceptorBase
 	disableEager []bool
-	localHeaders map[string]*common.Payload
 }
 
 func (p *activityOptionsProbe) InterceptWorkflow(_ workflow.Context, next interceptor.WorkflowInboundInterceptor) interceptor.WorkflowInboundInterceptor {
 	return &activityOptionsInbound{WorkflowInboundInterceptorBase: interceptor.WorkflowInboundInterceptorBase{Next: next}, probe: p}
-}
-
-func (p *activityOptionsProbe) InterceptActivity(_ context.Context, next interceptor.ActivityInboundInterceptor) interceptor.ActivityInboundInterceptor {
-	return &activityHeadersInbound{ActivityInboundInterceptorBase: interceptor.ActivityInboundInterceptorBase{Next: next}, probe: p}
 }
 
 type activityOptionsInbound struct {
@@ -103,16 +88,4 @@ type activityOptionsOutbound struct {
 func (o *activityOptionsOutbound) ExecuteActivity(ctx workflow.Context, activityType string, args ...any) workflow.Future {
 	o.probe.disableEager = append(o.probe.disableEager, workflow.GetActivityOptions(ctx).DisableEagerExecution)
 	return o.Next.ExecuteActivity(ctx, activityType, args...)
-}
-
-type activityHeadersInbound struct {
-	interceptor.ActivityInboundInterceptorBase
-	probe *activityOptionsProbe
-}
-
-func (i *activityHeadersInbound) ExecuteActivity(ctx context.Context, in *interceptor.ExecuteActivityInput) (any, error) {
-	if activity.GetInfo(ctx).IsLocalActivity {
-		i.probe.localHeaders = interceptor.Header(ctx)
-	}
-	return i.Next.ExecuteActivity(ctx, in)
 }

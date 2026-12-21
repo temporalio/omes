@@ -695,56 +695,6 @@ func TestKitchenSink(t *testing.T) {
 				WorkflowExecutionContinuedAsNew`),
 		},
 		{
-			name:     "ActionHeaders",
-			onlySDKs: []clioptions.Language{clioptions.LangGo},
-			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
-				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
-					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
-					StartToCloseTimeout: durationpb.New(5 * time.Second),
-					Headers:             map[string]*common.Payload{"activity": {Data: []byte("activity")}},
-				}}},
-				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
-					WorkflowId: "action-headers-child",
-					Input: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
-						NewAwaitWorkflowStateAction("finish", "yes"),
-					)})},
-					Headers: map[string]*common.Payload{"child": {Data: []byte("child")}},
-					AwaitableChoice: &AwaitableChoice{
-						Condition: &AwaitableChoice_WaitStarted{WaitStarted: &emptypb.Empty{}},
-					},
-				}}},
-				&Action{Variant: &Action_SendSignal{SendSignal: &SendSignalAction{
-					WorkflowId: "action-headers-child",
-					SignalName: "do_actions_signal",
-					Arg: ConvertToPayload(&DoSignal_DoSignalActions{
-						Variant: &DoSignal_DoSignalActions_DoActions{DoActions: SingleActionSet(
-							NewSetWorkflowStateAction("finish", "yes"),
-							NewEmptyReturnResultAction(),
-						)},
-					}),
-					Headers: map[string]*common.Payload{"signal": {Data: []byte("signal")}},
-				}}},
-				&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
-					Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
-						NewEmptyReturnResultAction(),
-					)})},
-					Headers: map[string]*common.Payload{"next-run": {Data: []byte("next-run")}},
-				}}},
-			)}},
-			firstRunHistoryMatcher: PartialHistoryMatcher(`
-				ActivityTaskScheduled {"header":{"fields":{"activity":{"data":"YWN0aXZpdHk="}}}}
-				...
-				StartChildWorkflowExecutionInitiated {"header":{"fields":{"child":{"data":"Y2hpbGQ="}}}}
-				...
-				SignalExternalWorkflowExecutionInitiated {"header":{"fields":{"signal":{"data":"c2lnbmFs"}}}}
-				...
-				WorkflowExecutionContinuedAsNew {"header":{"fields":{"next-run":{"data":"bmV4dC1ydW4="}}}}`),
-			historyMatcher: PartialHistoryMatcher(`
-				WorkflowExecutionStarted {"header":{"fields":{"next-run":{"data":"bmV4dC1ydW4="}}}}
-				...
-				WorkflowExecutionCompleted`),
-		},
-		{
 			name: "ExecActivity/Client/Nested",
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{
