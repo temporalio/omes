@@ -13,7 +13,6 @@ mod standalone_activity;
 mod standalone_activity_operator;
 mod standalone_nexus;
 mod wire;
-mod workflow_headers;
 mod workflow_nexus;
 
 use anyhow::Result;

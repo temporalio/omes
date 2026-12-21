@@ -122,7 +122,7 @@ func TestKitchenSink(t *testing.T) {
 	defaultWorkflowTimeout := 30 * time.Second
 
 	binaryChildInput, err := converter.NewProtoPayloadConverter().ToPayload(&WorkflowInput{
-		InitialActions: ListActionSet(NewAwaitWorkflowStateAction("status", "done"), NewEmptyReturnResultAction()),
+		InitialActions: ListActionSet(NewEmptyReturnResultAction()),
 	})
 	require.NoError(t, err)
 
@@ -211,7 +211,7 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
-			name:    "RustOutboundOptions",
+			name:    "ExecActivity/RustPriorityAndFairness",
 			onlySDK: clioptions.LangRust,
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
@@ -220,39 +220,23 @@ func TestKitchenSink(t *testing.T) {
 					Priority:            &common.Priority{PriorityKey: 1},
 					FairnessKey:         "tenant-a",
 					FairnessWeight:      2,
-					Headers:             map[string]*common.Payload{"activity-header": ConvertToPayload("value")},
-				}}},
-				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
-					WorkflowId:      "rust-outbound-options-child",
-					WorkflowType:    "kitchenSink",
-					Input:           []*common.Payload{binaryChildInput},
-					AwaitableChoice: &AwaitableChoice{Condition: &AwaitableChoice_WaitStarted{WaitStarted: &emptypb.Empty{}}},
-					Headers:         map[string]*common.Payload{"child-header": ConvertToPayload("value")},
-				}}},
-				&Action{Variant: &Action_SendSignal{SendSignal: &SendSignalAction{
-					WorkflowId: "rust-outbound-options-child",
-					SignalName: "do_actions_signal",
-					Arg: ConvertToPayload(&DoSignal_DoSignalActions{Variant: &DoSignal_DoSignalActions_DoActions{
-						DoActions: SingleActionSet(NewSetWorkflowStateAction("status", "done")),
-					}}),
-					Headers: map[string]*common.Payload{"signal-header": ConvertToPayload("value")},
-				}}},
-				&Action{Variant: &Action_AwaitPendingActions{AwaitPendingActions: &AwaitPendingActions{}}},
-				&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
-					Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
-						NewEmptyReturnResultAction(),
-					)})},
-					Headers: map[string]*common.Payload{"can-header": ConvertToPayload("value")},
 				}}},
 			)}},
-			firstRunHistoryMatcher: PartialHistoryMatcher(`
-				ActivityTaskScheduled {"priority":{"priorityKey":1,"fairnessKey":"tenant-a","fairnessWeight":2},"header":{"fields":{"activity-header":{"data":"InZhbHVlIg=="}}}}
-				StartChildWorkflowExecutionInitiated {"header":{"fields":{"child-header":{"data":"InZhbHVlIg=="}}}}
-				SignalExternalWorkflowExecutionInitiated {"header":{"fields":{"signal-header":{"data":"InZhbHVlIg=="}}}}
-				WorkflowExecutionContinuedAsNew {"header":{"fields":{"can-header":{"data":"InZhbHVlIg=="}}}}`),
 			historyMatcher: PartialHistoryMatcher(`
-				WorkflowExecutionStarted {"header":{"fields":{"can-header":{"data":"InZhbHVlIg=="}}}}
-				WorkflowExecutionCompleted`),
+				ActivityTaskScheduled {"priority":{"priorityKey":1,"fairnessKey":"tenant-a","fairnessWeight":2}}`),
+		},
+		{
+			name:    "ExecChildWorkflow/BinaryInput",
+			onlySDK: clioptions.LangRust,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					WorkflowId:   "rust-binary-input-child",
+					WorkflowType: "kitchenSink",
+					Input:        []*common.Payload{binaryChildInput},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ChildWorkflowExecutionCompleted`),
 		},
 		{
 			name:    "UpsertSearchAttributes",

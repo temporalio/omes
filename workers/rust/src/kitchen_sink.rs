@@ -1,5 +1,5 @@
 //! Deterministic Kitchen Sink interpreter: no OS time, RNG or threads in workflows.
-use crate::{proto as p, wire, workflow_headers::Headers};
+use crate::{proto as p, wire};
 use futures::{FutureExt, future::LocalBoxFuture};
 use serde::de::DeserializeOwned;
 use std::{
@@ -339,10 +339,9 @@ fn action(
                         );
                     }
                 });
+                wire::unsupported(!can.headers.is_empty(), "headers")?;
                 return ctx
-                    .with_context_value_sync::<Headers, _>(can.headers, || {
-                        ctx.continue_as_new(RawValue::new(can.arguments), options)
-                    })
+                    .continue_as_new(RawValue::new(can.arguments), options)
                     .map(|never| match never {});
             }
             Variant::SetPatchMarker(patch) => {
@@ -369,17 +368,14 @@ fn action(
             Variant::SendSignal(signal) => {
                 let token = ctx.cancellation_token().child_token();
                 let target = ctx.external_workflow(signal.workflow_id, nonempty(signal.run_id));
-                let completion = ctx.with_context_value_sync::<Headers, _>(signal.headers, || {
-                    target.signal(
-                        temporalio_client::UntypedSignal::<UntypedWorkflow>::new(
-                            signal.signal_name,
-                        ),
-                        RawValue::new(signal.arg.into_iter().collect()),
-                        temporalio_sdk::SignalWorkflowOptions::builder()
-                            .cancellation_token(token.clone())
-                            .build(),
-                    )
-                });
+                wire::unsupported(!signal.headers.is_empty(), "headers")?;
+                let completion = target.signal(
+                    temporalio_client::UntypedSignal::<UntypedWorkflow>::new(signal.signal_name),
+                    RawValue::new(signal.arg.into_iter().collect()),
+                    temporalio_sdk::SignalWorkflowOptions::builder()
+                        .cancellation_token(token.clone())
+                        .build(),
+                );
                 await_choice_with_started(
                     ctx,
                     signal.awaitable_choice,
@@ -632,6 +628,7 @@ async fn execute_activity(
     activity: p::ExecuteActivityAction,
 ) -> WorkflowResult<()> {
     use p::execute_activity_action::Locality;
+    wire::unsupported(!activity.headers.is_empty(), "headers")?;
     let (definition, args) = activity_input(&activity)?;
     let token = ctx.cancellation_token().child_token();
     let schedule = duration(activity.schedule_to_close_timeout)?;
@@ -658,9 +655,7 @@ async fn execute_activity(
         let activity_ctx = ctx.clone();
         async move {
             activity_ctx
-                .with_context_value_sync::<Headers, _>(activity.headers, || {
-                    activity_ctx.execute_local_activity(definition, args, options)
-                })
+                .execute_local_activity(definition, args, options)
                 .await
                 .map(|_| ())
                 .map_err(Into::into)
@@ -700,9 +695,7 @@ async fn execute_activity(
         let activity_ctx = ctx.clone();
         async move {
             activity_ctx
-                .with_context_value_sync::<Headers, _>(activity.headers, || {
-                    activity_ctx.execute_activity(definition, args, options)
-                })
+                .execute_activity(definition, args, options)
                 .await
                 .map(|_| ())
                 .map_err(Into::into)
@@ -722,6 +715,7 @@ async fn execute_child(
     )?;
     wire::unsupported(!child.memo.is_empty(), "child memo")?;
     wire::unsupported(child.versioning_intent != 0, "child versioning intent")?;
+    wire::unsupported(!child.headers.is_empty(), "headers")?;
     let token = ctx.cancellation_token().child_token();
     let mut options = ChildWorkflowOptions::builder()
         .maybe_workflow_id(nonempty(child.workflow_id))
@@ -765,13 +759,11 @@ async fn execute_child(
         _ => return Err(wire::invalid("unknown child workflow ID reuse policy").into()),
     };
     let workflow_type = nonempty(child.workflow_type).unwrap_or_else(|| "kitchenSink".into());
-    let future = ctx.with_context_value_sync::<Headers, _>(child.headers, || {
-        ctx.start_child_workflow(
-            UntypedWorkflow::new(workflow_type),
-            RawValue::new(child.input),
-            options,
-        )
-    });
+    let future = ctx.start_child_workflow(
+        UntypedWorkflow::new(workflow_type),
+        RawValue::new(child.input),
+        options,
+    );
     use p::awaitable_choice::Condition;
     let choice = child.awaitable_choice.and_then(|c| c.condition);
     if matches!(choice, Some(Condition::CancelBeforeStarted(_))) {
