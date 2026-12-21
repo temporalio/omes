@@ -304,6 +304,40 @@ func (env *TestEnvironment) RunExecutorTest(
 		errors.Join(execErr, workerErr)
 }
 
+// StartWorker builds and starts an additional worker on the task queue for runID
+// and returns a stop function that shuts it down cleanly.
+func (env *TestEnvironment) StartWorker(
+	t *testing.T,
+	sdk clioptions.Language,
+	runID string,
+) func() {
+	t.Helper()
+	logger := zaptest.NewLogger(t).Sugar()
+	err := env.workerPool.ensureWorkerBuilt(t, logger, sdk)
+	if err != nil {
+		t.Fatalf("Failed to build worker for SDK %s: %v", sdk, err)
+	}
+	workerCtx, cancelWorker := context.WithCancel(t.Context())
+	info := loadgen.ScenarioInfo{
+		ScenarioName: "extraWorker",
+		RunID:        runID,
+		Namespace:    env.namespace,
+	}
+	taskQueueName := loadgen.TaskQueueForRun(runID)
+	shutdownCh := env.workerPool.startWorker(workerCtx, logger, sdk, taskQueueName, info, false)
+	return func() {
+		cancelWorker()
+		select {
+		case workerErr := <-shutdownCh:
+			if workerErr != nil {
+				t.Logf("Extra %s worker shutdown with error: %v", sdk, workerErr)
+			}
+		case <-time.After(2 * workerShutdownTimeout):
+			t.Errorf("timed out waiting for extra %s worker shutdown", sdk)
+		}
+	}
+}
+
 func (env *TestEnvironment) buildDirName() string {
 	return fmt.Sprintf("omes-temp-%s", env.buildID)
 }
