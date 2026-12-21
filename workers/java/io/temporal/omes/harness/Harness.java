@@ -1,6 +1,5 @@
 package io.temporal.omes.harness;
 
-import io.temporal.common.interceptors.WorkerInterceptor;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -15,10 +14,7 @@ public final class Harness {
 
     if ("worker".equals(argv[0])) {
       WorkerHarness.runWorkerCli(
-          app.worker,
-          app.clientFactory,
-          app.workerInterceptors,
-          Arrays.copyOfRange(argv, 1, argv.length));
+          app.worker, app.clientFactory, Arrays.copyOfRange(argv, 1, argv.length));
       return;
     }
 
@@ -40,7 +36,6 @@ public final class Harness {
     public final WorkerHarness.WorkerRegistrar worker;
     public final HarnessClients.ClientFactory clientFactory;
     public final ProjectHarness.ProjectHandlers project;
-    private final WorkerInterceptor[] workerInterceptors;
 
     public App(WorkerHarness.WorkerRegistrar worker, HarnessClients.ClientFactory clientFactory) {
       this(worker, clientFactory, null);
@@ -49,12 +44,10 @@ public final class Harness {
     public App(
         WorkerHarness.WorkerRegistrar worker,
         HarnessClients.ClientFactory clientFactory,
-        ProjectHarness.ProjectHandlers project,
-        WorkerInterceptor... workerInterceptors) {
+        ProjectHarness.ProjectHandlers project) {
       this.worker = Objects.requireNonNull(worker);
       this.clientFactory = Objects.requireNonNull(clientFactory);
       this.project = project;
-      this.workerInterceptors = workerInterceptors.clone();
     }
   }
 }

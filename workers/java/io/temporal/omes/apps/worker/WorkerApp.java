@@ -12,7 +12,6 @@ import io.temporal.omes.harness.Harness;
 import io.temporal.omes.harness.HarnessClients;
 import io.temporal.omes.harness.WorkerHarness;
 import io.temporal.omes.workerlib.kitchensink.ActivitiesImpl;
-import io.temporal.omes.workerlib.kitchensink.KitchenSinkHeaderInterceptor;
 import io.temporal.omes.workerlib.kitchensink.KitchenSinkNexusServiceImpl;
 import io.temporal.omes.workerlib.kitchensink.KitchenSinkWorkflowImpl;
 import io.temporal.omes.workerlib.kitchensink.PassthroughDataConverter;
@@ -20,11 +19,7 @@ import io.temporal.worker.Worker;
 
 public final class WorkerApp {
   public static final Harness.App APP =
-      new Harness.App(
-          WorkerApp::configureWorker,
-          WorkerApp::createClient,
-          null,
-          new KitchenSinkHeaderInterceptor());
+      new Harness.App(WorkerApp::configureWorker, WorkerApp::createClient);
 
   private WorkerApp() {}
 

@@ -210,12 +210,7 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
                   .setTypedSearchAttributes(currentSearchAttributes)
                   .build()
               : null;
-      KitchenSinkHeaderInterceptor.withHeaders(
-          continueAsNew.getHeadersMap(),
-          () -> {
-            Workflow.continueAsNew(options, rawArgs(continueAsNew.getArgumentsList()));
-            return null;
-          });
+      Workflow.continueAsNew(options, rawArgs(continueAsNew.getArgumentsList()));
     } else if (action.hasTimer()) {
       KitchenSink.TimerAction timer = action.getTimer();
       CancellationScope scope =
@@ -258,15 +253,9 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
               () -> {
                 Promise<Void> promise =
                     Async.procedure(
-                        () ->
-                            KitchenSinkHeaderInterceptor.withHeaders(
-                                sendSignal.getHeadersMap(),
-                                () -> {
-                                  stub.signal(
-                                      sendSignal.getSignalName(),
-                                      new RawValue(sendSignal.getArg()));
-                                  return null;
-                                }));
+                        stub::signal,
+                        sendSignal.getSignalName(),
+                        new RawValue(sendSignal.getArg()));
                 handlePromise(promise, sendSignal.getAwaitableChoice());
               });
       scope.run();
@@ -429,11 +418,7 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
               ChildWorkflowStub stub =
                   Workflow.newUntypedChildWorkflowStub(childWorkflowType, optionsBuilder.build());
               Promise<RawValue> result =
-                  KitchenSinkHeaderInterceptor.withHeaders(
-                      executeChildWorkflow.getHeadersMap(),
-                      () ->
-                          stub.executeAsync(
-                              RawValue.class, rawArgs(executeChildWorkflow.getInputList())));
+                  stub.executeAsync(RawValue.class, rawArgs(executeChildWorkflow.getInputList()));
               boolean expectCancelled = false;
               switch (executeChildWorkflow.getAwaitableChoice().getConditionCase()) {
                 case ABANDON:
@@ -497,11 +482,8 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
           Workflow.newCancellationScope(
               () -> {
                 Promise<byte[]> activityResult =
-                    KitchenSinkHeaderInterceptor.withHeaders(
-                        executeActivity.getHeadersMap(),
-                        () ->
-                            Workflow.newUntypedLocalActivityStub(builder.build())
-                                .executeAsync(activityType, byte[].class, args.toArray()));
+                    Workflow.newUntypedLocalActivityStub(builder.build())
+                        .executeAsync(activityType, byte[].class, args.toArray());
                 handlePromise(activityResult, executeActivity.getAwaitableChoice());
                 assertPayloadResult(executeActivity, activityResult);
               });
@@ -534,11 +516,8 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
           Workflow.newCancellationScope(
               () -> {
                 Promise<byte[]> activityResult =
-                    KitchenSinkHeaderInterceptor.withHeaders(
-                        executeActivity.getHeadersMap(),
-                        () ->
-                            Workflow.newUntypedActivityStub(builder.build())
-                                .executeAsync(activityType, byte[].class, args.toArray()));
+                    Workflow.newUntypedActivityStub(builder.build())
+                        .executeAsync(activityType, byte[].class, args.toArray());
                 handlePromise(activityResult, executeActivity.getAwaitableChoice());
                 assertPayloadResult(executeActivity, activityResult);
               });

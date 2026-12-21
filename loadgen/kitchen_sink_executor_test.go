@@ -788,19 +788,17 @@ func TestKitchenSink(t *testing.T) {
 			},
 		},
 		{
-			name:     "ExternalWorkflow/HeadersAndCancel",
+			name:     "ExternalWorkflow/Cancel",
 			onlySDKs: []clioptions.Language{clioptions.LangJava},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
 					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
 					StartToCloseTimeout: durationpb.New(5 * time.Second),
 					Locality:            &ExecuteActivityAction_Remote{Remote: &RemoteActivityOptions{DoNotEagerlyExecute: true}},
-					Headers:             map[string]*common.Payload{"test": ConvertToPayload("activity")},
 				}}},
 				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
 					WorkflowId:      "java-external-cancel-target",
 					Input:           []*common.Payload{ConvertToPayload(&WorkflowInput{})},
-					Headers:         map[string]*common.Payload{"test": ConvertToPayload("child")},
 					AwaitableChoice: &AwaitableChoice{Condition: &AwaitableChoice_Abandon{Abandon: &emptypb.Empty{}}},
 				}}},
 				NewTimerAction(time.Millisecond),
@@ -810,27 +808,19 @@ func TestKitchenSink(t *testing.T) {
 					Arg: ConvertToPayload(&DoSignal_DoSignalActions{Variant: &DoSignal_DoSignalActions_DoActions{
 						DoActions: SingleActionSet(NewSetWorkflowStateAction("signal", "received")),
 					}}),
-					Headers: map[string]*common.Payload{"test": ConvertToPayload("signal")},
 				}}},
 				&Action{Variant: &Action_CancelWorkflow{CancelWorkflow: &CancelWorkflowAction{
 					WorkflowId: "java-external-cancel-target",
 				}}},
-				&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
-					Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{
-						InitialActions: ListActionSet(NewEmptyReturnResultAction()),
-					})},
-					Headers: map[string]*common.Payload{"test": ConvertToPayload("continue")},
-				}}},
 			)}},
-			firstRunHistoryMatcher: PartialHistoryMatcher(`
-				ActivityTaskScheduled {"header":{"fields":{"test":{"data":"ImFjdGl2aXR5Ig=="}}}}
-				StartChildWorkflowExecutionInitiated {"header":{"fields":{"test":{"data":"ImNoaWxkIg=="}}}}
-				SignalExternalWorkflowExecutionInitiated {"header":{"fields":{"test":{"data":"InNpZ25hbCI="}}}}
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled
+				StartChildWorkflowExecutionInitiated
+				SignalExternalWorkflowExecutionInitiated
 				ExternalWorkflowExecutionSignaled
 				RequestCancelExternalWorkflowExecutionInitiated {"workflowExecution":{"workflowId":"java-external-cancel-target"}}
 				ExternalWorkflowExecutionCancelRequested
-				WorkflowExecutionContinuedAsNew {"header":{"fields":{"test":{"data":"ImNvbnRpbnVlIg=="}}}}`),
-			historyMatcher: PartialHistoryMatcher(`WorkflowExecutionCompleted`),
+				WorkflowExecutionCompleted`),
 		},
 		{
 			name: "ClientSequence/Signal/DoActions",
