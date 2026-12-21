@@ -107,3 +107,91 @@ func TestUsePnpmInsteadOfCorepackIgnoresOtherCommands(t *testing.T) {
 		})
 	}
 }
+
+func TestDotNetSDKRemovedStartContext(t *testing.T) {
+	writeFile := func(t *testing.T, relPath, content string) string {
+		t.Helper()
+		dir := t.TempDir()
+		fullPath := filepath.Join(dir, relPath)
+		if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fullPath, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("source checkout declares class", func(t *testing.T) {
+		dir := writeFile(t, "src/Temporalio/Nexus/TemporalOperationHandler.cs", "public class TemporalOperationStartContext {}")
+		removed, err := dotNetSDKRemovedStartContext(dir)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if removed {
+			t.Error("expected false when class TemporalOperationStartContext is declared")
+		}
+	})
+
+	t.Run("source checkout declares class in arbitrary cs file", func(t *testing.T) {
+		dir := writeFile(t, "src/Temporalio/Other/Context.cs", "public class TemporalOperationStartContext {}")
+		removed, err := dotNetSDKRemovedStartContext(dir)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if removed {
+			t.Error("expected false when class TemporalOperationStartContext is declared in another file")
+		}
+	})
+
+	t.Run("source checkout removed class", func(t *testing.T) {
+		dir := writeFile(t, "src/Temporalio/Nexus/TemporalOperationHandler.cs", "// TemporalOperationStartContext was removed\npublic class TemporalOperationHandler {}")
+		removed, err := dotNetSDKRemovedStartContext(dir)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !removed {
+			t.Error("expected true when only comment mentions TemporalOperationStartContext")
+		}
+	})
+
+	t.Run("source checkout ignores obj dir", func(t *testing.T) {
+		dir := writeFile(t, "src/Temporalio/obj/Generated.cs", "public class TemporalOperationStartContext {}")
+		removed, err := dotNetSDKRemovedStartContext(dir)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !removed {
+			t.Error("expected true when class only appears under obj/")
+		}
+	})
+
+	t.Run("source checkout missing src dir returns error", func(t *testing.T) {
+		if _, err := dotNetSDKRemovedStartContext(t.TempDir()); err == nil {
+			t.Error("expected error when src/Temporalio does not exist")
+		}
+	})
+
+	versionTests := []struct {
+		version string
+		want    bool
+	}{
+		{version: "1.23.0", want: false},
+		{version: "v1.23.1", want: false},
+		{version: "1.24.0-alpha.1", want: true},
+		{version: "1.24.0", want: true},
+		{version: "v1.24.0", want: true},
+		{version: "2.0.0", want: true},
+	}
+	for _, tc := range versionTests {
+		t.Run("package version "+tc.version, func(t *testing.T) {
+			got, err := dotNetSDKRemovedStartContext(tc.version)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("dotNetSDKRemovedStartContext(%q) = %v, want %v", tc.version, got, tc.want)
+			}
+		})
+	}
+}

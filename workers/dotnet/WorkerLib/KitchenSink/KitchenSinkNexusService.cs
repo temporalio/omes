@@ -19,10 +19,18 @@ public class KitchenSinkNexusService
 {
     [TemporalOperation]
     public async Task<TemporalOperationResult<RawValue>> ExecuteAsync(
+#if !TEMPORAL_NEXUS_NO_START_CONTEXT
         TemporalOperationStartContext context,
+#endif
         ITemporalNexusClient client,
         NexusOperationRequest input)
     {
+#if TEMPORAL_NEXUS_NO_START_CONTEXT
+        var requestId = NexusOperationExecutionContext.Current.Info.RequestId
+            ?? throw new InvalidOperationException("Missing Nexus start operation request ID");
+#else
+        var requestId = context.RequestId;
+#endif
         if (input.HasEcho)
         {
             return TemporalOperationResult<RawValue>.SyncResult(
@@ -32,7 +40,7 @@ public class KitchenSinkNexusService
         if (input.WorkflowAction is { } action)
         {
             var start = action.StartOptions ?? new NexusWorkflowStartOptions();
-            var workflowId = string.IsNullOrEmpty(action.WorkflowId) ? context.RequestId : action.WorkflowId;
+            var workflowId = string.IsNullOrEmpty(action.WorkflowId) ? requestId : action.WorkflowId;
             var taskQueue = string.IsNullOrEmpty(start.TaskQueue)
                 ? NexusOperationExecutionContext.Current.Info.TaskQueue : start.TaskQueue;
             var startOptions = new WorkflowOptions(id: workflowId, taskQueue: taskQueue)
@@ -153,7 +161,7 @@ public class KitchenSinkNexusService
                 activityType,
                 args,
                 new StartActivityOptions(
-                    id: $"nexus-activity-{context.RequestId}",
+                    id: $"nexus-activity-{requestId}",
                     taskQueue: string.IsNullOrEmpty(activity.TaskQueue)
                         ? NexusOperationExecutionContext.Current.Info.TaskQueue : activity.TaskQueue)
                 {
