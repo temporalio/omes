@@ -288,7 +288,14 @@ export const kitchenSinkNexusHandler = serviceHandler(kitchenSinkNexusService, {
       } else {
         client = arg0;
         input = arg1 as INexusOperationRequest;
-        requestId = (operationInfo() as { requestId?: string }).requestId ?? '';
+        const infoRequestId = (operationInfo() as { requestId?: string }).requestId;
+        if (!infoRequestId) {
+          throw new HandlerError(
+            HandlerErrorType.INTERNAL,
+            'Missing Nexus start operation request ID',
+          );
+        }
+        requestId = infoRequestId;
       }
 
       if (input.workflowAction) {
