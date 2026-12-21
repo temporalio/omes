@@ -42,13 +42,6 @@ async function buildWorker(client: Client, context: WorkerContext): Promise<Work
     nexusServices: [kitchenSinkNexusHandler],
     taskQueue: context.taskQueue,
     ...context.workerOptions,
-    interceptors: {
-      ...context.workerOptions.interceptors,
-      workflowModules: [
-        ...(context.workerOptions.interceptors?.workflowModules ?? []),
-        require.resolve('../../workerlib/kitchensink/workflows/headers'),
-      ],
-    },
     bundlerOptions: {
       webpackConfigHook(config) {
         config.resolve!.alias = {

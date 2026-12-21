@@ -54,14 +54,7 @@ import ActivityCancellationType = temporal.omes.kitchen_sink.ActivityCancellatio
 import IWorkflowState = temporal.omes.kitchen_sink.IWorkflowState;
 import NexusOperationRequest = temporal.omes.kitchen_sink.NexusOperationRequest;
 import { kitchenSinkNexusService } from '../nexus-definition';
-import { withHeaders } from './headers';
-import {
-  describePayload,
-  normalizeHeaders,
-  payloadBytes,
-  payloadsMatch,
-  rawPayload,
-} from '../payloads';
+import { describePayload, payloadBytes, payloadsMatch, rawPayload } from '../payloads';
 
 const reportStateQuery = defineQuery<IWorkflowState, [Payload]>('report_state');
 const actionsSignal = defineSignal<[DoSignalActions]>('do_actions_signal');
@@ -183,11 +176,8 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     } else if (action.returnError) {
       throw new ApplicationFailure(action.returnError.failure?.message);
     } else if (action.continueAsNew) {
-      const nextRun = action.continueAsNew;
       await condition(allHandlersFinished);
-      await withHeaders(normalizeHeaders(nextRun.headers), () =>
-        continueAsNew(...(nextRun.arguments ?? []).map(rawPayload)),
-      );
+      await continueAsNew(...(action.continueAsNew.arguments ?? []).map(rawPayload));
     } else if (action.timer) {
       const ms = numify(action.timer.milliseconds);
       const sleeper = () => sleep(ms);
@@ -201,17 +191,16 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     } else if (action.execChildWorkflow) {
       const execChild = action.execChildWorkflow;
       await handleAwaitableChoice(
-        () =>
-          withHeaders(normalizeHeaders(execChild.headers), () =>
-            startChild(execChild.workflowType || 'kitchenSink', {
-              args: (execChild.input ?? []).map(rawPayload),
-              // Do not set workflowId field if not supplied
-              ...(execChild.workflowId && { workflowId: execChild.workflowId }),
-              typedSearchAttributes: decodeTypedSearchAttributes(
-                action?.execChildWorkflow?.searchAttributes,
-              ),
-            }),
-          ),
+        () => {
+          return startChild(execChild.workflowType || 'kitchenSink', {
+            args: (execChild.input ?? []).map(rawPayload),
+            // Do not set workflowId field if not supplied
+            ...(execChild.workflowId && { workflowId: execChild.workflowId }),
+            typedSearchAttributes: decodeTypedSearchAttributes(
+              action?.execChildWorkflow?.searchAttributes,
+            ),
+          });
+        },
         action.execChildWorkflow.awaitableChoice,
         async (task) => {
           await task;
@@ -228,9 +217,7 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
       const target = getExternalWorkflowHandle(signal.workflowId ?? '', signal.runId || undefined);
       await handleAwaitableChoice(
         () =>
-          withHeaders(normalizeHeaders(signal.headers), () =>
-            target.signal(signal.signalName ?? '', ...(signal.arg ? [rawPayload(signal.arg)] : [])),
-          ),
+          target.signal(signal.signalName ?? '', ...(signal.arg ? [rawPayload(signal.arg)] : [])),
         signal.awaitableChoice,
         async (task) => {
           await task;
@@ -407,23 +394,21 @@ function launchActivity(execActivity: IExecuteActivityAction): Promise<unknown> 
     retry: retryPolicyFromProto(execActivity.retryPolicy),
   };
 
-  return withHeaders(normalizeHeaders(execActivity.headers), () => {
-    if (execActivity.isLocal) {
-      return scheduleLocalActivity(actType, args, actArgs);
-    }
-    const priority = decodePriority(execActivity.priority);
-    return scheduleActivity(actType, args, {
-      ...actArgs,
-      taskQueue: execActivity.taskQueue || undefined,
-      cancellationType: convertCancelType(execActivity.remote?.cancellationType),
-      heartbeatTimeout: durationConvert(execActivity.heartbeatTimeout),
-      allowEagerDispatch: !execActivity.remote?.doNotEagerlyExecute,
-      priority: {
-        ...priority,
-        fairnessKey: execActivity.fairnessKey || priority.fairnessKey,
-        fairnessWeight: execActivity.fairnessWeight || priority.fairnessWeight,
-      },
-    });
+  if (execActivity.isLocal) {
+    return scheduleLocalActivity(actType, args, actArgs);
+  }
+  const priority = decodePriority(execActivity.priority);
+  return scheduleActivity(actType, args, {
+    ...actArgs,
+    taskQueue: execActivity.taskQueue || undefined,
+    cancellationType: convertCancelType(execActivity.remote?.cancellationType),
+    heartbeatTimeout: durationConvert(execActivity.heartbeatTimeout),
+    allowEagerDispatch: !execActivity.remote?.doNotEagerlyExecute,
+    priority: {
+      ...priority,
+      fairnessKey: execActivity.fairnessKey || priority.fairnessKey,
+      fairnessWeight: execActivity.fairnessWeight || priority.fairnessWeight,
+    },
   });
 }
 

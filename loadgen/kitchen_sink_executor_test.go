@@ -747,14 +747,13 @@ func TestKitchenSink(t *testing.T) {
 			},
 		},
 		{
-			name:     "ExternalCommandsAndHeaders",
+			name:     "ExternalCommands",
 			onlySDKs: []clioptions.Language{clioptions.LangTypeScript},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
 					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
 					StartToCloseTimeout: durationpb.New(5 * time.Second),
 					Locality:            &ExecuteActivityAction_Remote{Remote: &RemoteActivityOptions{DoNotEagerlyExecute: true}},
-					Headers:             map[string]*common.Payload{"activity": ConvertToPayload("activity")},
 				}}},
 				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
 					WorkflowId: "external-commands-target",
@@ -762,28 +761,25 @@ func TestKitchenSink(t *testing.T) {
 						NewAwaitWorkflowStateAction("status", "never"),
 					)})},
 					AwaitableChoice: &AwaitableChoice{Condition: &AwaitableChoice_WaitStarted{WaitStarted: &emptypb.Empty{}}},
-					Headers:         map[string]*common.Payload{"child": ConvertToPayload("child")},
 				}}},
 				&Action{Variant: &Action_SendSignal{SendSignal: &SendSignalAction{
 					WorkflowId: "external-commands-target",
 					SignalName: "custom",
-					Headers:    map[string]*common.Payload{"signal": ConvertToPayload("signal")},
 				}}},
 				&Action{Variant: &Action_CancelWorkflow{CancelWorkflow: &CancelWorkflowAction{
 					WorkflowId: "external-commands-target",
 				}}},
 				&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
 					Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(NewEmptyReturnResultAction())})},
-					Headers:   map[string]*common.Payload{"next-run": ConvertToPayload("next-run")},
 				}}},
 			)}},
 			firstRunHistoryMatcher: PartialHistoryMatcher(`
-				ActivityTaskScheduled {"header":{"fields":{"activity":{"data":"ImFjdGl2aXR5Ig=="}}}}
+				ActivityTaskScheduled
 				...
-				StartChildWorkflowExecutionInitiated {"header":{"fields":{"child":{"data":"ImNoaWxkIg=="}}}}
+				StartChildWorkflowExecutionInitiated {"workflowId":"external-commands-target"}
 				ChildWorkflowExecutionStarted
 				...
-				SignalExternalWorkflowExecutionInitiated {"header":{"fields":{"signal":{"data":"InNpZ25hbCI="}}}}
+				SignalExternalWorkflowExecutionInitiated
 				ExternalWorkflowExecutionSignaled
 				...
 				RequestCancelExternalWorkflowExecutionInitiated {"workflowExecution":{"workflowId":"external-commands-target"}}
@@ -791,7 +787,7 @@ func TestKitchenSink(t *testing.T) {
 				...
 				WorkflowExecutionContinuedAsNew`),
 			historyMatcher: PartialHistoryMatcher(`
-				WorkflowExecutionStarted {"header":{"fields":{"next-run":{"data":"Im5leHQtcnVuIg=="}}}}
+				WorkflowExecutionStarted
 				...
 				WorkflowExecutionCompleted`),
 		},

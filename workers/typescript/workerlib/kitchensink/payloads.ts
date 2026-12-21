@@ -1,4 +1,4 @@
-import { ApplicationFailure, RawValue, type Headers } from '@temporalio/common';
+import { ApplicationFailure, RawValue } from '@temporalio/common';
 import { temporal } from './protos/root';
 import Payload = temporal.api.common.v1.Payload;
 import IPayload = temporal.api.common.v1.IPayload;
@@ -23,22 +23,12 @@ export function payloadBytes(value: unknown): Uint8Array {
   throw ApplicationFailure.nonRetryable('Invalid protobuf payload bytes');
 }
 
-function normalizePayload(value: IPayload): Payload {
+export function rawPayload(value: IPayload): RawValue {
   const metadata: Record<string, Uint8Array> = {};
   for (const [key, bytes] of Object.entries(value.metadata ?? {})) {
     metadata[key] = payloadBytes(bytes);
   }
-  return Payload.create({ metadata, data: payloadBytes(value.data) });
-}
-
-export function rawPayload(value: IPayload): RawValue {
-  return RawValue.fromPayload(normalizePayload(value));
-}
-
-export function normalizeHeaders(headers: Record<string, IPayload> | null | undefined): Headers {
-  return Object.fromEntries(
-    Object.entries(headers ?? {}).map(([key, payload]) => [key, normalizePayload(payload)]),
-  );
+  return RawValue.fromPayload(Payload.create({ metadata, data: payloadBytes(value.data) }));
 }
 
 export function payloadsMatch(expected: IPayload, actual: IPayload): boolean {
