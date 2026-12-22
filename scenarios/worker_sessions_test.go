@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/omes/clioptions"
+	"github.com/temporalio/omes/devserver"
+	"github.com/temporalio/omes/internal/workerctl"
 	"github.com/temporalio/omes/internal/workertest"
 	"github.com/temporalio/omes/loadgen"
 	enumspb "go.temporal.io/api/enums/v1"
@@ -24,11 +26,88 @@ import (
 // multi-session workers).
 const workerSessionsServerRef = "c10d4207d3483a28ed070d5edf2a0ea9e46d938c"
 
+// workerSessionsDynamicConfig is the dynamic config the worker session scenarios need between them.
+var workerSessionsDynamicConfig = map[string]any{
+	"frontend.enableSingleSessionWorkers": true,
+	"frontend.enableMultiSessionWorkers":  true,
+	"system.enableActivityEagerExecution": false,
+	"activity.enableStandalone":           true,
+}
+
+const (
+	// workerSessionsRegistryTTL is the dev server's worker registry TTL: a workflow on a killed worker moves within
+	// it plus an eviction interval, instead of the default 5m plus 1m. It is 20 heartbeat intervals, so the registry
+	// never evicts a live worker.
+	workerSessionsRegistryTTL              = 20 * workerSessionsHeartbeatInterval
+	workerSessionsRegistryEvictionInterval = 2 * time.Second
+)
+
+// workerSessionsTestEnv is the server and the Python worker build that the worker session tests share.
+type workerSessionsTestEnv struct {
+	// server is the dev server, or nil when the tests run against the existing server at serverAddress; see
+	// useExistingServer.
+	server        *devserver.Server
+	serverAddress string
+	// dirName is the Python worker's directory in workers/python.
+	dirName string
+}
+
+// TestWorkerSessions runs the worker session scenarios against one server, with one Python worker build. It needs a
+// Python SDK with worker session support (temporalio/sdk-python#2190): set OMES_TEST_PYTHON_SDK to its checkout or
+// version. It starts a dev server with workerSessionsDynamicConfig, unless OMES_TEST_SERVER_ADDRESS is set; see
+// useExistingServer. Run it with go test -timeout 30m: against an existing server, a step after a kill alone can take
+// up to the server's default worker registry TTL (5m) plus workerSessionsMoveMargin, beyond the go test default of 10m.
 func TestWorkerSessions(t *testing.T) {
-	c, run, _ := runWorkerSessionsTest(t, "worker_sessions", workerSessionsExecutor{}, map[string]any{
-		"frontend.enableSingleSessionWorkers": true,
-		"system.enableActivityEagerExecution": false,
-	}, nil)
+	sdkVersion := os.Getenv("OMES_TEST_PYTHON_SDK")
+	if sdkVersion == "" {
+		t.Skip("OMES_TEST_PYTHON_SDK is not set")
+	}
+	var env workerSessionsTestEnv
+	if env.serverAddress = os.Getenv("OMES_TEST_SERVER_ADDRESS"); env.serverAddress != "" {
+		t.Logf("Not starting a dev server: %s must run %s or later with this dynamic config: %v, and the namespace "+
+			"must have the Keyword search attribute %s", env.serverAddress, workerSessionsServerRef, workerSessionsDynamicConfig,
+			loadgen.OmesExecutionIDSearchAttribute)
+	} else {
+		dynamicConfig := map[string]any{
+			"matching.workerRegistryEntryTTL":         workerSessionsRegistryTTL.String(),
+			"matching.workerRegistryEvictionInterval": workerSessionsRegistryEvictionInterval.String(),
+		}
+		maps.Copy(dynamicConfig, workerSessionsDynamicConfig)
+		env.server = workertest.StartDevServer(t,
+			workertest.WithServerRef(workerSessionsServerRef),
+			workertest.WithDynamicConfig(dynamicConfig),
+		)
+		// Registered once: the versioning modes run in parallel, and concurrent AddSearchAttributes calls on one
+		// namespace race on a SQL server.
+		c, err := client.Dial(client.Options{HostPort: env.server.FrontendHostPort()})
+		require.NoError(t, err)
+		defer c.Close()
+		info := loadgen.ScenarioInfo{Client: c, Namespace: client.DefaultNamespace}
+		require.NoError(t, info.RegisterDefaultSearchAttributes(t.Context()))
+	}
+	repoDir, err := filepath.Abs("..")
+	require.NoError(t, err)
+	baseDir := workerctl.BaseDir(repoDir, clioptions.LangPython)
+	env.dirName, err = buildPythonWorker(t.Context(), zaptest.NewLogger(t).Sugar(), baseDir, sdkVersion)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.RemoveAll(filepath.Join(baseDir, env.dirName))) })
+
+	t.Run("single", func(t *testing.T) { testWorkerSessionsSingle(t, env) })
+	t.Run("multi", func(t *testing.T) { testWorkerSessionsMulti(t, env) })
+	t.Run("versioning", func(t *testing.T) { testWorkerSessionsVersioning(t, env) })
+}
+
+// killOptions are the scenario options of a scenario that kills a worker: on the dev server, its worker registry TTL.
+// An existing server's TTL is the scenario's default, the server default.
+func (env workerSessionsTestEnv) killOptions() map[string]string {
+	if env.server == nil {
+		return nil
+	}
+	return map[string]string{workerSessionsRegistryTTLFlag: workerSessionsRegistryTTL.String()}
+}
+
+func testWorkerSessionsSingle(t *testing.T, env workerSessionsTestEnv) {
+	c, run, _ := runWorkerSessionsTest(t, env, "worker_sessions", workerSessionsExecutor{}, nil)
 	names := newWorkerSessionNames(run)
 
 	secondRun := workflowHistory(t, c, names.Bound, "")
@@ -96,24 +175,16 @@ func TestWorkerSessions(t *testing.T) {
 		WorkflowExecutionTerminated`).Match(t, workflowHistory(t, c, names.Other, "")))
 }
 
-// runWorkerSessionsTest runs the scenario's single iteration with these options against a dev server with worker
-// sessions and this dynamic config, and returns a client, the iteration's run and the scenario's logs. It needs a Python
-// SDK with worker session support (temporalio/sdk-python#2190): set OMES_TEST_PYTHON_SDK to its checkout or version.
-// With OMES_TEST_SERVER_ADDRESS set, it runs against that server instead, which must already have this dynamic config;
-// see useExistingServer. Run these tests with go test -timeout 30m: a step after a kill alone can take
-// workerSessionsMoveTimeout, beyond the go test default of 10m.
+// runWorkerSessionsTest runs the scenario's single iteration with these options on the shared server and worker build,
+// and returns a client, the iteration's run and the scenario's logs.
 func runWorkerSessionsTest(
 	t *testing.T,
+	env workerSessionsTestEnv,
 	scenarioName string,
 	executor loadgen.Executor,
-	dynamicConfig map[string]any,
 	scenarioOptions map[string]string,
 ) (client.Client, *loadgen.Run, workertest.TestResult) {
-	sdkVersion := os.Getenv("OMES_TEST_PYTHON_SDK")
-	if sdkVersion == "" {
-		t.Skip("OMES_TEST_PYTHON_SDK is not set")
-	}
-	options := map[string]string{PythonSDKVersionFlag: sdkVersion}
+	options := map[string]string{PythonWorkerDirNameFlag: env.dirName}
 	maps.Copy(options, scenarioOptions)
 	repoDir, err := filepath.Abs("..")
 	require.NoError(t, err)
@@ -125,33 +196,27 @@ func runWorkerSessionsTest(
 		Logger:        zaptest.NewLogger(t).Sugar(),
 		RootPath:      repoDir,
 		Configuration: loadgen.RunConfiguration{Iterations: 1},
-		Options:       loadgen.MustResolveScenarioOptions(scenarioName, options),
 	}
 
-	// A step after a kill can take workerSessionsMoveTimeout, on top of the worker build and every other step.
+	// A step after a kill can take workerSessionsMoveTimeout, on top of every other step.
 	envOptions := []workertest.TestEnvOption{workertest.WithExecutorTimeout(15 * time.Minute)}
-	if address := os.Getenv("OMES_TEST_SERVER_ADDRESS"); address != "" {
-		useExistingServer(t, &info.ClientOptions, address)
-		// A Cloud namespace rejects AddSearchAttributes from its own clients; its owner adds them instead.
-		info.Configuration.DoNotRegisterSearchAttributes = true
-		t.Logf("Not starting a dev server: %s must run %s or later with this dynamic config: %v, and the "+
-			"namespace must have the Keyword search attribute %s", address, workerSessionsServerRef, dynamicConfig,
-			loadgen.OmesExecutionIDSearchAttribute)
+	// TestWorkerSessions registered the search attributes on the dev server. A Cloud namespace rejects
+	// AddSearchAttributes from its own clients; its owner adds them instead.
+	info.Configuration.DoNotRegisterSearchAttributes = true
+	if env.server == nil {
+		useExistingServer(t, &info.ClientOptions, env.serverAddress)
 		envOptions = append(envOptions, workertest.WithServer(&info.ClientOptions))
 	} else {
-		server := workertest.StartDevServer(t,
-			workertest.WithServerRef(workerSessionsServerRef),
-			workertest.WithDynamicConfig(dynamicConfig),
-		)
-		require.NoError(t, info.ClientOptions.FlagSet().Set("server-address", server.FrontendHostPort()))
-		envOptions = append(envOptions, workertest.WithDevServer(server))
+		require.NoError(t, info.ClientOptions.FlagSet().Set("server-address", env.server.FrontendHostPort()))
+		envOptions = append(envOptions, workertest.WithDevServer(env.server))
 	}
-	env := workertest.SetupTestEnvironment(t, envOptions...)
-	info.Namespace = env.Namespace()
-	require.NoError(t, info.ClientOptions.FlagSet().Set("namespace", env.Namespace()))
-	result, err := env.RunExecutorTest(t, executor, info, clioptions.LangPython, workertest.WithoutWorker())
+	info.Options = loadgen.MustResolveScenarioOptions(scenarioName, options)
+	testEnv := workertest.SetupTestEnvironment(t, envOptions...)
+	info.Namespace = testEnv.Namespace()
+	require.NoError(t, info.ClientOptions.FlagSet().Set("namespace", testEnv.Namespace()))
+	result, err := testEnv.RunExecutorTest(t, executor, info, clioptions.LangPython, workertest.WithoutWorker())
 	require.NoError(t, err)
-	return env.TemporalClient(), info.NewRun(1), result
+	return testEnv.TemporalClient(), info.NewRun(1), result
 }
 
 // useExistingServer points options, which the scenario's workers and the test's client share, at address and the

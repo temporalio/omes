@@ -61,16 +61,17 @@ func init() {
 			"rollback, while a workflow pinned to v2 stays there. au-mid-switch: session activities started on v1 " +
 			"before the switch finish there, and one not started yet runs on v2. pinned: a pinned workflow stays on " +
 			"its v1 worker after v2 becomes Current and, when that worker dies, moves to the other v1 worker (which, " +
-			"as in worker_sessions_multi, can take up to the worker registry TTL). " +
+			"as in worker_sessions_multi, can take up to the server-worker-registry-ttl option). " +
 			"upgrade-on-can: a pinned workflow moves to v2 by continuing as new with the auto-upgrade initial " +
 			"behavior. ramping: workflows started with v2 ramping stay on a worker of their version. " +
 			"unversioned-to-versioned: a workflow bound to an unversioned worker moves to v2 when it becomes Current. " +
+			"Deletes each mode's deployment at the end, best effort. " +
 			"Starts its own Python workers, so run it without a worker. Requires dynamic config " +
 			"frontend.enableMultiSessionWorkers=true, system.enableActivityEagerExecution=false and " +
 			"activity.enableStandalone=true on the namespace, and Worker Deployment versioning (on by default).",
 		Options: func(o *loadgen.OptionSet) {
-			o.String(PythonSDKVersionFlag, "", "Python SDK version, or path to an SDK checkout, with worker session support.")
-			o.MarkRequired(PythonSDKVersionFlag)
+			pythonWorkerOptions(o)
+			workerRegistryTTLOption(o)
 			o.String(workerSessionsVersioningModeFlag, workerSessionsVersioningAllModes,
 				"Mode to run, or all to run every mode: "+strings.Join(modes, ", ")+".")
 		},
@@ -170,7 +171,10 @@ func runWorkerSessionsVersioningMode(
 		workerSessionsIteration: newWorkerSessionsIteration(ctx, run, baseDir, dirName),
 		names:                   newWorkerSessionsVersioningNames(run, mode),
 	}
-	defer func() { err = m.finish(err, m.names.Workflows...) }()
+	defer func() {
+		err = m.finish(err, m.names.Workflows...)
+		m.deleteDeployment()
+	}()
 	return mode.run(m)
 }
 
@@ -351,9 +355,11 @@ func (m *workerSessionsVersioningMode) pinned() error {
 	}); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workerSessionsMoveTimeout, workflow, m.names.otherV1(first)); err != nil {
+	exited := time.Now()
+	if err := m.sessionActivities(workerSessionsMoveTimeout(m.run), workflow, m.names.otherV1(first)); err != nil {
 		return err
 	}
+	logMove(m.run, workflow, first, exited)
 	return m.complete(workflow)
 }
 
@@ -515,21 +521,8 @@ func (m *workerSessionsVersioningMode) setRamping(buildID string, percentage flo
 // yet, since workers register it as they poll, and waits until the change has reached the task queues.
 func (m *workerSessionsVersioningMode) route(ctx context.Context, change func(client.WorkerDeploymentHandle) error) error {
 	handle := m.run.Client.WorkerDeploymentClient().GetHandle(m.names.Deployment)
-	for {
-		err := change(handle)
-		if err == nil {
-			break
-		}
-		var notFound *serviceerror.NotFound
-		var failedPrecondition *serviceerror.FailedPrecondition
-		if !errors.As(err, &notFound) && !errors.As(err, &failedPrecondition) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("%w: %w", ctx.Err(), err)
-		case <-time.After(workerSessionsPollInterval):
-		}
+	if err := retryWhileNotReady(ctx, func() error { return change(handle) }); err != nil {
+		return err
 	}
 	for {
 		response, err := m.run.Client.WorkflowService().DescribeWorkerDeployment(ctx, &workflowservice.DescribeWorkerDeploymentRequest{
@@ -548,6 +541,88 @@ func (m *workerSessionsVersioningMode) route(ctx context.Context, change func(cl
 		case <-time.After(workerSessionsPollInterval):
 		}
 	}
+}
+
+// retryWhileNotReady calls fn until the server neither misses what fn needs nor rejects fn's precondition.
+func retryWhileNotReady(ctx context.Context, fn func() error) error {
+	for {
+		err := fn()
+		var notFound *serviceerror.NotFound
+		var failedPrecondition *serviceerror.FailedPrecondition
+		if !errors.As(err, &notFound) && !errors.As(err, &failedPrecondition) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", ctx.Err(), err)
+		case <-time.After(workerSessionsPollInterval):
+		}
+	}
+}
+
+// deleteDeployment deletes the mode's Worker Deployment once its workers have stopped, so that runs do not use up the
+// namespace's deployments (matching.maxDeployments, default 100). It is best effort: a failure is only logged.
+func (m *workerSessionsVersioningMode) deleteDeployment() {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), workerSessionsStepTimeout)
+	defer cancel()
+	if err := m.deleteDeploymentAndVersions(ctx); err != nil {
+		m.run.Logger.Warnf("Failed deleting Worker Deployment %s: %v", m.names.Deployment, err)
+	} else {
+		m.run.Logger.Infof("Deleted Worker Deployment %s", m.names.Deployment)
+	}
+}
+
+// deleteDeploymentAndVersions takes every version of the deployment out of its routing, deletes the versions, which
+// the server refuses while one is Current or Ramping or still has pollers, and then deletes the deployment, which the
+// server refuses while it has versions.
+func (m *workerSessionsVersioningMode) deleteDeploymentAndVersions(ctx context.Context) error {
+	deployments := m.run.Client.WorkerDeploymentClient()
+	handle := deployments.GetHandle(m.names.Deployment)
+	description, err := handle.Describe(ctx, client.WorkerDeploymentDescribeOptions{})
+	if err != nil {
+		// A mode that failed before a worker registered the deployment has none.
+		return ignoreNotFound(err)
+	}
+	routing := description.Info.RoutingConfig
+	if routing.RampingVersion != nil {
+		if err := m.route(ctx, func(handle client.WorkerDeploymentHandle) error {
+			_, err := handle.SetRampingVersion(ctx, client.WorkerDeploymentSetRampingVersionOptions{})
+			return err
+		}); err != nil {
+			return fmt.Errorf("unsetting the Ramping version: %w", err)
+		}
+	}
+	if routing.CurrentVersion != nil {
+		if err := m.route(ctx, func(handle client.WorkerDeploymentHandle) error {
+			// No unversioned worker polls any more, so nothing would take the deployment's task queues.
+			_, err := handle.SetCurrentVersion(ctx, client.WorkerDeploymentSetCurrentVersionOptions{IgnoreMissingTaskQueues: true})
+			return err
+		}); err != nil {
+			return fmt.Errorf("unsetting the Current version: %w", err)
+		}
+	}
+	for _, version := range description.Info.VersionSummaries {
+		buildID := version.Version.BuildID
+		if err := retryWhileNotReady(ctx, func() error {
+			// The mode's workflows are closed, so draining would wait for nothing.
+			_, err := handle.DeleteVersion(ctx, client.WorkerDeploymentDeleteVersionOptions{BuildID: buildID, SkipDrainage: true})
+			return ignoreNotFound(err)
+		}); err != nil {
+			return fmt.Errorf("deleting version %s: %w", buildID, err)
+		}
+	}
+	return retryWhileNotReady(ctx, func() error {
+		_, err := deployments.Delete(ctx, client.WorkerDeploymentDeleteOptions{Name: m.names.Deployment})
+		return ignoreNotFound(err)
+	})
+}
+
+// ignoreNotFound treats a version or deployment that is already gone as deleted.
+func ignoreNotFound(err error) error {
+	if errors.As(err, new(*serviceerror.NotFound)) {
+		return nil
+	}
+	return err
 }
 
 func (m *workerSessionsVersioningMode) startOptions(workflowID string) client.StartWorkflowOptions {

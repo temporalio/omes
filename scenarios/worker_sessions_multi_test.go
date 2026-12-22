@@ -11,12 +11,8 @@ import (
 	historypb "go.temporal.io/api/history/v1"
 )
 
-func TestWorkerSessionsMulti(t *testing.T) {
-	c, run, result := runWorkerSessionsTest(t, "worker_sessions_multi", workerSessionsMultiExecutor{}, map[string]any{
-		"frontend.enableMultiSessionWorkers":  true,
-		"system.enableActivityEagerExecution": false,
-		"activity.enableStandalone":           true,
-	}, nil)
+func testWorkerSessionsMulti(t *testing.T, env workerSessionsTestEnv) {
+	c, run, result := runWorkerSessionsTest(t, env, "worker_sessions_multi", workerSessionsMultiExecutor{}, env.killOptions())
 	names := newWorkerSessionsMultiNames(run)
 
 	secondRun := workflowHistory(t, c, names.Workflow, "")

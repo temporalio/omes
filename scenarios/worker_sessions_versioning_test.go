@@ -2,10 +2,12 @@ package scenarios
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/omes/internal/workertest"
 	enumspb "go.temporal.io/api/enums/v1"
@@ -13,7 +15,7 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
-func TestWorkerSessionsVersioning(t *testing.T) {
+func testWorkerSessionsVersioning(t *testing.T, env workerSessionsTestEnv) {
 	checks := map[string]func(t *testing.T, v workerSessionsVersioningCheck){
 		"au":                       checkWorkerSessionsAutoUpgrade,
 		"au-mid-switch":            checkWorkerSessionsAutoUpgradeMidSwitch,
@@ -24,13 +26,14 @@ func TestWorkerSessionsVersioning(t *testing.T) {
 	}
 	for _, mode := range workerSessionsVersioningModes {
 		t.Run(mode.name, func(t *testing.T) {
+			// Each mode has its own task queue, deployment and workers.
+			t.Parallel()
 			require.Contains(t, checks, mode.name)
-			c, run, result := runWorkerSessionsTest(t, "worker_sessions_versioning", workerSessionsVersioningExecutor{}, map[string]any{
-				"frontend.enableMultiSessionWorkers":  true,
-				"system.enableActivityEagerExecution": false,
-				"activity.enableStandalone":           true,
-			}, map[string]string{workerSessionsVersioningModeFlag: mode.name})
+			options := map[string]string{workerSessionsVersioningModeFlag: mode.name}
+			maps.Copy(options, env.killOptions())
+			c, run, result := runWorkerSessionsTest(t, env, "worker_sessions_versioning", workerSessionsVersioningExecutor{}, options)
 			names := newWorkerSessionsVersioningNames(run, mode)
+			requireNoDeployment(t, c, names.Deployment)
 			v := workerSessionsVersioningCheck{c: c, names: names, result: result, queues: make(map[string]string)}
 			// The SDK names a multi-session worker's worker queue after its instance key, which the scenario logs.
 			for _, identity := range append(names.V1[:], names.V2) {
@@ -39,6 +42,25 @@ func TestWorkerSessionsVersioning(t *testing.T) {
 			checks[mode.name](t, v)
 		})
 	}
+}
+
+// requireNoDeployment checks that the scenario deleted the mode's Worker Deployment.
+func requireNoDeployment(t *testing.T, c client.Client, deployment string) {
+	t.Helper()
+	// Listing reads visibility, which can lag the deletion.
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		deployments, err := c.WorkerDeploymentClient().List(t.Context(), client.WorkerDeploymentListOptions{})
+		if !assert.NoError(collect, err) {
+			return
+		}
+		for deployments.HasNext() {
+			entry, err := deployments.Next()
+			if !assert.NoError(collect, err) {
+				return
+			}
+			assert.NotEqual(collect, deployment, entry.Name)
+		}
+	}, workerSessionsStepTimeout, workerSessionsPollInterval)
 }
 
 // workerSessionsVersioningCheck is what a mode's checks read.

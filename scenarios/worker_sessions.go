@@ -21,6 +21,7 @@ import (
 	workerpb "go.temporal.io/api/worker/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
+	"go.uber.org/zap"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -28,16 +29,18 @@ import (
 const (
 	// PythonSDKVersionFlag is the Python SDK the scenario builds its workers from.
 	PythonSDKVersionFlag = "python-sdk-version"
+	// PythonWorkerDirNameFlag names a Python worker directory that omes prepare-worker built, which the scenario runs
+	// its workers from instead of building its own.
+	PythonWorkerDirNameFlag = "python-worker-dir-name"
 
 	workerSessionsShutdownTimeout = 10 * time.Second
 	// workerSessionsStepTimeout bounds every other step, so a step that never completes fails the iteration.
-	workerSessionsStepTimeout = 30 * time.Second
-	// workerSessionsMoveTimeout bounds the step that moves a workflow off a worker the scenario killed. If its first
-	// push misses the dead worker's queue drain, the workflow moves only once the server's worker registry evicts the
-	// worker: matching.workerRegistryEntryTTL (default 5m) after its last heartbeat, at the next eviction run
-	// (matching.workerRegistryEvictionInterval, default 1m).
-	workerSessionsMoveTimeout  = 8 * time.Minute
+	workerSessionsStepTimeout  = 30 * time.Second
 	workerSessionsPollInterval = 100 * time.Millisecond
+	// workerSessionsHeartbeatInterval is every worker's heartbeat interval. Steps read heartbeats, and a worker's first
+	// one can take a full interval, so the SDK default (60s) would not fit in a step; a server with a short worker
+	// registry TTL would also evict a live worker.
+	workerSessionsHeartbeatInterval = time.Second
 )
 
 func init() {
@@ -47,13 +50,17 @@ func init() {
 			"and keeps it across continue-as-new. Starts its own Python workers, so run it without a worker. " +
 			"Requires dynamic config frontend.enableSingleSessionWorkers=true and system.enableActivityEagerExecution=false " +
 			"on the namespace; with eager activities on, session activities skip Matching and their placement is not exercised.",
-		Options: func(o *loadgen.OptionSet) {
-			o.String(PythonSDKVersionFlag, "", "Python SDK version, or path to an SDK checkout, with worker session support.")
-			o.MarkRequired(PythonSDKVersionFlag)
-		},
+		Options:              pythonWorkerOptions,
 		DefaultConfiguration: &loadgen.RunConfiguration{Iterations: 1},
 		ExecutorFn:           func() loadgen.Executor { return workerSessionsExecutor{} },
 	})
+}
+
+// pythonWorkerOptions declares where a worker session scenario gets its Python worker: exactly one of these is set.
+func pythonWorkerOptions(o *loadgen.OptionSet) {
+	o.String(PythonSDKVersionFlag, "", "Python SDK version, or path to an SDK checkout, with worker session support.")
+	o.String(PythonWorkerDirNameFlag, "", "Directory in workers/python of a worker that omes prepare-worker built from "+
+		"such an SDK, to run instead of building one.")
 }
 
 type workerSessionsExecutor struct{}
@@ -93,7 +100,7 @@ func (e workerSessionsExecutor) Run(ctx context.Context, info loadgen.ScenarioIn
 	return runWorkerSessionsScenario(ctx, info, e.executeIteration)
 }
 
-// runWorkerSessionsScenario builds the Python worker once and runs the single iteration with it.
+// runWorkerSessionsScenario runs the single iteration with the prepared Python worker, or builds one for it.
 func runWorkerSessionsScenario(
 	ctx context.Context,
 	info loadgen.ScenarioInfo,
@@ -104,20 +111,19 @@ func runWorkerSessionsScenario(
 	if info.Configuration.Iterations != 1 || info.Configuration.MaxIterationAttempts > 1 {
 		return fmt.Errorf("%s runs exactly one iteration with one attempt: use --iterations 1", info.ScenarioName)
 	}
-	// Build the worker once; each process then loads it from this directory.
-	baseDir := workerctl.BaseDir(info.RootPath, clioptions.LangPython)
-	dirName := "omes-temp-sessions-" + info.ExecutionID
-	builder := workerctl.Builder{
-		DirName: dirName,
-		SdkOptions: clioptions.SdkOptions{
-			Language: clioptions.LangPython,
-			Version:  info.OptionString(PythonSDKVersionFlag),
-		},
-		Logger: info.Logger.Named("python-builder"),
+	sdkVersion, dirName := info.OptionString(PythonSDKVersionFlag), info.OptionString(PythonWorkerDirNameFlag)
+	if (sdkVersion == "") == (dirName == "") {
+		return fmt.Errorf("%s needs exactly one of the options %s and %s", info.ScenarioName, PythonSDKVersionFlag,
+			PythonWorkerDirNameFlag)
 	}
-	defer os.RemoveAll(filepath.Join(baseDir, dirName))
-	if _, err := builder.Build(ctx, baseDir); err != nil {
-		return fmt.Errorf("failed building Python worker: %w", err)
+	// Each worker process loads the worker from this directory.
+	baseDir := workerctl.BaseDir(info.RootPath, clioptions.LangPython)
+	if dirName == "" {
+		var err error
+		if dirName, err = buildPythonWorker(ctx, info.Logger, baseDir, sdkVersion); err != nil {
+			return err
+		}
+		defer os.RemoveAll(filepath.Join(baseDir, dirName))
 	}
 
 	executor := &loadgen.GenericExecutor{
@@ -126,6 +132,24 @@ func runWorkerSessionsScenario(
 		},
 	}
 	return executor.Run(ctx, info)
+}
+
+// buildPythonWorker builds the Python worker from sdkVersion in a new directory in baseDir and returns the directory's
+// name; the caller removes it.
+func buildPythonWorker(ctx context.Context, logger *zap.SugaredLogger, baseDir, sdkVersion string) (string, error) {
+	dir, err := os.MkdirTemp(baseDir, "omes-temp-sessions-")
+	if err != nil {
+		return "", fmt.Errorf("failed creating Python worker directory: %w", err)
+	}
+	builder := workerctl.Builder{
+		DirName:    filepath.Base(dir),
+		SdkOptions: clioptions.SdkOptions{Language: clioptions.LangPython, Version: sdkVersion},
+		Logger:     logger.Named("python-builder"),
+	}
+	if _, err := builder.Build(ctx, baseDir); err != nil {
+		return "", errors.Join(fmt.Errorf("failed building Python worker: %w", err), os.RemoveAll(dir))
+	}
+	return builder.DirName, nil
 }
 
 func (e workerSessionsExecutor) executeIteration(
@@ -137,7 +161,10 @@ func (e workerSessionsExecutor) executeIteration(
 	iteration := newWorkerSessionsIteration(ctx, run, baseDir, dirName)
 	defer func() { err = iteration.finish(err, names.Bound, names.Other) }()
 	startWorker, step := iteration.startWorker, iteration.step
-	sessionWorkerFlags := map[string]string{"worker-session-stable-identity": names.StableIdentity}
+	sessionWorkerFlags := map[string]string{
+		"worker-session-stable-identity": names.StableIdentity,
+		"worker-heartbeat-interval":      workerSessionsHeartbeatInterval.String(),
+	}
 
 	stopFirst, _, err := startWorker(names.FirstProcess, run.TaskQueue(), sessionWorkerFlags)
 	if err != nil {
@@ -159,9 +186,8 @@ func (e workerSessionsExecutor) executeIteration(
 	// The plain worker starts only now, so the first workflow task could only go to the single-session worker.
 	// It takes no workflow tasks, so it cannot take the other workflow's either.
 	if _, _, err := startWorker(names.Plain, names.PlainTaskQueue, map[string]string{
-		"worker-activities-only": "true",
-		// awaitPollers reads its heartbeats; the SDK default interval (60s) would not fit in a step.
-		"worker-heartbeat-interval": "1s",
+		"worker-activities-only":    "true",
+		"worker-heartbeat-interval": workerSessionsHeartbeatInterval.String(),
 	}); err != nil {
 		return err
 	}

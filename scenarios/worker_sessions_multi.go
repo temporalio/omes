@@ -20,23 +20,38 @@ func init() {
 		Description: "Checks multi-session workers end to end in a single iteration: a workflow bound to one of two " +
 			"workers stays on it while the other polls, moves to the other worker when the first shuts down " +
 			"gracefully (at once if the next push comes while the first worker's queue drains, otherwise once the " +
-			"server's worker registry evicts the first worker: matching.workerRegistryEntryTTL, default 5m, plus up to " +
-			"an eviction interval), and keeps the new worker across continue-as-new. Starts its own Python workers " +
+			"server's worker registry evicts the first worker: the server-worker-registry-ttl option, plus up to an " +
+			"eviction interval), and keeps the new worker across continue-as-new. Starts its own Python workers " +
 			"and kills the first through a standalone activity on its control queue, so run it without a worker. " +
 			"Requires dynamic config frontend.enableMultiSessionWorkers=true, system.enableActivityEagerExecution=false and " +
 			"activity.enableStandalone=true on the namespace; with eager activities on, session activities skip " +
 			"Matching and their placement is not exercised.",
 		Options: func(o *loadgen.OptionSet) {
-			o.String(PythonSDKVersionFlag, "", "Python SDK version, or path to an SDK checkout, with worker session support.")
-			o.MarkRequired(PythonSDKVersionFlag)
+			pythonWorkerOptions(o)
+			workerRegistryTTLOption(o)
 		},
 		DefaultConfiguration: &loadgen.RunConfiguration{Iterations: 1},
 		ExecutorFn:           func() loadgen.Executor { return workerSessionsMultiExecutor{} },
 	})
 }
 
-// workerSessionsMultiActivities is how many session activities run while the workflow is bound to each worker.
-const workerSessionsMultiActivities = 10
+const (
+	// workerSessionsMultiActivities is how many session activities run while the workflow is bound to each worker.
+	workerSessionsMultiActivities = 10
+
+	workerSessionsRegistryTTLFlag = "server-worker-registry-ttl"
+	// workerSessionsMoveMargin is how much longer than the worker registry TTL a step that moves a workflow off a
+	// killed worker may take: the registry evicts the worker at its next eviction run after the TTL
+	// (matching.workerRegistryEvictionInterval, default 1m), then the step's own work follows.
+	workerSessionsMoveMargin = 3 * time.Minute
+)
+
+// workerRegistryTTLOption declares the server's worker registry TTL, which bounds how long a workflow takes to move
+// off a worker the scenario killed.
+func workerRegistryTTLOption(o *loadgen.OptionSet) {
+	o.Duration(workerSessionsRegistryTTLFlag, 5*time.Minute, "The server's matching.workerRegistryEntryTTL; this "+
+		"does not change it.")
+}
 
 type workerSessionsMultiExecutor struct{}
 
@@ -127,11 +142,13 @@ func (e workerSessionsMultiExecutor) executeIteration(
 	}); err != nil {
 		return err
 	}
-	if err := step("session activities on "+second, workerSessionsMoveTimeout, func(ctx context.Context) error {
+	exited := time.Now()
+	if err := step("session activities on "+second, workerSessionsMoveTimeout(run), func(ctx context.Context) error {
 		return doActionsUpdate(ctx, run.Client, names.Workflow, noopActivitySet(newWorkflowSession(), workerSessionsMultiActivities))
 	}); err != nil {
 		return err
 	}
+	logMove(run, names.Workflow, first, exited)
 
 	var nextRunID string
 	if err := step("continue-as-new", workerSessionsStepTimeout, func(ctx context.Context) (err error) {
@@ -158,10 +175,9 @@ func (e workerSessionsMultiExecutor) executeIteration(
 // multiSessionWorkerFlags are the flags of a multi-session worker that can be killed through its control queue.
 func multiSessionWorkerFlags() map[string]string {
 	return map[string]string{
-		"worker-multi-session": "true",
-		"worker-control-queue": "true",
-		// A worker's first heartbeat can take a full interval, so the SDK default (60s) would not fit in a step.
-		"worker-heartbeat-interval": "1s",
+		"worker-multi-session":      "true",
+		"worker-control-queue":      "true",
+		"worker-heartbeat-interval": workerSessionsHeartbeatInterval.String(),
 	}
 }
 
@@ -204,7 +220,8 @@ func logInstanceKeys(ctx context.Context, run *loadgen.Run, taskQueue string, id
 // heartbeat says shutting down, and only then drains the queue again.
 func killWorker(ctx context.Context, run *loadgen.Run, taskQueue, identity string, awaitExit awaitWorkerExit) error {
 	run.Logger.Infof("Killing worker %s: unless the next push comes while its queue drains, its workflow moves only "+
-		"once the server's worker registry evicts the worker, which can take minutes (TTL default 5m)", identity)
+		"once the server's worker registry evicts the worker, after the registry TTL (%v)", identity,
+		run.OptionDuration(workerSessionsRegistryTTLFlag))
 	return awaitExit(ctx, func(ctx context.Context) error {
 		_, err := run.Client.ExecuteActivity(ctx, client.StartActivityOptions{
 			ID:                  "die-" + identity,
@@ -215,6 +232,26 @@ func killWorker(ctx context.Context, run *loadgen.Run, taskQueue, identity strin
 		}, "die")
 		return err
 	})
+}
+
+// workerSessionsMoveTimeout bounds a step that moves a workflow off a worker the scenario killed.
+func workerSessionsMoveTimeout(run *loadgen.Run) time.Duration {
+	return run.OptionDuration(workerSessionsRegistryTTLFlag) + workerSessionsMoveMargin
+}
+
+// logMove logs how the workflow moved off the killed worker, and how soon after the scenario saw the worker exit the
+// step that needed the move was done. The registry evicts the worker no earlier than a TTL after the final heartbeat
+// the worker sent while shutting down, shortly before it exited. A drain at shutdown moves the workflow at once, and
+// the step's own work takes seconds, so half the TTL tells the two apart.
+func logMove(run *loadgen.Run, workflowID, killed string, exited time.Time) {
+	ttl := run.OptionDuration(workerSessionsRegistryTTLFlag)
+	elapsed := time.Since(exited)
+	path := "the drain at shutdown"
+	if elapsed >= ttl/2 {
+		path = "registry eviction"
+	}
+	run.Logger.Infof("Workflow %s moved off killed worker %s through %s, within %v of the worker's exit (registry TTL %v)",
+		workflowID, killed, path, elapsed.Round(time.Millisecond), ttl)
 }
 
 // firstWorkflowTaskCompletedBy returns the identity of the worker that completed the run's first workflow task, which
