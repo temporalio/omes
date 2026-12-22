@@ -15,6 +15,8 @@ import (
 
 const NexusActionsOption = "nexus-actions"
 
+const ChildWorkflowMemoOption = "child-workflow-memo"
+
 type FileOrArgs struct {
 	// If set, the file to load the input from
 	FilePath string
