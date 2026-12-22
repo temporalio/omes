@@ -207,8 +207,8 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
-			name:    "ExecActivity/RustPriorityAndFairness",
-			onlySDK: clioptions.LangRust,
+			name:     "ExecActivity/RustPriorityAndFairness",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
 					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
@@ -222,8 +222,8 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskScheduled {"priority":{"priorityKey":1,"fairnessKey":"tenant-a","fairnessWeight":2}}`),
 		},
 		{
-			name:    "ExecChildWorkflow/BinaryInput",
-			onlySDK: clioptions.LangRust,
+			name:     "ExecChildWorkflow/BinaryInput",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
 					WorkflowId:   "rust-binary-input-child",
@@ -235,8 +235,8 @@ func TestKitchenSink(t *testing.T) {
 				ChildWorkflowExecutionCompleted`),
 		},
 		{
-			name:    "UpsertSearchAttributes",
-			onlySDK: clioptions.LangRust,
+			name:     "UpsertSearchAttributes",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_UpsertSearchAttributes{UpsertSearchAttributes: &UpsertSearchAttributesAction{
 					SearchAttributes: map[string]*common.Payload{
@@ -363,8 +363,8 @@ func TestKitchenSink(t *testing.T) {
 				ChildWorkflowExecutionCompleted`),
 		},
 		{
-			name:    "ExecChildWorkflow/UnsupportedMemo",
-			onlySDK: clioptions.LangRust,
+			name:     "ExecChildWorkflow/UnsupportedMemo",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
 					Memo: map[string]*common.Payload{"fuzzer-child": ConvertToPayload("child")},
