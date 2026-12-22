@@ -1,14 +1,18 @@
 //! Deterministic Kitchen Sink interpreter: no OS time, RNG or threads in workflows.
 use crate::{proto as p, wire};
 use futures::{FutureExt, future::LocalBoxFuture};
+use serde::de::DeserializeOwned;
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     task::Poll,
     time::Duration,
 };
 use temporalio_common::{
-    ActivityCloseTimeouts, UntypedActivity, UntypedWorkflow, data_converters::RawValue,
+    ActivityCloseTimeouts, UntypedActivity, UntypedWorkflow,
+    data_converters::RawValue,
     error::ApplicationFailure,
+    protos::temporal::api::common::v1::Payload,
+    search_attributes::{SearchAttributeKey, SearchAttributeUpdate, SearchAttributeValue},
 };
 use temporalio_macros::{workflow, workflow_methods};
 use temporalio_sdk::{
@@ -388,8 +392,8 @@ fn action(
                     ctx.state_mut(|s| s.pending.push(completion));
                 }
             }
-            Variant::UpsertSearchAttributes(_) => {
-                wire::unsupported(true, "UpsertSearchAttributes")?;
+            Variant::UpsertSearchAttributes(upsert) => {
+                upsert_search_attributes(&ctx, upsert.search_attributes)?;
             }
             Variant::UpsertMemo(upsert) => {
                 let fields = upsert.upserted_memo.unwrap_or_default().fields;
@@ -413,6 +417,49 @@ fn action(
         Ok(None)
     }
     .boxed_local()
+}
+
+fn upsert_search_attributes(
+    ctx: &WorkflowContext<KitchenSink>,
+    fields: BTreeMap<String, Payload>,
+) -> Result<(), ApplicationFailure> {
+    fn update<T: SearchAttributeValue + DeserializeOwned>(
+        key: SearchAttributeKey<T>,
+        payload: Payload,
+    ) -> Result<SearchAttributeUpdate, ApplicationFailure> {
+        if payload == Payload::default() {
+            return Ok(key.value_unset());
+        }
+        if payload.metadata.get("encoding").map(Vec::as_slice) != Some(b"json/plain") {
+            return Err(wire::invalid(format!("{} requires json/plain", key.name())));
+        }
+        let value = serde_json::from_slice::<Option<T>>(&payload.data)
+            .map_err(|err| wire::invalid(format!("invalid {}: {err}", key.name())))?;
+        match value {
+            Some(value) => key
+                .try_value_set(value)
+                .map_err(|err| wire::invalid(format!("invalid {}: {err}", key.name()))),
+            None => Ok(key.value_unset()),
+        }
+    }
+
+    let mut updates = Vec::with_capacity(fields.len());
+    for (name, payload) in fields {
+        // SDK 1.1 requires static typed keys; use the scenario's registered attributes.
+        updates.push(match name.as_str() {
+            "KS_Keyword" => update(SearchAttributeKey::keyword("KS_Keyword"), payload)?,
+            "KS_Int" => update(SearchAttributeKey::int("KS_Int"), payload)?,
+            "OmesExecutionID" => update(SearchAttributeKey::keyword("OmesExecutionID"), payload)?,
+            _ => {
+                wire::unsupported(true, &format!("upserting search attribute {name}"))?;
+                continue;
+            }
+        });
+    }
+    if !updates.is_empty() {
+        ctx.upsert_search_attributes(updates);
+    }
+    Ok(())
 }
 
 pub fn duration(

@@ -62,6 +62,10 @@ struct GenerateCmd {
     #[arg(long)]
     disable_nexus: bool,
 
+    /// Do not add memo to generated child workflows.
+    #[arg(long)]
+    disable_child_memo: bool,
+
     #[command(flatten)]
     proto_output: OutputConfig,
 
@@ -328,6 +332,7 @@ fn generate(args: GenerateCmd) -> Result<(), Error> {
         config,
         nexus_endpoint: args.nexus_endpoint,
         nexus_enabled: !args.disable_nexus,
+        disable_child_memo: args.disable_child_memo,
         cur_workflow_state: stable_workflow_state(),
         generating_initial_actions: false,
         action_set_nest_level: 0,
@@ -364,6 +369,7 @@ fn stable_workflow_state() -> WorkflowState {
 
 #[derive(Default)]
 struct ArbContext {
+    disable_child_memo: bool,
     config: GeneratorConfig,
     nexus_endpoint: String,
     nexus_enabled: bool,
@@ -1220,7 +1226,11 @@ impl<'a> Arbitrary<'a> for ExecuteChildWorkflowAction {
             workflow_execution_timeout: Some(Duration::from_secs(120).try_into().unwrap()),
             workflow_run_timeout: Some(Duration::from_secs(60).try_into().unwrap()),
             workflow_task_timeout: Some(Duration::from_secs(10).try_into().unwrap()),
-            memo: HashMap::from([("fuzzer-child".to_string(), json_payload("child"))]),
+            memo: if ARB_CONTEXT.with_borrow(|c| c.disable_child_memo) {
+                HashMap::new()
+            } else {
+                HashMap::from([("fuzzer-child".to_string(), json_payload("child"))])
+            },
             retry_policy: Some(RetryPolicy {
                 maximum_attempts: 1,
                 initial_interval: Some(Duration::from_secs(1).try_into().unwrap()),
