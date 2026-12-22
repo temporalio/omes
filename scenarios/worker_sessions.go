@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/temporalio/omes/clioptions"
@@ -61,8 +63,11 @@ type workerSessionNames struct {
 	// Bound is the workflow the single-session worker acquires; Other is the workflow it must never take.
 	Bound string
 	Other string
-	// Plain is the identity of a worker without sessions that runs only activities from the normal task queue.
+	// Plain is the identity of a worker without sessions that runs only activities, from PlainTaskQueue.
 	Plain string
+	// PlainTaskQueue holds the bound workflow's activities outside the session: the server rejects those on the task
+	// queue of a workflow bound to a single-session worker.
+	PlainTaskQueue string
 }
 
 func newWorkerSessionNames(run *loadgen.Run) workerSessionNames {
@@ -75,14 +80,24 @@ func newWorkerSessionNames(run *loadgen.Run) workerSessionNames {
 		Bound:          bound,
 		Other:          bound + "-other",
 		Plain:          fmt.Sprintf("%s-%d-plain", run.RunID, run.Iteration),
+		PlainTaskQueue: run.TaskQueue() + "-plain",
 	}
 }
 
 func (e workerSessionsExecutor) Run(ctx context.Context, info loadgen.ScenarioInfo) error {
-	// Iterations share the run's task queue, and a retry reuses the stable identity bound to the failed attempt's
-	// workflow, so neither can work.
+	return runWorkerSessionsScenario(ctx, info, e.executeIteration)
+}
+
+// runWorkerSessionsScenario builds the Python worker once and runs the single iteration with it.
+func runWorkerSessionsScenario(
+	ctx context.Context,
+	info loadgen.ScenarioInfo,
+	executeIteration func(ctx context.Context, run *loadgen.Run, baseDir, dirName string) error,
+) error {
+	// Iterations share the run's task queue, and a retry reuses the failed attempt's workflow IDs and worker
+	// identities, so neither can work.
 	if info.Configuration.Iterations != 1 || info.Configuration.MaxIterationAttempts > 1 {
-		return errors.New("worker_sessions runs exactly one iteration with one attempt: use --iterations 1")
+		return fmt.Errorf("%s runs exactly one iteration with one attempt: use --iterations 1", info.ScenarioName)
 	}
 	// Build the worker once; each process then loads it from this directory.
 	baseDir := workerctl.BaseDir(info.RootPath, clioptions.LangPython)
@@ -102,7 +117,7 @@ func (e workerSessionsExecutor) Run(ctx context.Context, info loadgen.ScenarioIn
 
 	executor := &loadgen.GenericExecutor{
 		Execute: func(ctx context.Context, run *loadgen.Run) error {
-			return e.executeIteration(ctx, run, baseDir, dirName)
+			return executeIteration(ctx, run, baseDir, dirName)
 		},
 	}
 	return executor.Run(ctx, info)
@@ -114,40 +129,15 @@ func (e workerSessionsExecutor) executeIteration(
 	baseDir, dirName string,
 ) (err error) {
 	names := newWorkerSessionNames(run)
-	// A worker that exits on its own fails the iteration instead of leaving a step waiting.
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-
-	var stops []func() error
-	defer func() {
-		if err != nil {
-			terminateWorkerSessionsWorkflows(ctx, run, names.Bound, names.Other)
-		}
-		for _, stop := range stops {
-			err = errors.Join(err, stop())
-		}
-	}()
-	startWorker := func(identity string, workerFlags map[string]string) (stop func() error, err error) {
-		stop, err = startWorkerProcess(ctx, cancel, run, baseDir, dirName, identity, workerFlags)
-		if err == nil {
-			stops = append(stops, stop)
-		}
-		return stop, err
-	}
+	iteration := newWorkerSessionsIteration(ctx, run, baseDir, dirName)
+	defer func() { err = iteration.finish(err, names.Bound, names.Other) }()
+	startWorker, step := iteration.startWorker, iteration.step
 	sessionWorkerFlags := map[string]string{"worker-session-stable-identity": names.StableIdentity}
-	step := func(name string, fn func(ctx context.Context) error) error {
-		ctx, cancelStep := context.WithTimeout(ctx, workerSessionsStepTimeout)
-		defer cancelStep()
-		if err := fn(ctx); err != nil {
-			return fmt.Errorf("%s: %w", name, withCause(ctx, err))
-		}
-		return nil
-	}
 	workflowSession := &sessionpb.ActivitySessionOptions{
 		Placement: &sessionpb.ActivitySessionOptions_WorkflowSession{WorkflowSession: &emptypb.Empty{}},
 	}
 
-	stopFirst, err := startWorker(names.FirstProcess, sessionWorkerFlags)
+	stopFirst, _, err := startWorker(names.FirstProcess, run.TaskQueue(), sessionWorkerFlags)
 	if err != nil {
 		return err
 	}
@@ -166,13 +156,13 @@ func (e workerSessionsExecutor) executeIteration(
 
 	// The plain worker starts only now, so the first workflow task could only go to the single-session worker.
 	// It takes no workflow tasks, so it cannot take the other workflow's either.
-	if _, err := startWorker(names.Plain, map[string]string{"worker-activities-only": "true"}); err != nil {
+	if _, _, err := startWorker(names.Plain, names.PlainTaskQueue, map[string]string{"worker-activities-only": "true"}); err != nil {
 		return err
 	}
 	if err := step("waiting for "+names.Plain+" to poll", func(ctx context.Context) error {
 		return awaitTaskQueue(ctx, run.Client, &workflowservice.DescribeTaskQueueRequest{
 			Namespace:     run.Namespace,
-			TaskQueue:     &taskqueuepb.TaskQueue{Name: run.TaskQueue(), Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
+			TaskQueue:     &taskqueuepb.TaskQueue{Name: names.PlainTaskQueue, Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
 			TaskQueueType: enumspb.TASK_QUEUE_TYPE_ACTIVITY,
 		}, func(response *workflowservice.DescribeTaskQueueResponse) bool {
 			return slices.ContainsFunc(response.GetPollers(), func(poller *taskqueuepb.PollerInfo) bool {
@@ -191,14 +181,15 @@ func (e workerSessionsExecutor) executeIteration(
 		return err
 	}
 	if err := step("session activity on "+names.FirstProcess, func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession))
+		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession, 1))
 	}); err != nil {
 		return err
 	}
-	// Only the plain worker polls the normal activity queue, so it runs this activity unless the server starts it
-	// eagerly on the single-session worker; the test turns eager activity execution off.
+	// Only the plain worker polls the plain task queue, so only it can run this activity.
 	if err := step("activity outside the session", func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(nil))
+		actions := noopActivitySet(nil, 1)
+		actions.Actions[0].GetExecActivity().TaskQueue = names.PlainTaskQueue
+		return doActionsUpdate(ctx, run.Client, names.Bound, actions)
 	}); err != nil {
 		return err
 	}
@@ -220,8 +211,8 @@ func (e workerSessionsExecutor) executeIteration(
 	if err := stopFirst(); err != nil {
 		return fmt.Errorf("stopping %s: %w", names.FirstProcess, err)
 	}
-	// The harness exits on SIGINT without awaiting the SDK's shutdown, so the scenario sends the ShutdownWorker the
-	// SDK would have sent. Sending it after the process has exited keeps a live poll from reloading the worker queue.
+	// The SDK sent ShutdownWorker while shutting down; sending it again after the process has exited means no poll
+	// still in flight can have reloaded the worker queue.
 	if err := step("shutting down "+names.FirstProcess, func(ctx context.Context) error {
 		_, err := run.Client.WorkflowService().ShutdownWorker(ctx, &workflowservice.ShutdownWorkerRequest{
 			Namespace: run.Namespace,
@@ -233,11 +224,11 @@ func (e workerSessionsExecutor) executeIteration(
 	}); err != nil {
 		return err
 	}
-	if _, err := startWorker(names.SecondProcess, sessionWorkerFlags); err != nil {
+	if _, _, err := startWorker(names.SecondProcess, run.TaskQueue(), sessionWorkerFlags); err != nil {
 		return err
 	}
 	if err := step("session activity after restart", func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession))
+		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession, 1))
 	}); err != nil {
 		return err
 	}
@@ -255,7 +246,7 @@ func (e workerSessionsExecutor) executeIteration(
 		return err
 	}
 	if err := step("session activity after continue-as-new", func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession))
+		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession, 1))
 	}); err != nil {
 		return err
 	}
@@ -274,54 +265,135 @@ func (e workerSessionsExecutor) executeIteration(
 	})
 }
 
-// startWorkerProcess starts one worker process with these worker flags; stop shuts it down gracefully and waits for
-// it to exit. stop can be called more than once.
+// workerSessionsIteration runs the steps of one iteration and owns its worker processes.
+type workerSessionsIteration struct {
+	// ctx is canceled with the cause when a worker exits on its own, so the iteration fails instead of leaving a
+	// step waiting.
+	ctx              context.Context
+	cancel           context.CancelCauseFunc
+	run              *loadgen.Run
+	baseDir, dirName string
+	stops            []func() error
+}
+
+func newWorkerSessionsIteration(ctx context.Context, run *loadgen.Run, baseDir, dirName string) *workerSessionsIteration {
+	ctx, cancel := context.WithCancelCause(ctx)
+	return &workerSessionsIteration{ctx: ctx, cancel: cancel, run: run, baseDir: baseDir, dirName: dirName}
+}
+
+// startWorker starts a worker process on taskQueue that finish stops.
+func (i *workerSessionsIteration) startWorker(
+	identity, taskQueue string,
+	workerFlags map[string]string,
+) (stop func() error, awaitExit func(ctx context.Context, exit func(context.Context) error) error, err error) {
+	stop, awaitExit, err = startWorkerProcess(i.ctx, i.cancel, i.run, i.baseDir, i.dirName, identity, taskQueue, workerFlags)
+	if err == nil {
+		i.stops = append(i.stops, stop)
+	}
+	return stop, awaitExit, err
+}
+
+// step runs fn with its own deadline.
+func (i *workerSessionsIteration) step(name string, fn func(ctx context.Context) error) error {
+	ctx, cancelStep := context.WithTimeout(i.ctx, workerSessionsStepTimeout)
+	defer cancelStep()
+	if err := fn(ctx); err != nil {
+		return fmt.Errorf("%s: %w", name, withCause(ctx, err))
+	}
+	return nil
+}
+
+// finish terminates the workflows if the iteration failed with err, stops every worker, and returns err with any
+// failure to stop.
+func (i *workerSessionsIteration) finish(err error, workflowIDs ...string) error {
+	if err != nil {
+		terminateWorkerSessionsWorkflows(i.ctx, i.run, workflowIDs...)
+	}
+	for _, stop := range i.stops {
+		err = errors.Join(err, stop())
+	}
+	i.cancel(nil)
+	return err
+}
+
+// startWorkerProcess starts one worker process on taskQueue with these worker flags; stop shuts it down gracefully
+// and waits for it to exit. stop can be called more than once. awaitExit calls exit, which makes the worker exit on
+// its own, and waits until it has exited cleanly; that exit does not fail the iteration.
 func startWorkerProcess(
 	ctx context.Context,
 	failIteration context.CancelCauseFunc,
 	run *loadgen.Run,
-	baseDir, dirName, identity string,
+	baseDir, dirName, identity, taskQueue string,
 	workerFlags map[string]string,
-) (stop func() error, err error) {
+) (
+	stop func() error,
+	awaitExit func(ctx context.Context, exit func(context.Context) error) error,
+	err error,
+) {
 	runner := &workerctl.Runner{
 		Builder: workerctl.Builder{
 			DirName:    dirName,
 			SdkOptions: clioptions.SdkOptions{Language: clioptions.LangPython},
 			Logger:     run.Logger.Named(identity),
 		},
-		TaskQueueName:            run.TaskQueue(),
+		TaskQueueName:            taskQueue,
 		GracefulShutdownDuration: workerSessionsShutdownTimeout,
 		ScenarioID:               clioptions.ScenarioID{Scenario: run.ScenarioName, RunID: run.RunID},
 		ClientOptions:            run.ClientOptions,
 		LoggingOptions:           clioptions.LoggingOptions{PreparedLogger: run.Logger.Named(identity)},
 	}
 	if err := runner.WorkerOptions.FlagSet().Set("worker-identity", identity); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for name, value := range workerFlags {
 		if err := runner.WorkerOptions.FlagSet().Set(name, value); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
 	workerCtx, stopWorker := context.WithCancel(ctx)
-	done := make(chan error, 1)
+	var exitExpected atomic.Bool
+	exited := make(chan struct{})
+	var exitErr error
 	go func() {
 		err := runner.Run(workerCtx, baseDir)
-		if err != nil && workerCtx.Err() == nil {
+		if exitExpected.Load() {
+			// The runner reports any exit it did not cause as an error; only a non-zero exit status or a signal makes
+			// the expected exit unclean.
+			if !errors.As(err, new(*exec.ExitError)) {
+				err = nil
+			}
+		} else if err != nil && workerCtx.Err() == nil {
 			failIteration(fmt.Errorf("worker %s exited: %w", identity, err))
 		}
-		done <- err
+		exitErr = err
+		close(exited)
 	}()
-	return sync.OnceValue(func() error {
+	stop = sync.OnceValue(func() error {
 		stopWorker()
 		select {
-		case err := <-done:
-			return err
+		case <-exited:
+			return exitErr
 		case <-time.After(2 * workerSessionsShutdownTimeout):
 			return fmt.Errorf("timed out waiting for worker %s to exit", identity)
 		}
-	}), nil
+	})
+	awaitExit = func(ctx context.Context, exit func(context.Context) error) error {
+		exitExpected.Store(true)
+		if err := exit(ctx); err != nil {
+			return err
+		}
+		select {
+		case <-exited:
+			if exitErr != nil {
+				return fmt.Errorf("worker %s exited: %w", identity, exitErr)
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return stop, awaitExit, nil
 }
 
 // terminateWorkerSessionsWorkflows leaves no workflow of a failed iteration running (best effort).
@@ -335,16 +407,18 @@ func terminateWorkerSessionsWorkflows(ctx context.Context, run *loadgen.Run, wor
 	}
 }
 
-func noopActivitySet(activitySession *sessionpb.ActivitySessionOptions) *kitchensink.ActionSet {
-	return &kitchensink.ActionSet{
-		Actions: []*kitchensink.Action{{Variant: &kitchensink.Action_ExecActivity{
+// noopActivitySet runs count no-op activities one after another.
+func noopActivitySet(activitySession *sessionpb.ActivitySessionOptions, count int) *kitchensink.ActionSet {
+	actions := make([]*kitchensink.Action, count)
+	for i := range actions {
+		actions[i] = &kitchensink.Action{Variant: &kitchensink.Action_ExecActivity{
 			ExecActivity: &kitchensink.ExecuteActivityAction{
 				ActivityType:        &kitchensink.ExecuteActivityAction_Noop{},
 				StartToCloseTimeout: durationpb.New(5 * time.Second),
 			},
-		}}},
-		ActivitySession: activitySession,
+		}}
 	}
+	return &kitchensink.ActionSet{Actions: actions, ActivitySession: activitySession}
 }
 
 func doActionsUpdate(ctx context.Context, c client.Client, workflowID string, actions *kitchensink.ActionSet) error {

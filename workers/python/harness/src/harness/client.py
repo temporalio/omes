@@ -4,6 +4,8 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
 
 from temporalio.client import Client
 from temporalio.runtime import (
@@ -51,12 +53,18 @@ def _build_api_key(auth_header: str) -> str | None:
     return auth_header.removeprefix("Bearer ") if auth_header else None
 
 
-def _build_runtime(prom_listen_address: str | None) -> Runtime:
+def _build_runtime(
+    prom_listen_address: str | None, worker_heartbeat_interval: timedelta | None
+) -> Runtime:
     prometheus = (
         PrometheusConfig(bind_address=prom_listen_address, durations_as_seconds=True)
         if prom_listen_address
         else None
     )
+    # Unset keeps the SDK default; passing None would turn worker heartbeats off.
+    runtime_kwargs: dict[str, Any] = {}
+    if worker_heartbeat_interval is not None:
+        runtime_kwargs["worker_heartbeat_interval"] = worker_heartbeat_interval
     return Runtime(
         telemetry=TelemetryConfig(
             metrics=prometheus,
@@ -67,6 +75,7 @@ def _build_runtime(prom_listen_address: str | None) -> Runtime:
                 )
             ),
         ),
+        **runtime_kwargs,
     )
 
 
@@ -103,6 +112,7 @@ def build_client_config(
     tls_server_name: str | None = None,
     disable_host_verification: bool = False,
     prom_listen_address: str | None = None,
+    worker_heartbeat_interval: timedelta | None = None,
 ) -> ClientConfig:
     return ClientConfig(
         target_host=server_address,
@@ -115,5 +125,5 @@ def build_client_config(
             tls_server_name=tls_server_name,
             disable_host_verification=disable_host_verification,
         ),
-        runtime=_build_runtime(prom_listen_address),
+        runtime=_build_runtime(prom_listen_address, worker_heartbeat_interval),
     )

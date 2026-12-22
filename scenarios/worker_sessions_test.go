@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,48 +18,17 @@ import (
 	"go.uber.org/zap/zaptest"
 )
 
-// workerSessionsServerRef is the first server commit with worker sessions (temporalio/temporal#13381).
-const workerSessionsServerRef = "de1c9e1338b5abe12e65abf7491d9ef64d79bb02"
+// workerSessionsServerRef is temporalio/temporal main with #13637 (activities outside the session of a single-session
+// bound workflow go to another queue), #13476 (multi-session queries on worker death) and #13544 (versioning for
+// multi-session workers).
+const workerSessionsServerRef = "c10d4207d3483a28ed070d5edf2a0ea9e46d938c"
 
-// TestWorkerSessions needs a Python SDK with worker session support (temporalio/sdk-python#2190):
-// set OMES_TEST_PYTHON_SDK to its checkout or version.
 func TestWorkerSessions(t *testing.T) {
-	sdkVersion := os.Getenv("OMES_TEST_PYTHON_SDK")
-	if sdkVersion == "" {
-		t.Skip("OMES_TEST_PYTHON_SDK is not set")
-	}
-	server := workertest.StartDevServer(t,
-		workertest.WithServerRef(workerSessionsServerRef),
-		workertest.WithDynamicConfig(map[string]any{
-			"frontend.enableSingleSessionWorkers": true,
-			"system.enableActivityEagerExecution": false,
-		}),
-	)
-	env := workertest.SetupTestEnvironment(t,
-		workertest.WithDevServer(server),
-		workertest.WithExecutorTimeout(10*time.Minute))
-
-	repoDir, err := filepath.Abs("..")
-	require.NoError(t, err)
-	info := loadgen.ScenarioInfo{
-		ScenarioName: "worker_sessions",
-		RunID:        fmt.Sprintf("worker-sessions-%d", time.Now().UnixNano()),
-		ExecutionID:  "exec",
-		// NewRun needs a logger; RunExecutorTest replaces it for the run.
-		Logger:        zaptest.NewLogger(t).Sugar(),
-		RootPath:      repoDir,
-		Configuration: loadgen.RunConfiguration{Iterations: 1},
-		Options: loadgen.MustResolveScenarioOptions("worker_sessions", map[string]string{
-			PythonSDKVersionFlag: sdkVersion,
-		}),
-	}
-	require.NoError(t, info.ClientOptions.FlagSet().Set("server-address", env.DevServerAddress()))
-	require.NoError(t, info.ClientOptions.FlagSet().Set("namespace", env.Namespace()))
-	_, err = env.RunExecutorTest(t, workerSessionsExecutor{}, info, clioptions.LangPython, workertest.WithoutWorker())
-	require.NoError(t, err)
-
-	names := newWorkerSessionNames(info.NewRun(1))
-	c := env.TemporalClient()
+	c, run, _ := runWorkerSessionsTest(t, "worker_sessions", workerSessionsExecutor{}, map[string]any{
+		"frontend.enableSingleSessionWorkers": true,
+		"system.enableActivityEagerExecution": false,
+	})
+	names := newWorkerSessionNames(run)
 
 	secondRun := workflowHistory(t, c, names.Bound, "")
 	firstRun := workflowHistory(t, c, names.Bound,
@@ -97,8 +67,8 @@ func TestWorkerSessions(t *testing.T) {
 		...
 		WorkflowExecutionCompleted`, names.SecondProcess, names.StableIdentity)).Match(t, secondRun))
 
-	// Placement: the plain worker polled the normal task queue, yet every session activity ran on the single-session
-	// worker, and every activity outside the session ran on the plain worker.
+	// Placement: every session activity ran on the single-session worker, and every activity outside the session ran on
+	// the plain worker.
 	for _, events := range [][]*historypb.HistoryEvent{firstRun, secondRun} {
 		startedBy := activityStartedBy(events)
 		for _, event := range events {
@@ -110,9 +80,7 @@ func TestWorkerSessions(t *testing.T) {
 				require.Containsf(t, []string{names.FirstProcess, names.SecondProcess}, startedBy[event.GetEventId()],
 					"session activity scheduled at event %d", event.GetEventId())
 			} else {
-				// With eager execution off, the activity waits on the normal queue, which only the plain worker polls:
-				// a single-session worker polls activities only on its own queue. If eager execution were on, the
-				// single-session worker would start it eagerly.
+				// The activity waits on the plain task queue, which only the plain worker polls.
 				require.Equalf(t, names.Plain, startedBy[event.GetEventId()],
 					"activity outside the session scheduled at event %d", event.GetEventId())
 			}
@@ -125,6 +93,49 @@ func TestWorkerSessions(t *testing.T) {
 		WorkflowExecutionStarted
 		WorkflowTaskScheduled
 		WorkflowExecutionTerminated`).Match(t, workflowHistory(t, c, names.Other, "")))
+}
+
+// runWorkerSessionsTest runs the scenario's single iteration against a dev server with worker sessions and this dynamic
+// config, and returns a client, the iteration's run and the scenario's logs. It needs a Python SDK with worker session
+// support (temporalio/sdk-python#2190): set OMES_TEST_PYTHON_SDK to its checkout or version.
+func runWorkerSessionsTest(
+	t *testing.T,
+	scenarioName string,
+	executor loadgen.Executor,
+	dynamicConfig map[string]any,
+) (client.Client, *loadgen.Run, workertest.TestResult) {
+	sdkVersion := os.Getenv("OMES_TEST_PYTHON_SDK")
+	if sdkVersion == "" {
+		t.Skip("OMES_TEST_PYTHON_SDK is not set")
+	}
+	server := workertest.StartDevServer(t,
+		workertest.WithServerRef(workerSessionsServerRef),
+		workertest.WithDynamicConfig(dynamicConfig),
+	)
+	env := workertest.SetupTestEnvironment(t,
+		workertest.WithDevServer(server),
+		workertest.WithExecutorTimeout(10*time.Minute))
+
+	repoDir, err := filepath.Abs("..")
+	require.NoError(t, err)
+	info := loadgen.ScenarioInfo{
+		ScenarioName: scenarioName,
+		RunID:        fmt.Sprintf("%s-%d", strings.ReplaceAll(scenarioName, "_", "-"), time.Now().UnixNano()),
+		ExecutionID:  "exec",
+		Namespace:    env.Namespace(),
+		// NewRun needs a logger; RunExecutorTest replaces it for the run.
+		Logger:        zaptest.NewLogger(t).Sugar(),
+		RootPath:      repoDir,
+		Configuration: loadgen.RunConfiguration{Iterations: 1},
+		Options: loadgen.MustResolveScenarioOptions(scenarioName, map[string]string{
+			PythonSDKVersionFlag: sdkVersion,
+		}),
+	}
+	require.NoError(t, info.ClientOptions.FlagSet().Set("server-address", env.DevServerAddress()))
+	require.NoError(t, info.ClientOptions.FlagSet().Set("namespace", env.Namespace()))
+	result, err := env.RunExecutorTest(t, executor, info, clioptions.LangPython, workertest.WithoutWorker())
+	require.NoError(t, err)
+	return env.TemporalClient(), info.NewRun(1), result
 }
 
 func workflowHistory(t *testing.T, c client.Client, workflowID, runID string) []*historypb.HistoryEvent {
