@@ -580,7 +580,14 @@ func (r *Run) ExecuteKitchenSinkWorkflow(ctx context.Context, options *KitchenSi
 		}()
 	}
 
+	expectCanceled := options.Params.GetExpectWorkflowCanceled()
 	executeErr := executor.Handle.Get(cancelCtx, nil)
+	var canceledErr *temporal.CanceledError
+	if expectCanceled && errors.As(executeErr, &canceledErr) {
+		executeErr = nil
+	} else if expectCanceled && executeErr == nil {
+		executeErr = fmt.Errorf("expected kitchen sink workflow to complete as canceled, but it completed normally")
+	}
 	if executeErr != nil {
 		cancel()
 	}

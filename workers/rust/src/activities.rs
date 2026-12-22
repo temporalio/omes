@@ -438,6 +438,9 @@ fn client_action(
             Variant::DoStandaloneActivityOperatorCommands(action) => {
                 crate::standalone_activity_operator::execute(ctx.activity.clone(), action).await?;
             }
+            Variant::DoCancel(_) => {
+                wire::unsupported(true, "DoCancel")?;
+            }
         }
         Ok(())
     }

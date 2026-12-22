@@ -16,6 +16,9 @@ message TestInput {
   WorkflowInput workflow_input = 1;
   ClientSequence client_sequence = 2;
   WithStartClientAction with_start_action = 3;
+  // If true, the load generator expects the top-level workflow execution to complete as canceled
+  // (COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION / WorkflowExecutionCanceled).
+  bool expect_workflow_canceled = 4;
   // Technically worker options should be known as well. We don't have any common format for that
   // and creating one feels overkill to start with. Requiring the harness to print the config at
   // startup seems good enough for now.
@@ -55,7 +58,14 @@ message ClientAction {
     DoStandaloneNexusOperation do_standalone_nexus_operation = 6;
     DoStandaloneActivity do_standalone_activity = 7;
     DoStandaloneActivityOperatorCommands do_standalone_activity_operator_commands = 8;
+    DoCancel do_cancel = 9;
   }
+}
+
+// Request cancellation of the kitchen sink workflow execution.
+message DoCancel {
+  // Optional cancellation reason.
+  string reason = 1;
 }
 
 // DoStandaloneNexusOperation starts a Nexus operation outside of any workflow context using
@@ -176,6 +186,21 @@ message WorkflowInput {
   // Signal de-duplication state (used when continuing as new). Signal IDs use 1-based indexing.
   repeated int32 expected_signal_ids = 3;
   repeated int32 received_signal_ids = 4;
+
+  // Controls how this workflow handles a workflow execution cancellation request.
+  // When unset, the workflow follows the SDK's default cancellation behavior.
+  WorkflowCancelBehavior on_cancel = 5;
+}
+
+// Controls how the kitchen sink workflow handles workflow execution cancellation.
+message WorkflowCancelBehavior {
+  // Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+  // requested (for example, a cleanup timer or activity).
+  ActionSet cleanup_actions = 1;
+  // If true, after running any cleanup_actions, swallow the cancellation and complete normally
+  // (using any ReturnResultAction/ReturnErrorAction from cleanup_actions, or an empty result
+  // otherwise) instead of completing the workflow execution as canceled.
+  bool swallow_cancel = 2;
 }
 
 // A set of actions to execute concurrently or sequentially. It is necessary to be able to represent
