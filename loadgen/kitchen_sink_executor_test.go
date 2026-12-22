@@ -121,6 +121,11 @@ func TestKitchenSink(t *testing.T) {
 	// Default workflow execution timeout for tests
 	defaultWorkflowTimeout := 30 * time.Second
 
+	binaryChildInput, err := converter.NewProtoPayloadConverter().ToPayload(&WorkflowInput{
+		InitialActions: ListActionSet(NewEmptyReturnResultAction()),
+	})
+	require.NoError(t, err)
+
 	for _, tc := range []testCase{
 		{
 			name: "TimerAction",
@@ -204,6 +209,49 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskScheduled {"activityType":{"name":"noop"},"priority":{"priorityKey":1,"fairnessKey":"tenant-a","fairnessWeight":2}}
 				ActivityTaskStarted
 				ActivityTaskCompleted`),
+		},
+		{
+			name:    "ExecActivity/RustPriorityAndFairness",
+			onlySDK: clioptions.LangRust,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+					StartToCloseTimeout: durationpb.New(5 * time.Second),
+					Priority:            &common.Priority{PriorityKey: 1},
+					FairnessKey:         "tenant-a",
+					FairnessWeight:      2,
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"priority":{"priorityKey":1,"fairnessKey":"tenant-a","fairnessWeight":2}}`),
+		},
+		{
+			name:    "ExecChildWorkflow/BinaryInput",
+			onlySDK: clioptions.LangRust,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					WorkflowId:   "rust-binary-input-child",
+					WorkflowType: "kitchenSink",
+					Input:        []*common.Payload{binaryChildInput},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ChildWorkflowExecutionCompleted`),
+		},
+		{
+			name:    "UpsertSearchAttributes",
+			onlySDK: clioptions.LangRust,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_UpsertSearchAttributes{UpsertSearchAttributes: &UpsertSearchAttributesAction{
+					SearchAttributes: map[string]*common.Payload{
+						"KS_Int":     ConvertToPayload(42),
+						"KS_Keyword": ConvertToPayload("value"),
+					},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				UpsertWorkflowSearchAttributes {"searchAttributes":{"indexedFields":{"KS_Int":{"data":"NDI="},"KS_Keyword":{"data":"InZhbHVlIg=="}}}}
+				WorkflowExecutionCompleted`),
 		},
 		{
 			name: "ExecActivity/Noop (local)",
@@ -317,6 +365,16 @@ func TestKitchenSink(t *testing.T) {
 				StartChildWorkflowExecutionInitiated {"workflowId":"child-options","workflowExecutionTimeout":"120s","workflowRunTimeout":"60s","workflowTaskTimeout":"10s","retryPolicy":{"maximumAttempts":1},"memo":{"fields":{"fuzzer-child":{}}}}
 				ChildWorkflowExecutionStarted
 				ChildWorkflowExecutionCompleted`),
+		},
+		{
+			name:    "ExecChildWorkflow/UnsupportedMemo",
+			onlySDK: clioptions.LangRust,
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					Memo: map[string]*common.Payload{"fuzzer-child": ConvertToPayload("child")},
+				}}},
+			)}},
+			expectedUnsupportedErrs: map[clioptions.Language]string{clioptions.LangRust: "child memo is not supported"},
 		},
 		{
 			name: "ExecActivity/Client/Signal/DoActions",
