@@ -35,6 +35,7 @@ const (
 // Functional options configuration
 type devServerConfig struct {
 	dynamicConfig map[string]any
+	serverRef     string
 }
 
 // DevServerOption configures a test dev server.
@@ -72,6 +73,13 @@ func WithDynamicConfig(values map[string]any) DevServerOption {
 	}
 }
 
+// WithServerRef builds the dev server from this temporalio/temporal ref instead of the one in mise.toml.
+func WithServerRef(ref string) DevServerOption {
+	return func(c *devServerConfig) {
+		c.serverRef = ref
+	}
+}
+
 // WithNamespace configures the namespace used by the test environment.
 func WithNamespace(namespace string) TestEnvOption {
 	return func(c *testEnvConfig) {
@@ -93,6 +101,7 @@ type TestResult struct {
 // runExecutorConfig holds per-run options for RunExecutorTest.
 type runExecutorConfig struct {
 	errOnUnimplemented bool
+	withoutWorker      bool
 }
 
 type RunExecutorOption func(*runExecutorConfig)
@@ -103,6 +112,15 @@ type RunExecutorOption func(*runExecutorConfig)
 func WithErrOnUnimplemented() RunExecutorOption {
 	return func(c *runExecutorConfig) {
 		c.errOnUnimplemented = true
+	}
+}
+
+// WithoutWorker neither builds nor starts a worker for the run's task queue,
+// so the sdk argument is unused. Use it for executors that start their own
+// workers.
+func WithoutWorker() RunExecutorOption {
+	return func(c *runExecutorConfig) {
+		c.withoutWorker = true
 	}
 }
 
@@ -154,9 +172,13 @@ func startDevServer(t *testing.T, namespace string, opts ...DevServerOption) *de
 		opt(&cfg)
 	}
 
-	serverRef, err := versions.Get("SERVER_VERSION")
-	require.NoError(t, err)
-	require.NotEmpty(t, serverRef, "SERVER_VERSION must be set in mise.toml")
+	serverRef := cfg.serverRef
+	if serverRef == "" {
+		var err error
+		serverRef, err = versions.Get("SERVER_VERSION")
+		require.NoError(t, err)
+		require.NotEmpty(t, serverRef, "SERVER_VERSION must be set in mise.toml")
+	}
 
 	testLogger := zaptest.NewLogger(t)
 	serverLogger := testLogger.Named("devserver").Sugar()
@@ -260,10 +282,12 @@ func (env *TestEnvironment) RunExecutorTest(
 	observeLogger, observedLogs := observer.New(zap.DebugLevel)
 	logger := zap.New(zapcore.NewTee(testLogger, observeLogger)).Sugar()
 
-	err := env.workerPool.ensureWorkerBuilt(t, logger, sdk)
-	if err != nil {
-		return TestResult{ObservedLogs: observedLogs},
-			fmt.Errorf("Failed to build worker for SDK %s: %w", sdk, err)
+	if !cfg.withoutWorker {
+		err := env.workerPool.ensureWorkerBuilt(t, logger, sdk)
+		if err != nil {
+			return TestResult{ObservedLogs: observedLogs},
+				fmt.Errorf("Failed to build worker for SDK %s: %w", sdk, err)
+		}
 	}
 
 	testCtx, cancelTestCtx := context.WithTimeout(t.Context(), env.executorTimeout)
@@ -279,6 +303,10 @@ func (env *TestEnvironment) RunExecutorTest(
 	// integration tests exercise the same code path as the CLI.
 	if err := loadgen.ResolveFeatureOptions(testCtx, env.temporalClient, env.namespace, scenarioInfo.Options, logger); err != nil {
 		return TestResult{ObservedLogs: observedLogs}, err
+	}
+
+	if cfg.withoutWorker {
+		return TestResult{ObservedLogs: observedLogs}, executor.Run(testCtx, scenarioInfo)
 	}
 
 	taskQueueName := loadgen.TaskQueueForRun(scenarioInfo.RunID)

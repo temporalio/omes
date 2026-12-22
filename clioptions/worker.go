@@ -25,6 +25,9 @@ type WorkerOptions struct {
 	WorkerActivitiesPerSecond      float64
 	MaxHeartbeatThrottleInterval   time.Duration
 	ErrOnUnimplemented             bool
+	SessionStableIdentity          string
+	Identity                       string
+	ActivitiesOnly                 bool
 
 	fs         *pflag.FlagSet
 	usedPrefix string
@@ -65,5 +68,8 @@ func (m *WorkerOptions) FlagSetWithPrefix(prefix string) *pflag.FlagSet {
 	m.fs.Float64Var(&m.WorkerActivitiesPerSecond, prefix+"activities-per-second", 0, "Per-worker activity rate limit")
 	m.fs.DurationVar(&m.MaxHeartbeatThrottleInterval, prefix+"max-heartbeat-throttle-interval", 0, "Maximum heartbeat RPC batching interval (Go only; 0 uses the SDK default)")
 	m.fs.BoolVar(&m.ErrOnUnimplemented, prefix+"err-on-unimplemented", false, "Fail on unimplemented actions (e.g. concurrent client actions and standalone Nexus/activity operations) instead of skipping them")
+	m.fs.StringVar(&m.SessionStableIdentity, prefix+"session-stable-identity", "", "Run as a single-session worker with this stable identity (Python worker only)")
+	m.fs.StringVar(&m.Identity, prefix+"identity", "", "Worker identity (Python worker only; unset uses the SDK default)")
+	m.fs.BoolVar(&m.ActivitiesOnly, prefix+"activities-only", false, "Register only activities, so the worker takes no workflow tasks (kitchen-sink Python worker only)")
 	return m.fs
 }

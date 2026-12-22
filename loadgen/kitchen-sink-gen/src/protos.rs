@@ -31,5 +31,10 @@ pub mod temporal {
                 include!(concat!(env!("OUT_DIR"), "/temporal.api.failure.v1.rs"));
             }
         }
+        pub mod session {
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/temporal.api.session.v1.rs"));
+            }
+        }
     }
 }

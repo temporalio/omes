@@ -3,6 +3,7 @@ from google.protobuf import empty_pb2 as _empty_pb2
 from temporalio.api.common.v1 import message_pb2 as _message_pb2
 from temporalio.api.failure.v1 import message_pb2 as _message_pb2_1
 from temporalio.api.enums.v1 import workflow_pb2 as _workflow_pb2
+from temporalio.api.session.v1 import message_pb2 as _message_pb2_1_1
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -226,12 +227,14 @@ class WorkflowInput(_message.Message):
     def __init__(self, initial_actions: _Optional[_Iterable[_Union[ActionSet, _Mapping]]] = ..., expected_signal_count: _Optional[int] = ..., expected_signal_ids: _Optional[_Iterable[int]] = ..., received_signal_ids: _Optional[_Iterable[int]] = ...) -> None: ...
 
 class ActionSet(_message.Message):
-    __slots__ = ("actions", "concurrent")
+    __slots__ = ("actions", "concurrent", "activity_session")
     ACTIONS_FIELD_NUMBER: _ClassVar[int]
     CONCURRENT_FIELD_NUMBER: _ClassVar[int]
+    ACTIVITY_SESSION_FIELD_NUMBER: _ClassVar[int]
     actions: _containers.RepeatedCompositeFieldContainer[Action]
     concurrent: bool
-    def __init__(self, actions: _Optional[_Iterable[_Union[Action, _Mapping]]] = ..., concurrent: bool = ...) -> None: ...
+    activity_session: _message_pb2_1_1.ActivitySessionOptions
+    def __init__(self, actions: _Optional[_Iterable[_Union[Action, _Mapping]]] = ..., concurrent: bool = ..., activity_session: _Optional[_Union[_message_pb2_1_1.ActivitySessionOptions, _Mapping]] = ...) -> None: ...
 
 class Action(_message.Message):
     __slots__ = ("timer", "exec_activity", "exec_child_workflow", "await_workflow_state", "send_signal", "cancel_workflow", "set_patch_marker", "upsert_search_attributes", "upsert_memo", "set_workflow_state", "return_result", "return_error", "continue_as_new", "nested_action_set", "nexus_operation", "await_pending_actions")

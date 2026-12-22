@@ -721,6 +721,7 @@ fn nexus_lifecycle_set(u: &mut Unstructured<'_>) -> arbitrary::Result<ClientActi
                                 },
                             ],
                             concurrent: true,
+                            ..Default::default()
                         },
                     ],
                     ..Default::default()
@@ -1006,6 +1007,7 @@ impl<'a> Arbitrary<'a> for ActionSet {
         Ok(Self {
             actions: vec_of_size(u, num_actions)?,
             concurrent: u.arbitrary()?,
+            ..Default::default()
         })
     }
 }
@@ -1206,6 +1208,7 @@ impl<'a> Arbitrary<'a> for ExecuteChildWorkflowAction {
                     },
                 ],
                 concurrent: false,
+                ..Default::default()
             }],
             expected_signal_count: 0,
             expected_signal_ids: vec![],
@@ -1309,6 +1312,7 @@ impl<'a> Arbitrary<'a> for UpsertMemoAction {
                         Payload {
                             metadata: Default::default(),
                             data: vec![chosen_int],
+                            ..Default::default()
                         },
                     );
                     hm
@@ -1341,6 +1345,7 @@ impl<'a> Arbitrary<'a> for UpsertSearchAttributesAction {
                             m
                         },
                         data,
+                        ..Default::default()
                     },
                 );
                 hm
@@ -1418,6 +1423,7 @@ impl<'a> Arbitrary<'a> for Payload {
         Ok(Self {
             metadata: Default::default(),
             data: u.bytes(num_bytes)?.to_vec(),
+            ..Default::default()
         })
     }
 }
@@ -1511,6 +1517,7 @@ fn mk_action_set(actions: impl IntoIterator<Item = action::Variant>) -> ActionSe
             })
             .collect(),
         concurrent: false,
+        ..Default::default()
     }
 }
 
@@ -1523,6 +1530,7 @@ fn to_proto_payload(msg: impl Message, type_name: &str) -> Payload {
             m
         },
         data: msg.encode_to_vec(),
+        ..Default::default()
     }
 }
 
@@ -1534,6 +1542,7 @@ fn empty_payload() -> Payload {
             m
         },
         data: vec![], // Empty
+        ..Default::default()
     }
 }
 
@@ -1545,5 +1554,6 @@ fn json_payload(value: &str) -> Payload {
             m
         },
         data: serde_json::to_vec(value).expect("serializes"),
+        ..Default::default()
     }
 }

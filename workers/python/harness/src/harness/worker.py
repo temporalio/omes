@@ -11,7 +11,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from temporalio.client import Client
-from temporalio.worker import PollerBehaviorAutoscaling, Worker
+from temporalio.worker import (
+    PollerBehaviorAutoscaling,
+    SingleSessionAdmission,
+    Worker,
+    WorkerSessionConfig,
+)
 
 from harness.client import ClientFactory, build_client_config
 from harness.helpers import configure_logger
@@ -29,6 +34,9 @@ class WorkerContext:
     # Kitchen sink specific field - tells the client action executor
     # whether to error or not for unimplemented actions.
     err_on_unimplemented: bool
+    # Kitchen sink specific field - registers only activities, so the worker
+    # never takes workflow tasks.
+    activities_only: bool
     worker_kwargs: dict[str, Any]
 
 
@@ -78,6 +86,12 @@ async def _run(
 
     if args.task_queue_suffix_index_start > args.task_queue_suffix_index_end:
         raise ValueError("Task queue suffix start after end")
+    # A stable identity names one worker, so the workers of a suffix range cannot
+    # share it.
+    if args.session_stable_identity and args.task_queue_suffix_index_end > 0:
+        raise ValueError(
+            "--session-stable-identity cannot be combined with a task queue suffix range"
+        )
 
     logger = configure_logger(args.log_level, args.log_encoding)
     config = build_client_config(
@@ -105,6 +119,7 @@ async def _run(
                 logger=logger,
                 task_queue=task_queue,
                 err_on_unimplemented=args.err_on_unimplemented,
+                activities_only=args.activities_only,
                 worker_kwargs=worker_kwargs,
             ),
         )
@@ -218,6 +233,17 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prom-listen-address", help="Prometheus listen address")
     parser.add_argument("--auth-header", default="", help="Authorization header value")
     parser.add_argument("--build-id", default="", help="Build ID")
+    parser.add_argument(
+        "--session-stable-identity",
+        help="Run as a single-session worker with this stable identity",
+    )
+    parser.add_argument("--identity", help="Worker identity")
+    parser.add_argument(
+        "--activities-only",
+        default=False,
+        type=parse_bool,
+        help="Register only activities, so the worker takes no workflow tasks (kitchen sink worker only)",
+    )
     return parser
 
 
@@ -236,9 +262,21 @@ def _build_worker_kwargs(
     args: argparse.Namespace, profile_name: str | None = None
 ) -> dict[str, Any]:
     if profile_name:
+        if args.session_stable_identity or args.identity:
+            raise ValueError(
+                "Worker profiles cannot be combined with --session-stable-identity or --identity"
+            )
         return lookup_profile(profile_name)
 
     worker_kwargs: dict[str, Any] = {}
+    if args.identity:
+        worker_kwargs["identity"] = args.identity
+    if args.session_stable_identity:
+        worker_kwargs["session_config"] = WorkerSessionConfig(
+            admission=SingleSessionAdmission(
+                stable_identity=args.session_stable_identity
+            )
+        )
     if args.activity_poller_autoscale_max is not None:
         worker_kwargs["activity_task_poller_behavior"] = PollerBehaviorAutoscaling(
             maximum=args.activity_poller_autoscale_max
