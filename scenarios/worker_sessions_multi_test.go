@@ -16,7 +16,7 @@ func TestWorkerSessionsMulti(t *testing.T) {
 		"frontend.enableMultiSessionWorkers":  true,
 		"system.enableActivityEagerExecution": false,
 		"activity.enableStandalone":           true,
-	})
+	}, nil)
 	names := newWorkerSessionsMultiNames(run)
 
 	secondRun := workflowHistory(t, c, names.Workflow, "")
@@ -56,29 +56,14 @@ func TestWorkerSessionsMulti(t *testing.T) {
 	requireNoEventFrom(t, firstRun, first, second)
 	// The workflow task after the first worker's last session activity is still the first worker's, so the move
 	// happened only after it died: the next workflow task after its last event is the second worker's.
-	lastActivityOnFirst, lastEventFromFirst := 0, 0
-	for i, event := range firstRun {
-		if eventIdentity(event) == first {
-			lastEventFromFirst = i
-			if event.GetActivityTaskCompletedEventAttributes() != nil {
-				lastActivityOnFirst = i
-			}
-		}
-	}
+	lastActivityOnFirst, lastEventFromFirst := lastEventsFrom(firstRun, first)
 	requireWorkflowTaskAfter(t, firstRun, lastActivityOnFirst, first, firstQueue)
 	requireWorkflowTaskAfter(t, firstRun, lastEventFromFirst, second, secondQueue)
 	// Placement: every session activity ran on the worker the workflow was bound to, never on the other one.
-	startedBy := activityStartedBy(firstRun)
-	var sessionActivitiesStartedBy []string
-	for _, event := range firstRun {
-		if event.GetActivityTaskScheduledEventAttributes().GetSessionOptions() != nil {
-			sessionActivitiesStartedBy = append(sessionActivitiesStartedBy, startedBy[event.GetEventId()])
-		}
-	}
 	require.Equal(t, append(
 		slices.Repeat([]string{first}, workerSessionsMultiActivities),
 		slices.Repeat([]string{second}, workerSessionsMultiActivities)...,
-	), sessionActivitiesStartedBy)
+	), sessionActivitiesStartedBy(firstRun))
 
 	// Second run: it starts bound to the second worker and stays there.
 	require.NoError(t, workertest.PartialHistoryMatcher(fmt.Sprintf(`
@@ -98,13 +83,21 @@ func TestWorkerSessionsMulti(t *testing.T) {
 			if identity := eventIdentity(event); identity != "" {
 				require.Containsf(t, queues, identity, "event %d came from an unknown worker", event.GetEventId())
 			}
-			// Every workflow task binds the workflow to the worker that started it, without exclusivity.
-			if started := event.GetWorkflowTaskStartedEventAttributes(); started != nil {
-				require.Equalf(t, queues[started.GetIdentity()], started.GetSessionInfo().GetWorkerQueue(),
-					"worker queue of the workflow task started at event %d", event.GetEventId())
-				require.Falsef(t, started.GetSessionInfo().GetExclusiveWorker(),
-					"exclusive binding at event %d", event.GetEventId())
-			}
+		}
+		requireWorkerBindings(t, events, queues)
+	}
+}
+
+// requireWorkerBindings checks that every workflow task binds the workflow to the worker queue of the worker that
+// started it, without exclusivity.
+func requireWorkerBindings(t *testing.T, events []*historypb.HistoryEvent, queues map[string]string) {
+	t.Helper()
+	for _, event := range events {
+		if started := event.GetWorkflowTaskStartedEventAttributes(); started != nil {
+			require.Equalf(t, queues[started.GetIdentity()], started.GetSessionInfo().GetWorkerQueue(),
+				"worker queue of the workflow task started at event %d", event.GetEventId())
+			require.Falsef(t, started.GetSessionInfo().GetExclusiveWorker(),
+				"exclusive binding at event %d", event.GetEventId())
 		}
 	}
 }
@@ -130,6 +123,32 @@ func requireWorkflowTaskAfter(t *testing.T, events []*historypb.HistoryEvent, af
 		return
 	}
 	require.Failf(t, "no workflow task", "no workflow task started after event %d", events[after].GetEventId())
+}
+
+// sessionActivitiesStartedBy lists the workers that started the run's session activities, in the order they were
+// scheduled.
+func sessionActivitiesStartedBy(events []*historypb.HistoryEvent) []string {
+	startedBy := activityStartedBy(events)
+	var identities []string
+	for _, event := range events {
+		if event.GetActivityTaskScheduledEventAttributes().GetSessionOptions() != nil {
+			identities = append(identities, startedBy[event.GetEventId()])
+		}
+	}
+	return identities
+}
+
+// lastEventsFrom returns the indexes of the last activity identity completed and of its last event.
+func lastEventsFrom(events []*historypb.HistoryEvent, identity string) (lastActivity, lastEvent int) {
+	for i, event := range events {
+		if eventIdentity(event) == identity {
+			lastEvent = i
+			if event.GetActivityTaskCompletedEventAttributes() != nil {
+				lastActivity = i
+			}
+		}
+	}
+	return lastActivity, lastEvent
 }
 
 func loggedInstanceKey(t *testing.T, result workertest.TestResult, identity string) string {

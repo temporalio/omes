@@ -133,9 +133,6 @@ func (e workerSessionsExecutor) executeIteration(
 	defer func() { err = iteration.finish(err, names.Bound, names.Other) }()
 	startWorker, step := iteration.startWorker, iteration.step
 	sessionWorkerFlags := map[string]string{"worker-session-stable-identity": names.StableIdentity}
-	workflowSession := &sessionpb.ActivitySessionOptions{
-		Placement: &sessionpb.ActivitySessionOptions_WorkflowSession{WorkflowSession: &emptypb.Empty{}},
-	}
 
 	stopFirst, _, err := startWorker(names.FirstProcess, run.TaskQueue(), sessionWorkerFlags)
 	if err != nil {
@@ -160,15 +157,7 @@ func (e workerSessionsExecutor) executeIteration(
 		return err
 	}
 	if err := step("waiting for "+names.Plain+" to poll", func(ctx context.Context) error {
-		return awaitTaskQueue(ctx, run.Client, &workflowservice.DescribeTaskQueueRequest{
-			Namespace:     run.Namespace,
-			TaskQueue:     &taskqueuepb.TaskQueue{Name: names.PlainTaskQueue, Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
-			TaskQueueType: enumspb.TASK_QUEUE_TYPE_ACTIVITY,
-		}, func(response *workflowservice.DescribeTaskQueueResponse) bool {
-			return slices.ContainsFunc(response.GetPollers(), func(poller *taskqueuepb.PollerInfo) bool {
-				return poller.GetIdentity() == names.Plain
-			})
-		})
+		return awaitPollers(ctx, run, names.PlainTaskQueue, enumspb.TASK_QUEUE_TYPE_ACTIVITY, names.Plain)
 	}); err != nil {
 		return err
 	}
@@ -181,7 +170,7 @@ func (e workerSessionsExecutor) executeIteration(
 		return err
 	}
 	if err := step("session activity on "+names.FirstProcess, func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession, 1))
+		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(newWorkflowSession(), 1))
 	}); err != nil {
 		return err
 	}
@@ -228,7 +217,7 @@ func (e workerSessionsExecutor) executeIteration(
 		return err
 	}
 	if err := step("session activity after restart", func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession, 1))
+		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(newWorkflowSession(), 1))
 	}); err != nil {
 		return err
 	}
@@ -246,15 +235,12 @@ func (e workerSessionsExecutor) executeIteration(
 		return err
 	}
 	if err := step("session activity after continue-as-new", func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(workflowSession, 1))
+		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(newWorkflowSession(), 1))
 	}); err != nil {
 		return err
 	}
 	if err := step("completing workflow "+names.Bound, func(ctx context.Context) error {
-		if err := signalInMain(ctx, run.Client, names.Bound, kitchensink.NewEmptyReturnResultAction()); err != nil {
-			return err
-		}
-		return run.Client.GetWorkflow(ctx, names.Bound, nextRunID).Get(ctx, nil)
+		return completeWorkflow(ctx, run.Client, names.Bound, nextRunID)
 	}); err != nil {
 		return err
 	}
@@ -281,11 +267,14 @@ func newWorkerSessionsIteration(ctx context.Context, run *loadgen.Run, baseDir, 
 	return &workerSessionsIteration{ctx: ctx, cancel: cancel, run: run, baseDir: baseDir, dirName: dirName}
 }
 
+// awaitWorkerExit calls exit, which makes a worker exit on its own, and waits until the worker has exited cleanly.
+type awaitWorkerExit func(ctx context.Context, exit func(context.Context) error) error
+
 // startWorker starts a worker process on taskQueue that finish stops.
 func (i *workerSessionsIteration) startWorker(
 	identity, taskQueue string,
 	workerFlags map[string]string,
-) (stop func() error, awaitExit func(ctx context.Context, exit func(context.Context) error) error, err error) {
+) (stop func() error, awaitExit awaitWorkerExit, err error) {
 	stop, awaitExit, err = startWorkerProcess(i.ctx, i.cancel, i.run, i.baseDir, i.dirName, identity, taskQueue, workerFlags)
 	if err == nil {
 		i.stops = append(i.stops, stop)
@@ -317,8 +306,7 @@ func (i *workerSessionsIteration) finish(err error, workflowIDs ...string) error
 }
 
 // startWorkerProcess starts one worker process on taskQueue with these worker flags; stop shuts it down gracefully
-// and waits for it to exit. stop can be called more than once. awaitExit calls exit, which makes the worker exit on
-// its own, and waits until it has exited cleanly; that exit does not fail the iteration.
+// and waits for it to exit. stop can be called more than once. An exit through awaitExit does not fail the iteration.
 func startWorkerProcess(
 	ctx context.Context,
 	failIteration context.CancelCauseFunc,
@@ -327,7 +315,7 @@ func startWorkerProcess(
 	workerFlags map[string]string,
 ) (
 	stop func() error,
-	awaitExit func(ctx context.Context, exit func(context.Context) error) error,
+	awaitExit awaitWorkerExit,
 	err error,
 ) {
 	runner := &workerctl.Runner{
@@ -407,6 +395,13 @@ func terminateWorkerSessionsWorkflows(ctx context.Context, run *loadgen.Run, wor
 	}
 }
 
+// newWorkflowSession places activities in the workflow's session, on the worker the workflow is bound to.
+func newWorkflowSession() *sessionpb.ActivitySessionOptions {
+	return &sessionpb.ActivitySessionOptions{
+		Placement: &sessionpb.ActivitySessionOptions_WorkflowSession{WorkflowSession: &emptypb.Empty{}},
+	}
+}
+
 // noopActivitySet runs count no-op activities one after another.
 func noopActivitySet(activitySession *sessionpb.ActivitySessionOptions, count int) *kitchensink.ActionSet {
 	actions := make([]*kitchensink.Action, count)
@@ -422,16 +417,27 @@ func noopActivitySet(activitySession *sessionpb.ActivitySessionOptions, count in
 }
 
 func doActionsUpdate(ctx context.Context, c client.Client, workflowID string, actions *kitchensink.ActionSet) error {
-	handle, err := c.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
-		WorkflowID:   workflowID,
-		UpdateName:   "do_actions_update",
-		WaitForStage: client.WorkflowUpdateStageCompleted,
-		Args:         []any{&kitchensink.DoActionsUpdate{Variant: &kitchensink.DoActionsUpdate_DoActions{DoActions: actions}}},
-	})
+	handle, err := startActionsUpdate(ctx, c, workflowID, actions, client.WorkflowUpdateStageCompleted)
 	if err != nil {
 		return err
 	}
 	return handle.Get(ctx, nil)
+}
+
+// startActionsUpdate sends an update that runs the actions and returns once it has reached waitForStage.
+func startActionsUpdate(
+	ctx context.Context,
+	c client.Client,
+	workflowID string,
+	actions *kitchensink.ActionSet,
+	waitForStage client.WorkflowUpdateStage,
+) (client.WorkflowUpdateHandle, error) {
+	return c.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
+		WorkflowID:   workflowID,
+		UpdateName:   "do_actions_update",
+		WaitForStage: waitForStage,
+		Args:         []any{&kitchensink.DoActionsUpdate{Variant: &kitchensink.DoActionsUpdate_DoActions{DoActions: actions}}},
+	})
 }
 
 // awaitTaskQueue describes the task queue until done accepts the response.
@@ -457,12 +463,44 @@ func awaitTaskQueue(
 	}
 }
 
+// awaitPollers waits until every worker with these identities polls this type of task on the task queue.
+func awaitPollers(
+	ctx context.Context,
+	run *loadgen.Run,
+	taskQueue string,
+	taskQueueType enumspb.TaskQueueType,
+	identities ...string,
+) error {
+	return awaitTaskQueue(ctx, run.Client, &workflowservice.DescribeTaskQueueRequest{
+		Namespace:     run.Namespace,
+		TaskQueue:     &taskqueuepb.TaskQueue{Name: taskQueue, Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
+		TaskQueueType: taskQueueType,
+	}, func(response *workflowservice.DescribeTaskQueueResponse) bool {
+		for _, identity := range identities {
+			if !slices.ContainsFunc(response.GetPollers(), func(poller *taskqueuepb.PollerInfo) bool {
+				return poller.GetIdentity() == identity
+			}) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // withCause reports why the iteration was canceled, e.g. a worker exiting, instead of a bare context error.
 func withCause(ctx context.Context, err error) error {
 	if err != nil && context.Cause(ctx) != nil {
 		return context.Cause(ctx)
 	}
 	return err
+}
+
+// completeWorkflow makes the workflow return and waits for the run to complete.
+func completeWorkflow(ctx context.Context, c client.Client, workflowID, runID string) error {
+	if err := signalInMain(ctx, c, workflowID, kitchensink.NewEmptyReturnResultAction()); err != nil {
+		return err
+	}
+	return c.GetWorkflow(ctx, workflowID, runID).Get(ctx, nil)
 }
 
 func signalInMain(ctx context.Context, c client.Client, workflowID string, actions ...*kitchensink.Action) error {

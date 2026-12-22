@@ -2,6 +2,7 @@ package scenarios
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +28,7 @@ func TestWorkerSessions(t *testing.T) {
 	c, run, _ := runWorkerSessionsTest(t, "worker_sessions", workerSessionsExecutor{}, map[string]any{
 		"frontend.enableSingleSessionWorkers": true,
 		"system.enableActivityEagerExecution": false,
-	})
+	}, nil)
 	names := newWorkerSessionNames(run)
 
 	secondRun := workflowHistory(t, c, names.Bound, "")
@@ -95,14 +96,15 @@ func TestWorkerSessions(t *testing.T) {
 		WorkflowExecutionTerminated`).Match(t, workflowHistory(t, c, names.Other, "")))
 }
 
-// runWorkerSessionsTest runs the scenario's single iteration against a dev server with worker sessions and this dynamic
-// config, and returns a client, the iteration's run and the scenario's logs. It needs a Python SDK with worker session
-// support (temporalio/sdk-python#2190): set OMES_TEST_PYTHON_SDK to its checkout or version.
+// runWorkerSessionsTest runs the scenario's single iteration with these options against a dev server with worker
+// sessions and this dynamic config, and returns a client, the iteration's run and the scenario's logs. It needs a Python
+// SDK with worker session support (temporalio/sdk-python#2190): set OMES_TEST_PYTHON_SDK to its checkout or version.
 func runWorkerSessionsTest(
 	t *testing.T,
 	scenarioName string,
 	executor loadgen.Executor,
 	dynamicConfig map[string]any,
+	scenarioOptions map[string]string,
 ) (client.Client, *loadgen.Run, workertest.TestResult) {
 	sdkVersion := os.Getenv("OMES_TEST_PYTHON_SDK")
 	if sdkVersion == "" {
@@ -116,6 +118,8 @@ func runWorkerSessionsTest(
 		workertest.WithDevServer(server),
 		workertest.WithExecutorTimeout(10*time.Minute))
 
+	options := map[string]string{PythonSDKVersionFlag: sdkVersion}
+	maps.Copy(options, scenarioOptions)
 	repoDir, err := filepath.Abs("..")
 	require.NoError(t, err)
 	info := loadgen.ScenarioInfo{
@@ -127,9 +131,7 @@ func runWorkerSessionsTest(
 		Logger:        zaptest.NewLogger(t).Sugar(),
 		RootPath:      repoDir,
 		Configuration: loadgen.RunConfiguration{Iterations: 1},
-		Options: loadgen.MustResolveScenarioOptions(scenarioName, map[string]string{
-			PythonSDKVersionFlag: sdkVersion,
-		}),
+		Options:       loadgen.MustResolveScenarioOptions(scenarioName, options),
 	}
 	require.NoError(t, info.ClientOptions.FlagSet().Set("server-address", env.DevServerAddress()))
 	require.NoError(t, info.ClientOptions.FlagSet().Set("namespace", env.Namespace()))

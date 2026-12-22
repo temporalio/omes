@@ -244,7 +244,7 @@ namespace Temporal.Omes.KitchenSink {
             "bi52MS5NZW1vIkoKElJldHVyblJlc3VsdEFjdGlvbhI0CgtyZXR1cm5fdGhp",
             "cxgBIAEoCzIfLnRlbXBvcmFsLmFwaS5jb21tb24udjEuUGF5bG9hZCJGChFS",
             "ZXR1cm5FcnJvckFjdGlvbhIxCgdmYWlsdXJlGAEgASgLMiAudGVtcG9yYWwu",
-            "YXBpLmZhaWx1cmUudjEuRmFpbHVyZSLeBgoTQ29udGludWVBc05ld0FjdGlv",
+            "YXBpLmZhaWx1cmUudjEuRmFpbHVyZSK7BwoTQ29udGludWVBc05ld0FjdGlv",
             "bhIVCg13b3JrZmxvd190eXBlGAEgASgJEhIKCnRhc2tfcXVldWUYAiABKAkS",
             "MgoJYXJndW1lbnRzGAMgAygLMh8udGVtcG9yYWwuYXBpLmNvbW1vbi52MS5Q",
             "YXlsb2FkEjcKFHdvcmtmbG93X3J1bl90aW1lb3V0GAQgASgLMhkuZ29vZ2xl",
@@ -258,53 +258,55 @@ namespace Temporal.Omes.KitchenSink {
             "aWJ1dGVzRW50cnkSOQoMcmV0cnlfcG9saWN5GAkgASgLMiMudGVtcG9yYWwu",
             "YXBpLmNvbW1vbi52MS5SZXRyeVBvbGljeRJHChF2ZXJzaW9uaW5nX2ludGVu",
             "dBgKIAEoDjIsLnRlbXBvcmFsLm9tZXMua2l0Y2hlbl9zaW5rLlZlcnNpb25p",
-            "bmdJbnRlbnQaTAoJTWVtb0VudHJ5EgsKA2tleRgBIAEoCRIuCgV2YWx1ZRgC",
-            "IAEoCzIfLnRlbXBvcmFsLmFwaS5jb21tb24udjEuUGF5bG9hZDoCOAEaTwoM",
-            "SGVhZGVyc0VudHJ5EgsKA2tleRgBIAEoCRIuCgV2YWx1ZRgCIAEoCzIfLnRl",
-            "bXBvcmFsLmFwaS5jb21tb24udjEuUGF5bG9hZDoCOAEaWAoVU2VhcmNoQXR0",
-            "cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIuCgV2YWx1ZRgCIAEoCzIfLnRl",
-            "bXBvcmFsLmFwaS5jb21tb24udjEuUGF5bG9hZDoCOAEi0QEKFVJlbW90ZUFj",
-            "dGl2aXR5T3B0aW9ucxJPChFjYW5jZWxsYXRpb25fdHlwZRgBIAEoDjI0LnRl",
-            "bXBvcmFsLm9tZXMua2l0Y2hlbl9zaW5rLkFjdGl2aXR5Q2FuY2VsbGF0aW9u",
-            "VHlwZRIeChZkb19ub3RfZWFnZXJseV9leGVjdXRlGAIgASgIEkcKEXZlcnNp",
-            "b25pbmdfaW50ZW50GAMgASgOMiwudGVtcG9yYWwub21lcy5raXRjaGVuX3Np",
-            "bmsuVmVyc2lvbmluZ0ludGVudCL/AQoVRXhlY3V0ZU5leHVzT3BlcmF0aW9u",
-            "EhAKCGVuZHBvaW50GAEgASgJEhEKCW9wZXJhdGlvbhgCIAEoCRJACgVpbnB1",
-            "dBgDIAEoCzIxLnRlbXBvcmFsLm9tZXMua2l0Y2hlbl9zaW5rLk5leHVzT3Bl",
-            "cmF0aW9uUmVxdWVzdBJFChBhd2FpdGFibGVfY2hvaWNlGAUgASgLMisudGVt",
-            "cG9yYWwub21lcy5raXRjaGVuX3NpbmsuQXdhaXRhYmxlQ2hvaWNlEjgKD2V4",
-            "cGVjdGVkX291dHB1dBgGIAEoCzIfLnRlbXBvcmFsLmFwaS5jb21tb24udjEu",
-            "UGF5bG9hZCLKAQoVTmV4dXNPcGVyYXRpb25SZXF1ZXN0Eg4KBGVjaG8YASAB",
-            "KAlIABJKCg93b3JrZmxvd19hY3Rpb24YAiABKAsyLy50ZW1wb3JhbC5vbWVz",
-            "LmtpdGNoZW5fc2luay5OZXh1c1dvcmtmbG93QWN0aW9uSAASSwoOc3RhcnRf",
-            "YWN0aXZpdHkYAyABKAsyMS50ZW1wb3JhbC5vbWVzLmtpdGNoZW5fc2luay5F",
-            "eGVjdXRlQWN0aXZpdHlBY3Rpb25IAEIICgZhY3Rpb24i4QIKE05leHVzV29y",
-            "a2Zsb3dBY3Rpb24SEwoLd29ya2Zsb3dfaWQYASABKAkSDgoGcnVuX2lkGAIg",
-            "ASgJEkwKDXN0YXJ0X29wdGlvbnMYAyABKAsyNS50ZW1wb3JhbC5vbWVzLmtp",
-            "dGNoZW5fc2luay5OZXh1c1dvcmtmbG93U3RhcnRPcHRpb25zEicKBXN0YXJ0",
-            "GAQgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASNgoGc2lnbmFsGAUg",
-            "ASgLMiQudGVtcG9yYWwub21lcy5raXRjaGVuX3NpbmsuRG9TaWduYWxIABI2",
-            "CgZ1cGRhdGUYBiABKAsyJC50ZW1wb3JhbC5vbWVzLmtpdGNoZW5fc2luay5E",
-            "b1VwZGF0ZUgAEjQKBXF1ZXJ5GAcgASgLMiMudGVtcG9yYWwub21lcy5raXRj",
-            "aGVuX3NpbmsuRG9RdWVyeUgAQggKBmFjdGlvbiLIAQoZTmV4dXNXb3JrZmxv",
-            "d1N0YXJ0T3B0aW9ucxISCgp0YXNrX3F1ZXVlGAEgASgJElQKG3dvcmtmbG93",
-            "X2lkX2NvbmZsaWN0X3BvbGljeRgCIAEoDjIvLnRlbXBvcmFsLmFwaS5lbnVt",
-            "cy52MS5Xb3JrZmxvd0lkQ29uZmxpY3RQb2xpY3kSQQoOd29ya2Zsb3dfaW5w",
-            "dXQYAyABKAsyKS50ZW1wb3JhbC5vbWVzLmtpdGNoZW5fc2luay5Xb3JrZmxv",
-            "d0lucHV0IhUKE0F3YWl0UGVuZGluZ0FjdGlvbnMqpAEKEVBhcmVudENsb3Nl",
-            "UG9saWN5EiMKH1BBUkVOVF9DTE9TRV9QT0xJQ1lfVU5TUEVDSUZJRUQQABIh",
-            "Ch1QQVJFTlRfQ0xPU0VfUE9MSUNZX1RFUk1JTkFURRABEh8KG1BBUkVOVF9D",
-            "TE9TRV9QT0xJQ1lfQUJBTkRPThACEiYKIlBBUkVOVF9DTE9TRV9QT0xJQ1lf",
-            "UkVRVUVTVF9DQU5DRUwQAypAChBWZXJzaW9uaW5nSW50ZW50Eg8KC1VOU1BF",
-            "Q0lGSUVEEAASDgoKQ09NUEFUSUJMRRABEgsKB0RFRkFVTFQQAiqiAQodQ2hp",
-            "bGRXb3JrZmxvd0NhbmNlbGxhdGlvblR5cGUSFAoQQ0hJTERfV0ZfQUJBTkRP",
-            "ThAAEhcKE0NISUxEX1dGX1RSWV9DQU5DRUwQARIoCiRDSElMRF9XRl9XQUlU",
-            "X0NBTkNFTExBVElPTl9DT01QTEVURUQQAhIoCiRDSElMRF9XRl9XQUlUX0NB",
-            "TkNFTExBVElPTl9SRVFVRVNURUQQAypYChhBY3Rpdml0eUNhbmNlbGxhdGlv",
-            "blR5cGUSDgoKVFJZX0NBTkNFTBAAEh8KG1dBSVRfQ0FOQ0VMTEFUSU9OX0NP",
-            "TVBMRVRFRBABEgsKB0FCQU5ET04QAkJCChBpby50ZW1wb3JhbC5vbWVzWi5n",
-            "aXRodWIuY29tL3RlbXBvcmFsaW8vb21lcy9sb2FkZ2VuL2tpdGNoZW5zaW5r",
-            "YgZwcm90bzM="));
+            "bmdJbnRlbnQSWwobaW5pdGlhbF92ZXJzaW9uaW5nX2JlaGF2aW9yGAsgASgO",
+            "MjYudGVtcG9yYWwuYXBpLmVudW1zLnYxLkNvbnRpbnVlQXNOZXdWZXJzaW9u",
+            "aW5nQmVoYXZpb3IaTAoJTWVtb0VudHJ5EgsKA2tleRgBIAEoCRIuCgV2YWx1",
+            "ZRgCIAEoCzIfLnRlbXBvcmFsLmFwaS5jb21tb24udjEuUGF5bG9hZDoCOAEa",
+            "TwoMSGVhZGVyc0VudHJ5EgsKA2tleRgBIAEoCRIuCgV2YWx1ZRgCIAEoCzIf",
+            "LnRlbXBvcmFsLmFwaS5jb21tb24udjEuUGF5bG9hZDoCOAEaWAoVU2VhcmNo",
+            "QXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIuCgV2YWx1ZRgCIAEoCzIf",
+            "LnRlbXBvcmFsLmFwaS5jb21tb24udjEuUGF5bG9hZDoCOAEi0QEKFVJlbW90",
+            "ZUFjdGl2aXR5T3B0aW9ucxJPChFjYW5jZWxsYXRpb25fdHlwZRgBIAEoDjI0",
+            "LnRlbXBvcmFsLm9tZXMua2l0Y2hlbl9zaW5rLkFjdGl2aXR5Q2FuY2VsbGF0",
+            "aW9uVHlwZRIeChZkb19ub3RfZWFnZXJseV9leGVjdXRlGAIgASgIEkcKEXZl",
+            "cnNpb25pbmdfaW50ZW50GAMgASgOMiwudGVtcG9yYWwub21lcy5raXRjaGVu",
+            "X3NpbmsuVmVyc2lvbmluZ0ludGVudCL/AQoVRXhlY3V0ZU5leHVzT3BlcmF0",
+            "aW9uEhAKCGVuZHBvaW50GAEgASgJEhEKCW9wZXJhdGlvbhgCIAEoCRJACgVp",
+            "bnB1dBgDIAEoCzIxLnRlbXBvcmFsLm9tZXMua2l0Y2hlbl9zaW5rLk5leHVz",
+            "T3BlcmF0aW9uUmVxdWVzdBJFChBhd2FpdGFibGVfY2hvaWNlGAUgASgLMisu",
+            "dGVtcG9yYWwub21lcy5raXRjaGVuX3NpbmsuQXdhaXRhYmxlQ2hvaWNlEjgK",
+            "D2V4cGVjdGVkX291dHB1dBgGIAEoCzIfLnRlbXBvcmFsLmFwaS5jb21tb24u",
+            "djEuUGF5bG9hZCLKAQoVTmV4dXNPcGVyYXRpb25SZXF1ZXN0Eg4KBGVjaG8Y",
+            "ASABKAlIABJKCg93b3JrZmxvd19hY3Rpb24YAiABKAsyLy50ZW1wb3JhbC5v",
+            "bWVzLmtpdGNoZW5fc2luay5OZXh1c1dvcmtmbG93QWN0aW9uSAASSwoOc3Rh",
+            "cnRfYWN0aXZpdHkYAyABKAsyMS50ZW1wb3JhbC5vbWVzLmtpdGNoZW5fc2lu",
+            "ay5FeGVjdXRlQWN0aXZpdHlBY3Rpb25IAEIICgZhY3Rpb24i4QIKE05leHVz",
+            "V29ya2Zsb3dBY3Rpb24SEwoLd29ya2Zsb3dfaWQYASABKAkSDgoGcnVuX2lk",
+            "GAIgASgJEkwKDXN0YXJ0X29wdGlvbnMYAyABKAsyNS50ZW1wb3JhbC5vbWVz",
+            "LmtpdGNoZW5fc2luay5OZXh1c1dvcmtmbG93U3RhcnRPcHRpb25zEicKBXN0",
+            "YXJ0GAQgASgLMhYuZ29vZ2xlLnByb3RvYnVmLkVtcHR5SAASNgoGc2lnbmFs",
+            "GAUgASgLMiQudGVtcG9yYWwub21lcy5raXRjaGVuX3NpbmsuRG9TaWduYWxI",
+            "ABI2CgZ1cGRhdGUYBiABKAsyJC50ZW1wb3JhbC5vbWVzLmtpdGNoZW5fc2lu",
+            "ay5Eb1VwZGF0ZUgAEjQKBXF1ZXJ5GAcgASgLMiMudGVtcG9yYWwub21lcy5r",
+            "aXRjaGVuX3NpbmsuRG9RdWVyeUgAQggKBmFjdGlvbiLIAQoZTmV4dXNXb3Jr",
+            "Zmxvd1N0YXJ0T3B0aW9ucxISCgp0YXNrX3F1ZXVlGAEgASgJElQKG3dvcmtm",
+            "bG93X2lkX2NvbmZsaWN0X3BvbGljeRgCIAEoDjIvLnRlbXBvcmFsLmFwaS5l",
+            "bnVtcy52MS5Xb3JrZmxvd0lkQ29uZmxpY3RQb2xpY3kSQQoOd29ya2Zsb3df",
+            "aW5wdXQYAyABKAsyKS50ZW1wb3JhbC5vbWVzLmtpdGNoZW5fc2luay5Xb3Jr",
+            "Zmxvd0lucHV0IhUKE0F3YWl0UGVuZGluZ0FjdGlvbnMqpAEKEVBhcmVudENs",
+            "b3NlUG9saWN5EiMKH1BBUkVOVF9DTE9TRV9QT0xJQ1lfVU5TUEVDSUZJRUQQ",
+            "ABIhCh1QQVJFTlRfQ0xPU0VfUE9MSUNZX1RFUk1JTkFURRABEh8KG1BBUkVO",
+            "VF9DTE9TRV9QT0xJQ1lfQUJBTkRPThACEiYKIlBBUkVOVF9DTE9TRV9QT0xJ",
+            "Q1lfUkVRVUVTVF9DQU5DRUwQAypAChBWZXJzaW9uaW5nSW50ZW50Eg8KC1VO",
+            "U1BFQ0lGSUVEEAASDgoKQ09NUEFUSUJMRRABEgsKB0RFRkFVTFQQAiqiAQod",
+            "Q2hpbGRXb3JrZmxvd0NhbmNlbGxhdGlvblR5cGUSFAoQQ0hJTERfV0ZfQUJB",
+            "TkRPThAAEhcKE0NISUxEX1dGX1RSWV9DQU5DRUwQARIoCiRDSElMRF9XRl9X",
+            "QUlUX0NBTkNFTExBVElPTl9DT01QTEVURUQQAhIoCiRDSElMRF9XRl9XQUlU",
+            "X0NBTkNFTExBVElPTl9SRVFVRVNURUQQAypYChhBY3Rpdml0eUNhbmNlbGxh",
+            "dGlvblR5cGUSDgoKVFJZX0NBTkNFTBAAEh8KG1dBSVRfQ0FOQ0VMTEFUSU9O",
+            "X0NPTVBMRVRFRBABEgsKB0FCQU5ET04QAkJCChBpby50ZW1wb3JhbC5vbWVz",
+            "Wi5naXRodWIuY29tL3RlbXBvcmFsaW8vb21lcy9sb2FkZ2VuL2tpdGNoZW5z",
+            "aW5rYgZwcm90bzM="));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Google.Protobuf.WellKnownTypes.DurationReflection.Descriptor, global::Google.Protobuf.WellKnownTypes.EmptyReflection.Descriptor, global::Temporalio.Api.Common.V1.MessageReflection.Descriptor, global::Temporalio.Api.Failure.V1.MessageReflection.Descriptor, global::Temporalio.Api.Enums.V1.WorkflowReflection.Descriptor, global::Temporalio.Api.Session.V1.MessageReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(new[] {typeof(global::Temporal.Omes.KitchenSink.ParentClosePolicy), typeof(global::Temporal.Omes.KitchenSink.VersioningIntent), typeof(global::Temporal.Omes.KitchenSink.ChildWorkflowCancellationType), typeof(global::Temporal.Omes.KitchenSink.ActivityCancellationType), }, null, new pbr::GeneratedClrTypeInfo[] {
@@ -345,7 +347,7 @@ namespace Temporal.Omes.KitchenSink {
             new pbr::GeneratedClrTypeInfo(typeof(global::Temporal.Omes.KitchenSink.UpsertMemoAction), global::Temporal.Omes.KitchenSink.UpsertMemoAction.Parser, new[]{ "UpsertedMemo" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Temporal.Omes.KitchenSink.ReturnResultAction), global::Temporal.Omes.KitchenSink.ReturnResultAction.Parser, new[]{ "ReturnThis" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Temporal.Omes.KitchenSink.ReturnErrorAction), global::Temporal.Omes.KitchenSink.ReturnErrorAction.Parser, new[]{ "Failure" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Temporal.Omes.KitchenSink.ContinueAsNewAction), global::Temporal.Omes.KitchenSink.ContinueAsNewAction.Parser, new[]{ "WorkflowType", "TaskQueue", "Arguments", "WorkflowRunTimeout", "WorkflowTaskTimeout", "Memo", "Headers", "SearchAttributes", "RetryPolicy", "VersioningIntent" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, null, null, }),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Temporal.Omes.KitchenSink.ContinueAsNewAction), global::Temporal.Omes.KitchenSink.ContinueAsNewAction.Parser, new[]{ "WorkflowType", "TaskQueue", "Arguments", "WorkflowRunTimeout", "WorkflowTaskTimeout", "Memo", "Headers", "SearchAttributes", "RetryPolicy", "VersioningIntent", "InitialVersioningBehavior" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { null, null, null, }),
             new pbr::GeneratedClrTypeInfo(typeof(global::Temporal.Omes.KitchenSink.RemoteActivityOptions), global::Temporal.Omes.KitchenSink.RemoteActivityOptions.Parser, new[]{ "CancellationType", "DoNotEagerlyExecute", "VersioningIntent" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Temporal.Omes.KitchenSink.ExecuteNexusOperation), global::Temporal.Omes.KitchenSink.ExecuteNexusOperation.Parser, new[]{ "Endpoint", "Operation", "Input", "AwaitableChoice", "ExpectedOutput" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Temporal.Omes.KitchenSink.NexusOperationRequest), global::Temporal.Omes.KitchenSink.NexusOperationRequest.Parser, new[]{ "Echo", "WorkflowAction", "StartActivity" }, new[]{ "Action" }, null, null, null),
@@ -13325,6 +13327,7 @@ namespace Temporal.Omes.KitchenSink {
       searchAttributes_ = other.searchAttributes_.Clone();
       retryPolicy_ = other.retryPolicy_ != null ? other.retryPolicy_.Clone() : null;
       versioningIntent_ = other.versioningIntent_;
+      initialVersioningBehavior_ = other.initialVersioningBehavior_;
       _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
     }
 
@@ -13484,6 +13487,22 @@ namespace Temporal.Omes.KitchenSink {
       }
     }
 
+    /// <summary>Field number for the "initial_versioning_behavior" field.</summary>
+    public const int InitialVersioningBehaviorFieldNumber = 11;
+    private global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior initialVersioningBehavior_ = global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior.Unspecified;
+    /// <summary>
+    /// Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+    /// workflow moves to the Current version. Unspecified keeps the default inheritance.
+    /// </summary>
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior InitialVersioningBehavior {
+      get { return initialVersioningBehavior_; }
+      set {
+        initialVersioningBehavior_ = value;
+      }
+    }
+
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public override bool Equals(object other) {
@@ -13509,6 +13528,7 @@ namespace Temporal.Omes.KitchenSink {
       if (!SearchAttributes.Equals(other.SearchAttributes)) return false;
       if (!object.Equals(RetryPolicy, other.RetryPolicy)) return false;
       if (VersioningIntent != other.VersioningIntent) return false;
+      if (InitialVersioningBehavior != other.InitialVersioningBehavior) return false;
       return Equals(_unknownFields, other._unknownFields);
     }
 
@@ -13526,6 +13546,7 @@ namespace Temporal.Omes.KitchenSink {
       hash ^= SearchAttributes.GetHashCode();
       if (retryPolicy_ != null) hash ^= RetryPolicy.GetHashCode();
       if (VersioningIntent != global::Temporal.Omes.KitchenSink.VersioningIntent.Unspecified) hash ^= VersioningIntent.GetHashCode();
+      if (InitialVersioningBehavior != global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior.Unspecified) hash ^= InitialVersioningBehavior.GetHashCode();
       if (_unknownFields != null) {
         hash ^= _unknownFields.GetHashCode();
       }
@@ -13572,6 +13593,10 @@ namespace Temporal.Omes.KitchenSink {
         output.WriteRawTag(80);
         output.WriteEnum((int) VersioningIntent);
       }
+      if (InitialVersioningBehavior != global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior.Unspecified) {
+        output.WriteRawTag(88);
+        output.WriteEnum((int) InitialVersioningBehavior);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(output);
       }
@@ -13610,6 +13635,10 @@ namespace Temporal.Omes.KitchenSink {
         output.WriteRawTag(80);
         output.WriteEnum((int) VersioningIntent);
       }
+      if (InitialVersioningBehavior != global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior.Unspecified) {
+        output.WriteRawTag(88);
+        output.WriteEnum((int) InitialVersioningBehavior);
+      }
       if (_unknownFields != null) {
         _unknownFields.WriteTo(ref output);
       }
@@ -13641,6 +13670,9 @@ namespace Temporal.Omes.KitchenSink {
       }
       if (VersioningIntent != global::Temporal.Omes.KitchenSink.VersioningIntent.Unspecified) {
         size += 1 + pb::CodedOutputStream.ComputeEnumSize((int) VersioningIntent);
+      }
+      if (InitialVersioningBehavior != global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior.Unspecified) {
+        size += 1 + pb::CodedOutputStream.ComputeEnumSize((int) InitialVersioningBehavior);
       }
       if (_unknownFields != null) {
         size += _unknownFields.CalculateSize();
@@ -13684,6 +13716,9 @@ namespace Temporal.Omes.KitchenSink {
       }
       if (other.VersioningIntent != global::Temporal.Omes.KitchenSink.VersioningIntent.Unspecified) {
         VersioningIntent = other.VersioningIntent;
+      }
+      if (other.InitialVersioningBehavior != global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior.Unspecified) {
+        InitialVersioningBehavior = other.InitialVersioningBehavior;
       }
       _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
     }
@@ -13749,6 +13784,10 @@ namespace Temporal.Omes.KitchenSink {
             VersioningIntent = (global::Temporal.Omes.KitchenSink.VersioningIntent) input.ReadEnum();
             break;
           }
+          case 88: {
+            InitialVersioningBehavior = (global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior) input.ReadEnum();
+            break;
+          }
         }
       }
     #endif
@@ -13811,6 +13850,10 @@ namespace Temporal.Omes.KitchenSink {
           }
           case 80: {
             VersioningIntent = (global::Temporal.Omes.KitchenSink.VersioningIntent) input.ReadEnum();
+            break;
+          }
+          case 88: {
+            InitialVersioningBehavior = (global::Temporalio.Api.Enums.V1.ContinueAsNewVersioningBehavior) input.ReadEnum();
             break;
           }
         }

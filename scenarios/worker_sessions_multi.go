@@ -9,13 +9,10 @@ import (
 	"github.com/temporalio/omes/loadgen"
 	"github.com/temporalio/omes/loadgen/kitchensink"
 	enumspb "go.temporal.io/api/enums/v1"
-	sessionpb "go.temporal.io/api/session/v1"
-	taskqueuepb "go.temporal.io/api/taskqueue/v1"
 	workerpb "go.temporal.io/api/worker/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
-	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 func init() {
@@ -81,39 +78,16 @@ func (e workerSessionsMultiExecutor) executeIteration(
 	iteration := newWorkerSessionsIteration(ctx, run, baseDir, dirName)
 	defer func() { err = iteration.finish(err, names.Workflow) }()
 	startWorker, step := iteration.startWorker, iteration.step
-	workerFlags := map[string]string{
-		"worker-multi-session": "true",
-		"worker-control-queue": "true",
-		// A worker's first heartbeat can take a full interval, so the SDK default (60s) would not fit in a step.
-		"worker-heartbeat-interval": "1s",
-	}
-	workflowSession := &sessionpb.ActivitySessionOptions{
-		Placement: &sessionpb.ActivitySessionOptions_WorkflowSession{WorkflowSession: &emptypb.Empty{}},
-	}
-
-	awaitExits := make(map[string]func(ctx context.Context, exit func(context.Context) error) error)
+	awaitExits := make(map[string]awaitWorkerExit)
 	for _, identity := range names.Workers {
-		_, awaitExit, err := startWorker(identity, run.TaskQueue(), workerFlags)
+		_, awaitExit, err := startWorker(identity, run.TaskQueue(), multiSessionWorkerFlags())
 		if err != nil {
 			return err
 		}
 		awaitExits[identity] = awaitExit
 	}
 	if err := step("waiting for both workers to poll", func(ctx context.Context) error {
-		return awaitTaskQueue(ctx, run.Client, &workflowservice.DescribeTaskQueueRequest{
-			Namespace:     run.Namespace,
-			TaskQueue:     &taskqueuepb.TaskQueue{Name: run.TaskQueue(), Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
-			TaskQueueType: enumspb.TASK_QUEUE_TYPE_WORKFLOW,
-		}, func(response *workflowservice.DescribeTaskQueueResponse) bool {
-			for _, identity := range names.Workers {
-				if !slices.ContainsFunc(response.GetPollers(), func(poller *taskqueuepb.PollerInfo) bool {
-					return poller.GetIdentity() == identity
-				}) {
-					return false
-				}
-			}
-			return true
-		})
+		return awaitPollers(ctx, run, run.TaskQueue(), enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Workers[:]...)
 	}); err != nil {
 		return err
 	}
@@ -122,13 +96,7 @@ func (e workerSessionsMultiExecutor) executeIteration(
 	var workflowRun client.WorkflowRun
 	var first string
 	if err := step("binding", func(ctx context.Context) (err error) {
-		if workflowRun, err = run.Client.ExecuteWorkflow(ctx, run.DefaultStartWorkflowOptions(), "kitchenSink", &kitchensink.WorkflowInput{}); err != nil {
-			return err
-		}
-		if err := doActionsUpdate(ctx, run.Client, names.Workflow, &kitchensink.ActionSet{}); err != nil {
-			return err
-		}
-		first, err = firstWorkflowTaskCompletedBy(ctx, run.Client, names.Workflow, workflowRun.GetRunID())
+		workflowRun, first, err = startBoundWorkflow(ctx, run.Client, run.DefaultStartWorkflowOptions())
 		return err
 	}); err != nil {
 		return err
@@ -141,45 +109,24 @@ func (e workerSessionsMultiExecutor) executeIteration(
 
 	// The test reads both workers' instance keys from the log, since the first worker is gone by then.
 	if err := step("waiting for heartbeats from both workers", func(ctx context.Context) error {
-		for _, identity := range names.Workers {
-			heartbeat, err := awaitWorkerHeartbeat(ctx, run.Client, run.Namespace, run.TaskQueue(), identity)
-			if err != nil {
-				return err
-			}
-			run.Logger.Infof("Multi-session worker %s has instance key %s", identity, heartbeat.GetWorkerInstanceKey())
-		}
-		return nil
+		return logInstanceKeys(ctx, run, run.TaskQueue(), names.Workers[:]...)
 	}); err != nil {
 		return err
 	}
 	// The second worker polls the normal task queue, yet the bound workflow's tasks stay on the live first worker.
 	if err := step("session activities on "+first+" while "+second+" polls", func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Workflow, noopActivitySet(workflowSession, workerSessionsMultiActivities))
+		return doActionsUpdate(ctx, run.Client, names.Workflow, noopActivitySet(newWorkflowSession(), workerSessionsMultiActivities))
 	}); err != nil {
 		return err
 	}
 
-	// The die activity runs only on the first worker's control queue and sends SIGTERM to its process. The harness
-	// then shuts the SDK worker down, which sends ShutdownWorker with its final heartbeat and so starts draining the
-	// worker queue; the process exits only after ShutdownWorker returns. The next push must come while the drain
-	// runs, since the draining queue refuses it and the workflow moves: afterwards the server still counts the
-	// worker as alive until its registry entry expires, because the SDK's final heartbeat says shutting down.
 	if err := step("killing "+first, func(ctx context.Context) error {
-		return awaitExits[first](ctx, func(ctx context.Context) error {
-			_, err := run.Client.ExecuteActivity(ctx, client.StartActivityOptions{
-				ID:                  "die-" + first,
-				TaskQueue:           run.TaskQueue() + "-ctl-" + first,
-				StartToCloseTimeout: workerSessionsStepTimeout,
-				// The process dies with the attempt, so a retry would only wait on a queue nobody polls.
-				RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1},
-			}, "die")
-			return err
-		})
+		return killWorker(ctx, run, run.TaskQueue(), first, awaitExits[first])
 	}); err != nil {
 		return err
 	}
 	if err := step("session activities on "+second, func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Workflow, noopActivitySet(workflowSession, workerSessionsMultiActivities))
+		return doActionsUpdate(ctx, run.Client, names.Workflow, noopActivitySet(newWorkflowSession(), workerSessionsMultiActivities))
 	}); err != nil {
 		return err
 	}
@@ -197,15 +144,67 @@ func (e workerSessionsMultiExecutor) executeIteration(
 		return err
 	}
 	if err := step("session activity after continue-as-new", func(ctx context.Context) error {
-		return doActionsUpdate(ctx, run.Client, names.Workflow, noopActivitySet(workflowSession, 1))
+		return doActionsUpdate(ctx, run.Client, names.Workflow, noopActivitySet(newWorkflowSession(), 1))
 	}); err != nil {
 		return err
 	}
 	return step("completing workflow "+names.Workflow, func(ctx context.Context) error {
-		if err := signalInMain(ctx, run.Client, names.Workflow, kitchensink.NewEmptyReturnResultAction()); err != nil {
+		return completeWorkflow(ctx, run.Client, names.Workflow, nextRunID)
+	})
+}
+
+// multiSessionWorkerFlags are the flags of a multi-session worker that can be killed through its control queue.
+func multiSessionWorkerFlags() map[string]string {
+	return map[string]string{
+		"worker-multi-session": "true",
+		"worker-control-queue": "true",
+		// A worker's first heartbeat can take a full interval, so the SDK default (60s) would not fit in a step.
+		"worker-heartbeat-interval": "1s",
+	}
+}
+
+// startBoundWorkflow starts a kitchen sink workflow and returns its run and the worker that bound it with the first
+// workflow task.
+func startBoundWorkflow(ctx context.Context, c client.Client, options client.StartWorkflowOptions) (client.WorkflowRun, string, error) {
+	workflowRun, err := c.ExecuteWorkflow(ctx, options, "kitchenSink", &kitchensink.WorkflowInput{})
+	if err != nil {
+		return nil, "", err
+	}
+	if err := doActionsUpdate(ctx, c, options.ID, &kitchensink.ActionSet{}); err != nil {
+		return nil, "", err
+	}
+	binder, err := firstWorkflowTaskCompletedBy(ctx, c, options.ID, workflowRun.GetRunID())
+	return workflowRun, binder, err
+}
+
+// logInstanceKeys waits for a heartbeat from each multi-session worker and logs its instance key, which names its
+// worker queue, for the test.
+func logInstanceKeys(ctx context.Context, run *loadgen.Run, taskQueue string, identities ...string) error {
+	for _, identity := range identities {
+		heartbeat, err := awaitWorkerHeartbeat(ctx, run.Client, run.Namespace, taskQueue, identity)
+		if err != nil {
 			return err
 		}
-		return run.Client.GetWorkflow(ctx, names.Workflow, nextRunID).Get(ctx, nil)
+		run.Logger.Infof("Multi-session worker %s has instance key %s", identity, heartbeat.GetWorkerInstanceKey())
+	}
+	return nil
+}
+
+// killWorker runs the die activity on the worker's control queue, which sends SIGTERM to its process, and waits for
+// the process to exit. The harness then shuts the SDK worker down, which sends ShutdownWorker with its final heartbeat
+// and so starts draining the worker queue; the process exits only after ShutdownWorker returns. The next push must come
+// while the drain runs, since the draining queue refuses it and the workflow moves: afterwards the server still counts
+// the worker as alive until its registry entry expires, because the SDK's final heartbeat says shutting down.
+func killWorker(ctx context.Context, run *loadgen.Run, taskQueue, identity string, awaitExit awaitWorkerExit) error {
+	return awaitExit(ctx, func(ctx context.Context) error {
+		_, err := run.Client.ExecuteActivity(ctx, client.StartActivityOptions{
+			ID:                  "die-" + identity,
+			TaskQueue:           taskQueue + "-ctl-" + identity,
+			StartToCloseTimeout: workerSessionsStepTimeout,
+			// The process dies with the attempt, so a retry would only wait on a queue nobody polls.
+			RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1},
+		}, "die")
+		return err
 	})
 }
 

@@ -11,7 +11,8 @@ from typing import cast
 from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
 from temporalio.client import Client
-from temporalio.worker import Worker
+from temporalio.common import VersioningBehavior, WorkerDeploymentVersion
+from temporalio.worker import Worker, WorkerDeploymentConfig
 
 from harness import worker
 
@@ -157,6 +158,62 @@ class HarnessWorkerTests(unittest.IsolatedAsyncioTestCase):
                 argparse.ArgumentTypeError
             ):
                 worker._parse_duration(value)
+
+    def test_build_worker_kwargs_sets_deployment_config(self) -> None:
+        parser = worker._build_parser()
+        for flags, behavior in [
+            ([], VersioningBehavior.AUTO_UPGRADE),
+            (["--default-versioning-behavior", "pinned"], VersioningBehavior.PINNED),
+        ]:
+            with self.subTest(flags=flags):
+                kwargs = worker._build_worker_kwargs(
+                    parser.parse_args(
+                        ["--deployment-name", "d", "--deployment-build-id", "v1"]
+                        + flags
+                    )
+                )
+                self.assertEqual(
+                    kwargs["deployment_config"],
+                    WorkerDeploymentConfig(
+                        version=WorkerDeploymentVersion(
+                            deployment_name="d", build_id="v1"
+                        ),
+                        use_worker_versioning=True,
+                        default_versioning_behavior=behavior,
+                    ),
+                )
+        self.assertNotIn(
+            "deployment_config", worker._build_worker_kwargs(parser.parse_args([]))
+        )
+
+    def test_build_worker_kwargs_rejects_bad_deployment_flags(self) -> None:
+        parser = worker._build_parser()
+        for argv, message in [
+            (
+                [
+                    "--deployment-name",
+                    "d",
+                    "--deployment-build-id",
+                    "v1",
+                    "--build-id",
+                    "b",
+                ],
+                "mutually exclusive",
+            ),
+            (["--deployment-name", "d"], "--deployment-build-id is required"),
+            (["--deployment-build-id", "v1"], "requires --deployment-name"),
+        ]:
+            with self.subTest(argv=argv), self.assertRaisesRegex(ValueError, message):
+                worker._build_worker_kwargs(parser.parse_args(argv))
+        with self.assertRaisesRegex(ValueError, "--deployment-name"):
+            worker._build_worker_kwargs(
+                parser.parse_args(
+                    ["--deployment-name", "d", "--deployment-build-id", "v1"]
+                ),
+                "some-profile",
+            )
+        with self.assertRaises(argparse.ArgumentTypeError):
+            worker._parse_versioning_behavior("sometimes")
 
 
 class HarnessWorkerCliTests(unittest.TestCase):

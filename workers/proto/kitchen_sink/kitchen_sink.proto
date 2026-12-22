@@ -467,6 +467,9 @@ message ContinueAsNewAction {
   temporal.api.common.v1.RetryPolicy retry_policy = 9;
   // Whether the continued workflow should run on a worker with a compatible build id or not.
   VersioningIntent versioning_intent = 10;
+  // Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+  // workflow moves to the Current version. Unspecified keeps the default inheritance.
+  temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;
 }
 
 message RemoteActivityOptions {

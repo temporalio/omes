@@ -50194,6 +50194,27 @@ io.temporal.api.common.v1.Payload defaultValue);
      * @return The versioningIntent.
      */
     io.temporal.omes.KitchenSink.VersioningIntent getVersioningIntent();
+
+    /**
+     * <pre>
+     * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+     * workflow moves to the Current version. Unspecified keeps the default inheritance.
+     * </pre>
+     *
+     * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+     * @return The enum numeric value on the wire for initialVersioningBehavior.
+     */
+    int getInitialVersioningBehaviorValue();
+    /**
+     * <pre>
+     * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+     * workflow moves to the Current version. Unspecified keeps the default inheritance.
+     * </pre>
+     *
+     * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+     * @return The initialVersioningBehavior.
+     */
+    io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior getInitialVersioningBehavior();
   }
   /**
    * Protobuf type {@code temporal.omes.kitchen_sink.ContinueAsNewAction}
@@ -50212,6 +50233,7 @@ io.temporal.api.common.v1.Payload defaultValue);
       taskQueue_ = "";
       arguments_ = java.util.Collections.emptyList();
       versioningIntent_ = 0;
+      initialVersioningBehavior_ = 0;
     }
 
     @java.lang.Override
@@ -50847,6 +50869,34 @@ io.temporal.api.common.v1.Payload defaultValue) {
       return result == null ? io.temporal.omes.KitchenSink.VersioningIntent.UNRECOGNIZED : result;
     }
 
+    public static final int INITIAL_VERSIONING_BEHAVIOR_FIELD_NUMBER = 11;
+    private int initialVersioningBehavior_ = 0;
+    /**
+     * <pre>
+     * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+     * workflow moves to the Current version. Unspecified keeps the default inheritance.
+     * </pre>
+     *
+     * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+     * @return The enum numeric value on the wire for initialVersioningBehavior.
+     */
+    @java.lang.Override public int getInitialVersioningBehaviorValue() {
+      return initialVersioningBehavior_;
+    }
+    /**
+     * <pre>
+     * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+     * workflow moves to the Current version. Unspecified keeps the default inheritance.
+     * </pre>
+     *
+     * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+     * @return The initialVersioningBehavior.
+     */
+    @java.lang.Override public io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior getInitialVersioningBehavior() {
+      io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior result = io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.forNumber(initialVersioningBehavior_);
+      return result == null ? io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.UNRECOGNIZED : result;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -50899,6 +50949,9 @@ io.temporal.api.common.v1.Payload defaultValue) {
       }
       if (versioningIntent_ != io.temporal.omes.KitchenSink.VersioningIntent.UNSPECIFIED.getNumber()) {
         output.writeEnum(10, versioningIntent_);
+      }
+      if (initialVersioningBehavior_ != io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.CONTINUE_AS_NEW_VERSIONING_BEHAVIOR_UNSPECIFIED.getNumber()) {
+        output.writeEnum(11, initialVersioningBehavior_);
       }
       getUnknownFields().writeTo(output);
     }
@@ -50965,6 +51018,10 @@ io.temporal.api.common.v1.Payload defaultValue) {
         size += com.google.protobuf.CodedOutputStream
           .computeEnumSize(10, versioningIntent_);
       }
+      if (initialVersioningBehavior_ != io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.CONTINUE_AS_NEW_VERSIONING_BEHAVIOR_UNSPECIFIED.getNumber()) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeEnumSize(11, initialVersioningBehavior_);
+      }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
       return size;
@@ -51008,6 +51065,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
             .equals(other.getRetryPolicy())) return false;
       }
       if (versioningIntent_ != other.versioningIntent_) return false;
+      if (initialVersioningBehavior_ != other.initialVersioningBehavior_) return false;
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -51053,6 +51111,8 @@ io.temporal.api.common.v1.Payload defaultValue) {
       }
       hash = (37 * hash) + VERSIONING_INTENT_FIELD_NUMBER;
       hash = (53 * hash) + versioningIntent_;
+      hash = (37 * hash) + INITIAL_VERSIONING_BEHAVIOR_FIELD_NUMBER;
+      hash = (53 * hash) + initialVersioningBehavior_;
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
       return hash;
@@ -51251,6 +51311,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
           retryPolicyBuilder_ = null;
         }
         versioningIntent_ = 0;
+        initialVersioningBehavior_ = 0;
         return this;
       }
 
@@ -51333,6 +51394,9 @@ io.temporal.api.common.v1.Payload defaultValue) {
         }
         if (((from_bitField0_ & 0x00000200) != 0)) {
           result.versioningIntent_ = versioningIntent_;
+        }
+        if (((from_bitField0_ & 0x00000400) != 0)) {
+          result.initialVersioningBehavior_ = initialVersioningBehavior_;
         }
         result.bitField0_ |= to_bitField0_;
       }
@@ -51438,6 +51502,9 @@ io.temporal.api.common.v1.Payload defaultValue) {
         if (other.versioningIntent_ != 0) {
           setVersioningIntentValue(other.getVersioningIntentValue());
         }
+        if (other.initialVersioningBehavior_ != 0) {
+          setInitialVersioningBehaviorValue(other.getInitialVersioningBehaviorValue());
+        }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
         return this;
@@ -51540,6 +51607,11 @@ io.temporal.api.common.v1.Payload defaultValue) {
                 bitField0_ |= 0x00000200;
                 break;
               } // case 80
+              case 88: {
+                initialVersioningBehavior_ = input.readEnum();
+                bitField0_ |= 0x00000400;
+                break;
+              } // case 88
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -53197,6 +53269,84 @@ io.temporal.api.common.v1.Payload defaultValue) {
       public Builder clearVersioningIntent() {
         bitField0_ = (bitField0_ & ~0x00000200);
         versioningIntent_ = 0;
+        onChanged();
+        return this;
+      }
+
+      private int initialVersioningBehavior_ = 0;
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @return The enum numeric value on the wire for initialVersioningBehavior.
+       */
+      @java.lang.Override public int getInitialVersioningBehaviorValue() {
+        return initialVersioningBehavior_;
+      }
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @param value The enum numeric value on the wire for initialVersioningBehavior to set.
+       * @return This builder for chaining.
+       */
+      public Builder setInitialVersioningBehaviorValue(int value) {
+        initialVersioningBehavior_ = value;
+        bitField0_ |= 0x00000400;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @return The initialVersioningBehavior.
+       */
+      @java.lang.Override
+      public io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior getInitialVersioningBehavior() {
+        io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior result = io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.forNumber(initialVersioningBehavior_);
+        return result == null ? io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.UNRECOGNIZED : result;
+      }
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @param value The initialVersioningBehavior to set.
+       * @return This builder for chaining.
+       */
+      public Builder setInitialVersioningBehavior(io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior value) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        bitField0_ |= 0x00000400;
+        initialVersioningBehavior_ = value.getNumber();
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearInitialVersioningBehavior() {
+        bitField0_ = (bitField0_ & ~0x00000400);
+        initialVersioningBehavior_ = 0;
         onChanged();
         return this;
       }
@@ -60939,7 +61089,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
       "return_this\030\001 \001(\0132\037.temporal.api.common." +
       "v1.Payload\"F\n\021ReturnErrorAction\0221\n\007failu" +
       "re\030\001 \001(\0132 .temporal.api.failure.v1.Failu" +
-      "re\"\336\006\n\023ContinueAsNewAction\022\025\n\rworkflow_t" +
+      "re\"\273\007\n\023ContinueAsNewAction\022\025\n\rworkflow_t" +
       "ype\030\001 \001(\t\022\022\n\ntask_queue\030\002 \001(\t\0222\n\targumen" +
       "ts\030\003 \003(\0132\037.temporal.api.common.v1.Payloa" +
       "d\0227\n\024workflow_run_timeout\030\004 \001(\0132\031.google" +
@@ -60954,59 +61104,61 @@ io.temporal.api.common.v1.Payload defaultValue) {
       "sEntry\0229\n\014retry_policy\030\t \001(\0132#.temporal." +
       "api.common.v1.RetryPolicy\022G\n\021versioning_" +
       "intent\030\n \001(\0162,.temporal.omes.kitchen_sin" +
-      "k.VersioningIntent\032L\n\tMemoEntry\022\013\n\003key\030\001" +
-      " \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api.commo" +
-      "n.v1.Payload:\0028\001\032O\n\014HeadersEntry\022\013\n\003key\030" +
-      "\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api.comm" +
-      "on.v1.Payload:\0028\001\032X\n\025SearchAttributesEnt" +
-      "ry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.tempora" +
-      "l.api.common.v1.Payload:\0028\001\"\321\001\n\025RemoteAc" +
-      "tivityOptions\022O\n\021cancellation_type\030\001 \001(\016" +
-      "24.temporal.omes.kitchen_sink.ActivityCa" +
-      "ncellationType\022\036\n\026do_not_eagerly_execute" +
-      "\030\002 \001(\010\022G\n\021versioning_intent\030\003 \001(\0162,.temp" +
-      "oral.omes.kitchen_sink.VersioningIntent\"" +
-      "\377\001\n\025ExecuteNexusOperation\022\020\n\010endpoint\030\001 " +
-      "\001(\t\022\021\n\toperation\030\002 \001(\t\022@\n\005input\030\003 \001(\01321." +
-      "temporal.omes.kitchen_sink.NexusOperatio" +
-      "nRequest\022E\n\020awaitable_choice\030\005 \001(\0132+.tem" +
-      "poral.omes.kitchen_sink.AwaitableChoice\022" +
-      "8\n\017expected_output\030\006 \001(\0132\037.temporal.api." +
-      "common.v1.Payload\"\312\001\n\025NexusOperationRequ" +
-      "est\022\016\n\004echo\030\001 \001(\tH\000\022J\n\017workflow_action\030\002" +
-      " \001(\0132/.temporal.omes.kitchen_sink.NexusW" +
-      "orkflowActionH\000\022K\n\016start_activity\030\003 \001(\0132" +
-      "1.temporal.omes.kitchen_sink.ExecuteActi" +
-      "vityActionH\000B\010\n\006action\"\341\002\n\023NexusWorkflow" +
-      "Action\022\023\n\013workflow_id\030\001 \001(\t\022\016\n\006run_id\030\002 " +
-      "\001(\t\022L\n\rstart_options\030\003 \001(\01325.temporal.om" +
-      "es.kitchen_sink.NexusWorkflowStartOption" +
-      "s\022\'\n\005start\030\004 \001(\0132\026.google.protobuf.Empty" +
-      "H\000\0226\n\006signal\030\005 \001(\0132$.temporal.omes.kitch" +
-      "en_sink.DoSignalH\000\0226\n\006update\030\006 \001(\0132$.tem" +
-      "poral.omes.kitchen_sink.DoUpdateH\000\0224\n\005qu" +
-      "ery\030\007 \001(\0132#.temporal.omes.kitchen_sink.D" +
-      "oQueryH\000B\010\n\006action\"\310\001\n\031NexusWorkflowStar" +
-      "tOptions\022\022\n\ntask_queue\030\001 \001(\t\022T\n\033workflow" +
-      "_id_conflict_policy\030\002 \001(\0162/.temporal.api" +
-      ".enums.v1.WorkflowIdConflictPolicy\022A\n\016wo" +
-      "rkflow_input\030\003 \001(\0132).temporal.omes.kitch" +
-      "en_sink.WorkflowInput\"\025\n\023AwaitPendingAct" +
-      "ions*\244\001\n\021ParentClosePolicy\022#\n\037PARENT_CLO" +
-      "SE_POLICY_UNSPECIFIED\020\000\022!\n\035PARENT_CLOSE_" +
-      "POLICY_TERMINATE\020\001\022\037\n\033PARENT_CLOSE_POLIC" +
-      "Y_ABANDON\020\002\022&\n\"PARENT_CLOSE_POLICY_REQUE" +
-      "ST_CANCEL\020\003*@\n\020VersioningIntent\022\017\n\013UNSPE" +
-      "CIFIED\020\000\022\016\n\nCOMPATIBLE\020\001\022\013\n\007DEFAULT\020\002*\242\001" +
-      "\n\035ChildWorkflowCancellationType\022\024\n\020CHILD" +
-      "_WF_ABANDON\020\000\022\027\n\023CHILD_WF_TRY_CANCEL\020\001\022(" +
-      "\n$CHILD_WF_WAIT_CANCELLATION_COMPLETED\020\002" +
-      "\022(\n$CHILD_WF_WAIT_CANCELLATION_REQUESTED" +
-      "\020\003*X\n\030ActivityCancellationType\022\016\n\nTRY_CA" +
-      "NCEL\020\000\022\037\n\033WAIT_CANCELLATION_COMPLETED\020\001\022" +
-      "\013\n\007ABANDON\020\002BB\n\020io.temporal.omesZ.github" +
-      ".com/temporalio/omes/loadgen/kitchensink" +
-      "b\006proto3"
+      "k.VersioningIntent\022[\n\033initial_versioning" +
+      "_behavior\030\013 \001(\01626.temporal.api.enums.v1." +
+      "ContinueAsNewVersioningBehavior\032L\n\tMemoE" +
+      "ntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.tempo" +
+      "ral.api.common.v1.Payload:\0028\001\032O\n\014Headers" +
+      "Entry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temp" +
+      "oral.api.common.v1.Payload:\0028\001\032X\n\025Search" +
+      "AttributesEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 " +
+      "\001(\0132\037.temporal.api.common.v1.Payload:\0028\001" +
+      "\"\321\001\n\025RemoteActivityOptions\022O\n\021cancellati" +
+      "on_type\030\001 \001(\01624.temporal.omes.kitchen_si" +
+      "nk.ActivityCancellationType\022\036\n\026do_not_ea" +
+      "gerly_execute\030\002 \001(\010\022G\n\021versioning_intent" +
+      "\030\003 \001(\0162,.temporal.omes.kitchen_sink.Vers" +
+      "ioningIntent\"\377\001\n\025ExecuteNexusOperation\022\020" +
+      "\n\010endpoint\030\001 \001(\t\022\021\n\toperation\030\002 \001(\t\022@\n\005i" +
+      "nput\030\003 \001(\01321.temporal.omes.kitchen_sink." +
+      "NexusOperationRequest\022E\n\020awaitable_choic" +
+      "e\030\005 \001(\0132+.temporal.omes.kitchen_sink.Awa" +
+      "itableChoice\0228\n\017expected_output\030\006 \001(\0132\037." +
+      "temporal.api.common.v1.Payload\"\312\001\n\025Nexus" +
+      "OperationRequest\022\016\n\004echo\030\001 \001(\tH\000\022J\n\017work" +
+      "flow_action\030\002 \001(\0132/.temporal.omes.kitche" +
+      "n_sink.NexusWorkflowActionH\000\022K\n\016start_ac" +
+      "tivity\030\003 \001(\01321.temporal.omes.kitchen_sin" +
+      "k.ExecuteActivityActionH\000B\010\n\006action\"\341\002\n\023" +
+      "NexusWorkflowAction\022\023\n\013workflow_id\030\001 \001(\t" +
+      "\022\016\n\006run_id\030\002 \001(\t\022L\n\rstart_options\030\003 \001(\0132" +
+      "5.temporal.omes.kitchen_sink.NexusWorkfl" +
+      "owStartOptions\022\'\n\005start\030\004 \001(\0132\026.google.p" +
+      "rotobuf.EmptyH\000\0226\n\006signal\030\005 \001(\0132$.tempor" +
+      "al.omes.kitchen_sink.DoSignalH\000\0226\n\006updat" +
+      "e\030\006 \001(\0132$.temporal.omes.kitchen_sink.DoU" +
+      "pdateH\000\0224\n\005query\030\007 \001(\0132#.temporal.omes.k" +
+      "itchen_sink.DoQueryH\000B\010\n\006action\"\310\001\n\031Nexu" +
+      "sWorkflowStartOptions\022\022\n\ntask_queue\030\001 \001(" +
+      "\t\022T\n\033workflow_id_conflict_policy\030\002 \001(\0162/" +
+      ".temporal.api.enums.v1.WorkflowIdConflic" +
+      "tPolicy\022A\n\016workflow_input\030\003 \001(\0132).tempor" +
+      "al.omes.kitchen_sink.WorkflowInput\"\025\n\023Aw" +
+      "aitPendingActions*\244\001\n\021ParentClosePolicy\022" +
+      "#\n\037PARENT_CLOSE_POLICY_UNSPECIFIED\020\000\022!\n\035" +
+      "PARENT_CLOSE_POLICY_TERMINATE\020\001\022\037\n\033PAREN" +
+      "T_CLOSE_POLICY_ABANDON\020\002\022&\n\"PARENT_CLOSE" +
+      "_POLICY_REQUEST_CANCEL\020\003*@\n\020VersioningIn" +
+      "tent\022\017\n\013UNSPECIFIED\020\000\022\016\n\nCOMPATIBLE\020\001\022\013\n" +
+      "\007DEFAULT\020\002*\242\001\n\035ChildWorkflowCancellation" +
+      "Type\022\024\n\020CHILD_WF_ABANDON\020\000\022\027\n\023CHILD_WF_T" +
+      "RY_CANCEL\020\001\022(\n$CHILD_WF_WAIT_CANCELLATIO" +
+      "N_COMPLETED\020\002\022(\n$CHILD_WF_WAIT_CANCELLAT" +
+      "ION_REQUESTED\020\003*X\n\030ActivityCancellationT" +
+      "ype\022\016\n\nTRY_CANCEL\020\000\022\037\n\033WAIT_CANCELLATION" +
+      "_COMPLETED\020\001\022\013\n\007ABANDON\020\002BB\n\020io.temporal" +
+      ".omesZ.github.com/temporalio/omes/loadge" +
+      "n/kitchensinkb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -61293,7 +61445,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
     internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_descriptor,
-        new java.lang.String[] { "WorkflowType", "TaskQueue", "Arguments", "WorkflowRunTimeout", "WorkflowTaskTimeout", "Memo", "Headers", "SearchAttributes", "RetryPolicy", "VersioningIntent", });
+        new java.lang.String[] { "WorkflowType", "TaskQueue", "Arguments", "WorkflowRunTimeout", "WorkflowTaskTimeout", "Memo", "Headers", "SearchAttributes", "RetryPolicy", "VersioningIntent", "InitialVersioningBehavior", });
     internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_MemoEntry_descriptor =
       internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_descriptor.getNestedTypes().get(0);
     internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_MemoEntry_fieldAccessorTable = new

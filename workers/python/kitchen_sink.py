@@ -202,6 +202,9 @@ class KitchenSinkWorkflow:
                 versioning_intent=workflow.VersioningIntent(new.versioning_intent)
                 if new.versioning_intent
                 else None,
+                initial_versioning_behavior=workflow.ContinueAsNewVersioningBehavior(
+                    cast(int, new.initial_versioning_behavior)
+                ),
             )
         elif action.HasField("timer"):
             await handle_awaitable_choice(

@@ -14,10 +14,12 @@ from typing import Any
 
 from temporalio import activity
 from temporalio.client import Client
+from temporalio.common import VersioningBehavior, WorkerDeploymentVersion
 from temporalio.worker import (
     PollerBehaviorAutoscaling,
     SingleSessionAdmission,
     Worker,
+    WorkerDeploymentConfig,
     WorkerSessionConfig,
 )
 
@@ -143,6 +145,9 @@ async def _run(
         for task_queue in task_queues
     ]
     if args.control_queue:
+        # The control worker is not versioned: its queue belongs to this process, not to a
+        # deployment version, and would otherwise block moving Current to a version that
+        # does not poll it.
         workers.append(
             Worker(
                 client,
@@ -266,6 +271,22 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--auth-header", default="", help="Authorization header value")
     parser.add_argument("--build-id", default="", help="Build ID")
     parser.add_argument(
+        "--deployment-name",
+        default="",
+        help="Worker Deployment name; enables Worker Deployment Versioning with --deployment-build-id",
+    )
+    parser.add_argument(
+        "--deployment-build-id",
+        default="",
+        help="Build ID within the Worker Deployment",
+    )
+    parser.add_argument(
+        "--default-versioning-behavior",
+        type=_parse_versioning_behavior,
+        default=VersioningBehavior.AUTO_UPGRADE,
+        help="Versioning behavior of workflows that set none: pinned or auto-upgrade (the default)",
+    )
+    parser.add_argument(
         "--session-stable-identity",
         help="Run as a single-session worker with this stable identity",
     )
@@ -305,6 +326,20 @@ def _parse_duration(value: str) -> timedelta:
     return timedelta(seconds=sum(float(number) * units[unit] for number, unit in parts))
 
 
+def _parse_versioning_behavior(value: str) -> VersioningBehavior:
+    # As the Go harness, empty means auto-upgrade.
+    behaviors = {
+        "": VersioningBehavior.AUTO_UPGRADE,
+        "auto-upgrade": VersioningBehavior.AUTO_UPGRADE,
+        "pinned": VersioningBehavior.PINNED,
+    }
+    if value not in behaviors:
+        raise argparse.ArgumentTypeError(
+            f"invalid versioning behavior {value!r} (expected pinned or auto-upgrade)"
+        )
+    return behaviors[value]
+
+
 def _build_task_queues(
     logger: logging.Logger, task_queue: str, suffix_start: int, suffix_end: int
 ) -> list[str]:
@@ -320,15 +355,39 @@ def _build_worker_kwargs(
     args: argparse.Namespace, profile_name: str | None = None
 ) -> dict[str, Any]:
     if profile_name:
-        if args.session_stable_identity or args.multi_session or args.identity:
+        if (
+            args.session_stable_identity
+            or args.multi_session
+            or args.identity
+            or args.deployment_name
+        ):
             raise ValueError(
-                "Worker profiles cannot be combined with --session-stable-identity, --multi-session or --identity"
+                "Worker profiles cannot be combined with --session-stable-identity, --multi-session, --identity or --deployment-name"
             )
         return lookup_profile(profile_name)
 
     worker_kwargs: dict[str, Any] = {}
     if args.identity:
         worker_kwargs["identity"] = args.identity
+    if args.deployment_name:
+        if args.build_id:
+            raise ValueError(
+                "--build-id and --deployment-name are mutually exclusive; use --deployment-build-id with --deployment-name"
+            )
+        if not args.deployment_build_id:
+            raise ValueError(
+                "--deployment-build-id is required when --deployment-name is set"
+            )
+        worker_kwargs["deployment_config"] = WorkerDeploymentConfig(
+            version=WorkerDeploymentVersion(
+                deployment_name=args.deployment_name,
+                build_id=args.deployment_build_id,
+            ),
+            use_worker_versioning=True,
+            default_versioning_behavior=args.default_versioning_behavior,
+        )
+    elif args.deployment_build_id:
+        raise ValueError("--deployment-build-id requires --deployment-name")
     if args.session_stable_identity:
         worker_kwargs["session_config"] = WorkerSessionConfig(
             admission=SingleSessionAdmission(
