@@ -566,7 +566,19 @@ fn workflow_cancellation_child_set(u: &mut Unstructured<'_>) -> arbitrary::Resul
         ..Default::default()
     });
     Ok(ClientActionSet {
-        actions: vec![mk_client_signal_action([child_action])],
+        // Use an update rather than a fire-and-forget signal so the client waits
+        // for the child workflow cancellation to finish before sending DoCancel.
+        actions: vec![ClientAction {
+            variant: Some(client_action::Variant::DoUpdate(DoUpdate {
+                variant: Some(do_update::Variant::DoActions(
+                    Some(do_actions_update::Variant::DoActions(mk_action_set([
+                        child_action,
+                    ])))
+                    .into(),
+                )),
+                ..Default::default()
+            })),
+        }],
         ..Default::default()
     })
 }
@@ -1790,16 +1802,16 @@ mod tests {
                 "final client action should be DoCancel"
             );
 
-            // Second set (after signal_dedup_set) should be the child workflow cancellation set.
+            // Second set (after signal_dedup_set) should be the child workflow cancellation update.
             let child_set = &action_sets[1];
             let has_wait_cancel_child = child_set.actions.iter().any(|a| {
-                let Some(client_action::Variant::DoSignal(sig)) = &a.variant else {
+                let Some(client_action::Variant::DoUpdate(upd)) = &a.variant else {
                     return false;
                 };
-                let Some(do_signal::Variant::DoSignalActions(sa)) = &sig.variant else {
+                let Some(do_update::Variant::DoActions(da)) = &upd.variant else {
                     return false;
                 };
-                let Some(do_signal_actions::Variant::DoActionsInMain(set)) = &sa.variant else {
+                let Some(do_actions_update::Variant::DoActions(set)) = &da.variant else {
                     return false;
                 };
                 set.actions.iter().any(|act| {
