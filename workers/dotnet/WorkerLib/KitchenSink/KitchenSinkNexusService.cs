@@ -139,9 +139,10 @@ public class KitchenSinkNexusService
                         "kitchenSink",
                         new object[] { start.WorkflowInput ?? new WorkflowInput() },
                         withStartOptions);
-                    var withStartUpdateOptions = string.IsNullOrEmpty(update.UpdateId)
-                        ? new WorkflowUpdateWithStartOptions(startOperation)
-                        : new WorkflowUpdateWithStartOptions(update.UpdateId, startOperation);
+                    var updateId = string.IsNullOrEmpty(update.UpdateId)
+                        ? requestId
+                        : update.UpdateId;
+                    var withStartUpdateOptions = new WorkflowUpdateWithStartOptions(updateId, startOperation);
                     var result = await client.TemporalClient.ExecuteUpdateWithStartWorkflowAsync<RawValue>(
                         updateName, updateArgs, withStartUpdateOptions);
                     return TemporalOperationResult<RawValue>.SyncResult(result);

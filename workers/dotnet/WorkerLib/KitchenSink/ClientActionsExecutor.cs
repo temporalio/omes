@@ -5,6 +5,7 @@ using Temporalio.Api.Activity.V1;
 using Temporalio.Api.Enums.V1;
 using Temporalio.Api.WorkflowService.V1;
 using Temporalio.Client;
+using Temporalio.Converters;
 using Temporalio.Exceptions;
 using Temporal.Omes.KitchenSink;
 
@@ -229,64 +230,22 @@ public class ClientActionsExecutor
         var cancellationToken = ActivityExecutionContext.HasCurrent
             ? ActivityExecutionContext.Current.CancellationToken
             : CancellationToken.None;
-        var ns = _client.Options.Namespace;
-        var operationId = $"standalone-nexus-{WorkflowId}-{Guid.NewGuid():N}";
-        var inputPayload = _client.Options.DataConverter.PayloadConverter.ToPayload(
-            op.Input ?? new NexusOperationRequest());
-
-        var startResp = await _client.Connection.WorkflowService.StartNexusOperationExecutionAsync(
-            new StartNexusOperationExecutionRequest
+        var nexusClient = _client.CreateNexusClient(op.Endpoint, "kitchen-sink");
+        var result = await nexusClient.ExecuteNexusOperationAsync<RawValue>(
+            string.IsNullOrEmpty(op.Operation) ? "execute" : op.Operation,
+            op.Input ?? new NexusOperationRequest(),
+            new NexusOperationOptions($"standalone-nexus-{WorkflowId}-{Guid.NewGuid():N}")
             {
-                Namespace = ns,
-                Identity = _client.Connection.Options.Identity,
-                RequestId = Guid.NewGuid().ToString(),
-                OperationId = operationId,
-                Endpoint = op.Endpoint,
-                Service = "kitchen-sink",
-                Operation = string.IsNullOrEmpty(op.Operation) ? "execute" : op.Operation,
-                Input = inputPayload,
-                ScheduleToCloseTimeout = Duration.FromTimeSpan(TimeSpan.FromSeconds(90)),
-            },
-            new RpcOptions { CancellationToken = cancellationToken });
-
-        var pollReq = new PollNexusOperationExecutionRequest
+                ScheduleToCloseTimeout = TimeSpan.FromSeconds(90),
+                Rpc = new RpcOptions { Retry = true, CancellationToken = cancellationToken },
+            });
+        if (op.ExpectedOutput is { } expected &&
+            !KitchenSinkWorkflow.NexusPayloadsMatch(expected, result.Payload))
         {
-            Namespace = ns,
-            OperationId = operationId,
-            RunId = startResp.RunId,
-            WaitStage = NexusOperationWaitStage.Closed,
-        };
-        while (true)
-        {
-            var pollResp = await _client.Connection.WorkflowService.PollNexusOperationExecutionAsync(
-                pollReq,
-                new RpcOptions
-                {
-                    Timeout = TimeSpan.FromSeconds(60),
-                    CancellationToken = cancellationToken,
-                });
-            switch (pollResp.OutcomeCase)
-            {
-                case PollNexusOperationExecutionResponse.OutcomeOneofCase.Result:
-                    if (op.ExpectedOutput is { } expected &&
-                        !KitchenSinkWorkflow.NexusPayloadsMatch(expected, pollResp.Result))
-                    {
-                        throw new ApplicationFailureException(
-                            $"Standalone Nexus output mismatch: expected {System.Text.Encoding.UTF8.GetString(expected.Data.Span)}, " +
-                            $"got {System.Text.Encoding.UTF8.GetString(pollResp.Result.Data.Span)}",
-                            nonRetryable: true);
-                    }
-                    return;
-                case PollNexusOperationExecutionResponse.OutcomeOneofCase.Failure:
-                    var cause = _client.Options.DataConverter.FailureConverter.ToException(
-                        pollResp.Failure,
-                        _client.Options.DataConverter.PayloadConverter);
-                    throw new ApplicationFailureException(
-                        $"Standalone Nexus operation failed: {cause.Message}",
-                        cause);
-                case PollNexusOperationExecutionResponse.OutcomeOneofCase.None:
-                    continue;
-            }
+            throw new ApplicationFailureException(
+                $"Standalone Nexus output mismatch: expected {System.Text.Encoding.UTF8.GetString(expected.Data.Span)}, " +
+                $"got {System.Text.Encoding.UTF8.GetString(result.Payload.Data.Span)}",
+                nonRetryable: true);
         }
     }
 
@@ -352,114 +311,134 @@ public class ClientActionsExecutor
             ?? throw new ApplicationFailureException("Standalone activity start returned no run ID");
         var ns = _client.Options.Namespace;
         var resourceId = $"activity:{handle.Id}";
+        var rpcOptions = new RpcOptions { Retry = true, CancellationToken = cancellationToken };
 
         static bool IsRunning(ActivityExecutionInfo info) =>
             info.Status == ActivityExecutionStatus.Running &&
             info.RunState == PendingActivityState.Started;
 
-        var started = await WaitForActivityStateAsync(
-            ns, handle.Id, runId, IsRunning, cancellationToken);
-
-        switch (cmd.CommandType)
+        try
         {
-            case DoStandaloneActivityOperatorCommands.Types.CommandType.Pause:
-                await _client.Connection.WorkflowService.PauseActivityExecutionAsync(
-                    new PauseActivityExecutionRequest
-                    {
-                        Namespace = ns,
-                        ActivityId = handle.Id,
-                        RunId = runId,
-                        Identity = operatorIdentity,
-                        Reason = operatorReason,
-                        ResourceId = resourceId,
-                        RequestId = Guid.NewGuid().ToString(),
-                    },
-                    new RpcOptions { CancellationToken = cancellationToken });
-                await WaitForActivityStateAsync(
-                    ns,
-                    handle.Id,
-                    runId,
-                    info => info.Status == ActivityExecutionStatus.Paused &&
-                            info.RunState == PendingActivityState.Paused,
-                    cancellationToken);
-                await _client.Connection.WorkflowService.UnpauseActivityExecutionAsync(
-                    new UnpauseActivityExecutionRequest
-                    {
-                        Namespace = ns,
-                        ActivityId = handle.Id,
-                        RunId = runId,
-                        Identity = operatorIdentity,
-                        Reason = operatorReason,
-                        ResourceId = resourceId,
-                        RequestId = Guid.NewGuid().ToString(),
-                    },
-                    new RpcOptions { CancellationToken = cancellationToken });
-                await WaitForActivityStateAsync(
-                    ns, handle.Id, runId, IsRunning, cancellationToken);
-                break;
+            var started = await WaitForActivityStateAsync(
+                ns, handle.Id, runId, IsRunning, cancellationToken);
 
-            case DoStandaloneActivityOperatorCommands.Types.CommandType.Reset:
-                var previous = started.LastStartedTime
-                    ?? throw new ApplicationFailureException(
-                        "Reset standalone activity: started activity is missing last started time");
-                await _client.Connection.WorkflowService.ResetActivityExecutionAsync(
-                    new ResetActivityExecutionRequest
-                    {
-                        Namespace = ns,
-                        ActivityId = handle.Id,
-                        RunId = runId,
-                        Identity = operatorIdentity,
-                        ResourceId = resourceId,
-                        RequestId = Guid.NewGuid().ToString(),
-                        ResetHeartbeat = true,
-                    },
-                    new RpcOptions { CancellationToken = cancellationToken });
-                await WaitForActivityStateAsync(
-                    ns,
-                    handle.Id,
-                    runId,
-                    info => IsRunning(info) &&
-                            info.Attempt == 1 &&
-                            info.LastStartedTime != null &&
-                            info.LastStartedTime.CompareTo(previous) > 0,
-                    cancellationToken);
-                break;
-
-            case DoStandaloneActivityOperatorCommands.Types.CommandType.Update:
-                var updatedHeartbeat = Duration.FromTimeSpan(TimeSpan.FromSeconds(4));
-                var updateResp = await _client.Connection.WorkflowService.UpdateActivityExecutionOptionsAsync(
-                    new UpdateActivityExecutionOptionsRequest
-                    {
-                        Namespace = ns,
-                        ActivityId = handle.Id,
-                        RunId = runId,
-                        Identity = operatorIdentity,
-                        ResourceId = resourceId,
-                        RequestId = Guid.NewGuid().ToString(),
-                        ActivityOptions = new ActivityOptions
+            switch (cmd.CommandType)
+            {
+                case DoStandaloneActivityOperatorCommands.Types.CommandType.Pause:
+                    await _client.Connection.WorkflowService.PauseActivityExecutionAsync(
+                        new PauseActivityExecutionRequest
                         {
-                            HeartbeatTimeout = updatedHeartbeat,
+                            Namespace = ns,
+                            ActivityId = handle.Id,
+                            RunId = runId,
+                            Identity = operatorIdentity,
+                            Reason = operatorReason,
+                            ResourceId = resourceId,
+                            RequestId = Guid.NewGuid().ToString(),
                         },
-                        UpdateMask = new FieldMask
+                        rpcOptions);
+                    await WaitForActivityStateAsync(
+                        ns,
+                        handle.Id,
+                        runId,
+                        info => info.Status == ActivityExecutionStatus.Paused &&
+                                info.RunState == PendingActivityState.Paused,
+                        cancellationToken);
+                    await _client.Connection.WorkflowService.UnpauseActivityExecutionAsync(
+                        new UnpauseActivityExecutionRequest
                         {
-                            Paths = { "heartbeat_timeout" },
+                            Namespace = ns,
+                            ActivityId = handle.Id,
+                            RunId = runId,
+                            Identity = operatorIdentity,
+                            Reason = operatorReason,
+                            ResourceId = resourceId,
+                            RequestId = Guid.NewGuid().ToString(),
                         },
-                    },
-                    new RpcOptions { CancellationToken = cancellationToken });
-                var actual = updateResp.ActivityOptions?.HeartbeatTimeout;
-                if (actual == null || !actual.Equals(updatedHeartbeat))
-                {
-                    throw new ApplicationFailureException(
-                        $"Update standalone activity options returned heartbeat timeout {actual}, want 4s");
-                }
-                break;
+                        rpcOptions);
+                    await WaitForActivityStateAsync(
+                        ns, handle.Id, runId, IsRunning, cancellationToken);
+                    break;
 
-            default:
-                throw new ArgumentException(
-                    $"Unsupported standalone activity operator command type {cmd.CommandType}");
+                case DoStandaloneActivityOperatorCommands.Types.CommandType.Reset:
+                    var previous = started.LastStartedTime
+                        ?? throw new ApplicationFailureException(
+                            "Reset standalone activity: started activity is missing last started time");
+                    await _client.Connection.WorkflowService.ResetActivityExecutionAsync(
+                        new ResetActivityExecutionRequest
+                        {
+                            Namespace = ns,
+                            ActivityId = handle.Id,
+                            RunId = runId,
+                            Identity = operatorIdentity,
+                            ResourceId = resourceId,
+                            RequestId = Guid.NewGuid().ToString(),
+                            ResetHeartbeat = true,
+                        },
+                        rpcOptions);
+                    await WaitForActivityStateAsync(
+                        ns,
+                        handle.Id,
+                        runId,
+                        info => IsRunning(info) &&
+                                info.Attempt == 1 &&
+                                info.LastStartedTime != null &&
+                                info.LastStartedTime.CompareTo(previous) > 0,
+                        cancellationToken);
+                    break;
+
+                case DoStandaloneActivityOperatorCommands.Types.CommandType.Update:
+                    var updatedHeartbeat = Duration.FromTimeSpan(TimeSpan.FromSeconds(4));
+                    var updateResp = await _client.Connection.WorkflowService.UpdateActivityExecutionOptionsAsync(
+                        new UpdateActivityExecutionOptionsRequest
+                        {
+                            Namespace = ns,
+                            ActivityId = handle.Id,
+                            RunId = runId,
+                            Identity = operatorIdentity,
+                            ResourceId = resourceId,
+                            RequestId = Guid.NewGuid().ToString(),
+                            ActivityOptions = new ActivityOptions
+                            {
+                                HeartbeatTimeout = updatedHeartbeat,
+                            },
+                            UpdateMask = new FieldMask
+                            {
+                                Paths = { "heartbeat_timeout" },
+                            },
+                        },
+                        rpcOptions);
+                    var actual = updateResp.ActivityOptions?.HeartbeatTimeout;
+                    if (actual == null || !actual.Equals(updatedHeartbeat))
+                    {
+                        throw new ApplicationFailureException(
+                            $"Update standalone activity options returned heartbeat timeout {actual}, want 4s");
+                    }
+                    break;
+
+                default:
+                    throw new ArgumentException(
+                        $"Unsupported standalone activity operator command type {cmd.CommandType}");
+            }
+
+            await handle.GetResultAsync(rpcOptions);
         }
-
-        await handle.GetResultAsync(new RpcOptions { CancellationToken = cancellationToken });
+        catch
+        {
+            try
+            {
+                await handle.TerminateAsync(new ActivityTerminateOptions
+                {
+                    Reason = "omes standalone activity operator command failed",
+                    Rpc = new RpcOptions { Retry = true },
+                });
+            }
+            catch
+            {
+                // Best-effort cleanup so the original exception is preserved.
+            }
+            throw;
+        }
     }
 
     private async Task<ActivityExecutionInfo> WaitForActivityStateAsync(
@@ -490,12 +469,14 @@ public class ClientActionsExecutor
                 },
                 new RpcOptions
                 {
+                    Retry = true,
                     Timeout = remaining,
                     CancellationToken = cancellationToken,
                 });
-            var info = resp.Info
-                ?? throw new ApplicationFailureException(
-                    $"DescribeActivityExecution returned no activity info for {activityId}/{runId}");
+            if (resp.Info is not { } info)
+            {
+                continue;
+            }
             if (matches(info))
             {
                 return info;
