@@ -1,6 +1,8 @@
 mod protos;
 
-use crate::protos::temporal::omes::kitchen_sink::{ActivityCancellationType, ContinueAsNewAction};
+use crate::protos::temporal::omes::kitchen_sink::{
+    ActivityCancellationType, ChildWorkflowCancellationType, ContinueAsNewAction,
+};
 use crate::protos::temporal::{
     api::common::v1::{Memo, Payload, Payloads, Priority as ProtoPriority, RetryPolicy},
     api::failure::v1::Failure,
@@ -15,13 +17,14 @@ use crate::protos::temporal::{
         },
         nexus_operation_request, nexus_workflow_action, with_start_client_action, Action,
         ActionSet, AwaitPendingActions, AwaitWorkflowState, AwaitableChoice, CancelWorkflowAction,
-        ClientAction, ClientActionSet, ClientSequence, DoDescribe, DoQuery, DoSignal,
+        ClientAction, ClientActionSet, ClientSequence, DoCancel, DoDescribe, DoQuery, DoSignal,
         DoStandaloneActivity, DoStandaloneActivityOperatorCommands, DoStandaloneNexusOperation,
         DoUpdate, ExecuteActivityAction, ExecuteChildWorkflowAction, ExecuteNexusOperation,
         HandlerInvocation, NexusOperationRequest, NexusWorkflowAction, NexusWorkflowStartOptions,
         RemoteActivityOptions, ReturnErrorAction, ReturnResultAction, SendSignalAction,
         SetPatchMarkerAction, TestInput, TimerAction, UpsertMemoAction,
-        UpsertSearchAttributesAction, WithStartClientAction, WorkflowInput, WorkflowState,
+        UpsertSearchAttributesAction, WithStartClientAction, WorkflowCancelBehavior, WorkflowInput,
+        WorkflowState,
     },
 };
 use anyhow::Error;
@@ -77,6 +80,10 @@ struct GenerateCmd {
     /// Nexus endpoint name for generated nexus operations.
     #[arg(long)]
     nexus_endpoint: String,
+
+    /// Generate workflow cancellation scenarios (client DoCancel and detached cleanup on cancel).
+    #[arg(long)]
+    enable_workflow_cancellation: bool,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -112,6 +119,9 @@ struct GeneratorConfig {
     /// Await randomly generated Nexus workflow starts to avoid leaving operations unfinished.
     #[serde(default)]
     await_generated_nexus_starts: bool,
+    /// Generate workflow cancellation scenarios (client DoCancel and detached cleanup on cancel).
+    #[serde(default)]
+    enable_workflow_cancellation: bool,
 }
 
 impl Default for GeneratorConfig {
@@ -130,6 +140,7 @@ impl Default for GeneratorConfig {
             enable_nexus_actions: true,
             enable_external_workflow_commands: false,
             await_generated_nexus_starts: false,
+            enable_workflow_cancellation: false,
         }
     }
 }
@@ -321,6 +332,9 @@ fn generate(args: GenerateCmd) -> Result<(), Error> {
         config.action_chances.timer += config.action_chances.nexus_operation;
         config.action_chances.nexus_operation = 0.0;
     }
+    if args.enable_workflow_cancellation {
+        config.enable_workflow_cancellation = true;
+    }
     if !config.action_chances.verify() {
         return Err(anyhow::anyhow!(
             "ActionChances must sum to exactly 100, got {:?}",
@@ -336,6 +350,7 @@ fn generate(args: GenerateCmd) -> Result<(), Error> {
         cur_workflow_state: stable_workflow_state(),
         generating_initial_actions: false,
         action_set_nest_level: 0,
+        workflow_on_cancel: None,
     };
     ARB_CONTEXT.set(context);
 
@@ -376,75 +391,196 @@ struct ArbContext {
     cur_workflow_state: WorkflowState,
     generating_initial_actions: bool,
     action_set_nest_level: usize,
+    workflow_on_cancel: Option<WorkflowCancelBehavior>,
 }
 
 impl<'a> Arbitrary<'a> for TestInput {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
-        // We always want a client sequence
-        let mut client_sequence: ClientSequence = u.arbitrary()?;
-
-        // Sometimes we want a with-start client action
-        let with_start_action = if u.ratio(80, 100)? {
-            None
+        let cancel_enabled = ARB_CONTEXT.with_borrow(|c| c.config.enable_workflow_cancellation);
+        let cancel_plan = if cancel_enabled {
+            let swallow_cancel: bool = u.arbitrary()?;
+            let on_cancel = workflow_cancel_behavior(u, swallow_cancel)?;
+            ARB_CONTEXT.with_borrow_mut(|c| c.workflow_on_cancel = Some(on_cancel.clone()));
+            Some((swallow_cancel, on_cancel))
         } else {
-            Some(WithStartClientAction::arbitrary(u)?)
+            ARB_CONTEXT.with_borrow_mut(|c| c.workflow_on_cancel = None);
+            None
         };
 
-        // Client actions are generated first, so cur_workflow_state may contain keys
-        // that only a later signal will set. An initial action waiting for one of
-        // those keys can block the workflow before it consumes main-queued signals.
-        ARB_CONTEXT.with_borrow_mut(|c| c.generating_initial_actions = true);
-        let workflow_input: arbitrary::Result<Option<WorkflowInput>> = u.arbitrary();
-        ARB_CONTEXT.with_borrow_mut(|c| c.generating_initial_actions = false);
-        let mut workflow_input = workflow_input?.unwrap_or_default();
-        // State snapshots generated in concurrent client actions can be applied
-        // out of order. All of them contain this key, and it is present before
-        // client actions begin, so state waits cannot depend on a later action.
-        workflow_input.initial_actions.insert(
-            0,
-            mk_action_set([action::Variant::SetWorkflowState(stable_workflow_state())]),
-        );
-        workflow_input.expected_signal_count = 1;
-        workflow_input.expected_signal_ids = vec![1];
+        let result = (|| {
+            // We always want a client sequence
+            let mut client_sequence: ClientSequence = u.arbitrary()?;
 
-        let mut ti = Self {
-            workflow_input: Some(workflow_input),
-            client_sequence: None,
-            with_start_action: with_start_action,
-        };
-        if ARB_CONTEXT.with_borrow(|c| {
-            c.nexus_enabled
-                && c.config.enable_nexus_actions
-                && c.config.action_chances.nexus_operation > 0.0
-        }) {
-            client_sequence
-                .action_sets
-                .insert(0, nexus_lifecycle_set(u)?);
-        }
-        if ARB_CONTEXT.with_borrow(|c| c.config.enable_external_workflow_commands) {
-            client_sequence
-                .action_sets
-                .insert(0, external_workflow_commands_set(u)?);
-        }
-        client_sequence.action_sets.insert(0, signal_dedup_set());
-        if ARB_CONTEXT.with_borrow(|c| c.config.enable_standalone_commands) {
-            client_sequence.action_sets.insert(
+            // Sometimes we want a with-start client action
+            let with_start_action = if u.ratio(80, 100)? {
+                None
+            } else {
+                Some(WithStartClientAction::arbitrary(u)?)
+            };
+
+            // Client actions are generated first, so cur_workflow_state may contain keys
+            // that only a later signal will set. An initial action waiting for one of
+            // those keys can block the workflow before it consumes main-queued signals.
+            ARB_CONTEXT.with_borrow_mut(|c| c.generating_initial_actions = true);
+            let workflow_input: arbitrary::Result<Option<WorkflowInput>> = u.arbitrary();
+            ARB_CONTEXT.with_borrow_mut(|c| c.generating_initial_actions = false);
+            let mut workflow_input = workflow_input?.unwrap_or_default();
+            // State snapshots generated in concurrent client actions can be applied
+            // out of order. All of them contain this key, and it is present before
+            // client actions begin, so state waits cannot depend on a later action.
+            workflow_input.initial_actions.insert(
                 0,
-                standalone_command_set(ARB_CONTEXT.with_borrow(|c| c.nexus_enabled)),
+                mk_action_set([action::Variant::SetWorkflowState(stable_workflow_state())]),
             );
-        }
-
-        // Finally, return at the end
-        client_sequence.action_sets.push(ClientActionSet {
-            actions: vec![mk_client_signal_action([ReturnResultAction {
-                return_this: Some(empty_payload()),
+            workflow_input.expected_signal_count = 1;
+            workflow_input.expected_signal_ids = vec![1];
+            if let Some((_, ref on_cancel)) = cancel_plan {
+                workflow_input.on_cancel = Some(on_cancel.clone());
             }
-            .into()])],
-            ..Default::default()
-        });
-        ti.client_sequence = Some(client_sequence);
-        Ok(ti)
+
+            let mut ti = Self {
+                workflow_input: Some(workflow_input),
+                client_sequence: None,
+                with_start_action,
+                expect_workflow_canceled: false,
+            };
+            if ARB_CONTEXT.with_borrow(|c| {
+                c.nexus_enabled
+                    && c.config.enable_nexus_actions
+                    && c.config.action_chances.nexus_operation > 0.0
+            }) {
+                client_sequence
+                    .action_sets
+                    .insert(0, nexus_lifecycle_set(u)?);
+            }
+            if ARB_CONTEXT.with_borrow(|c| c.config.enable_external_workflow_commands) {
+                client_sequence
+                    .action_sets
+                    .insert(0, external_workflow_commands_set(u)?);
+            }
+            if cancel_enabled {
+                client_sequence
+                    .action_sets
+                    .insert(0, workflow_cancellation_child_set(u)?);
+            }
+            client_sequence.action_sets.insert(0, signal_dedup_set());
+            if ARB_CONTEXT.with_borrow(|c| c.config.enable_standalone_commands) {
+                client_sequence.action_sets.insert(
+                    0,
+                    standalone_command_set(ARB_CONTEXT.with_borrow(|c| c.nexus_enabled)),
+                );
+            }
+
+            if let Some((swallow_cancel, _)) = cancel_plan {
+                let reason = if u.arbitrary()? {
+                    "fuzzer requested cancellation".to_string()
+                } else {
+                    String::new()
+                };
+                client_sequence.action_sets.push(ClientActionSet {
+                    actions: vec![ClientAction {
+                        variant: Some(client_action::Variant::DoCancel(DoCancel { reason })),
+                    }],
+                    ..Default::default()
+                });
+                ti.expect_workflow_canceled = !swallow_cancel;
+            } else {
+                // Finally, return at the end
+                client_sequence.action_sets.push(ClientActionSet {
+                    actions: vec![mk_client_signal_action([ReturnResultAction {
+                        return_this: Some(empty_payload()),
+                    }
+                    .into()])],
+                    ..Default::default()
+                });
+            }
+            ti.client_sequence = Some(client_sequence);
+            Ok(ti)
+        })();
+
+        ARB_CONTEXT.with_borrow_mut(|c| c.workflow_on_cancel = None);
+        result
     }
+}
+
+fn workflow_cancel_behavior(
+    u: &mut Unstructured<'_>,
+    swallow_cancel: bool,
+) -> arbitrary::Result<WorkflowCancelBehavior> {
+    Ok(WorkflowCancelBehavior {
+        cleanup_actions: Some(mk_action_set([
+            action::Variant::Timer(TimerAction {
+                milliseconds: u.int_in_range(1..=100)?,
+                awaitable_choice: None,
+            }),
+            action::Variant::ExecActivity(ExecuteActivityAction {
+                activity_type: Some(execute_activity_action::ActivityType::Noop(())),
+                start_to_close_timeout: Some(Duration::from_secs(5).try_into().unwrap()),
+                ..Default::default()
+            }),
+        ])),
+        swallow_cancel,
+    })
+}
+
+fn workflow_cancellation_child_set(u: &mut Unstructured<'_>) -> arbitrary::Result<ClientActionSet> {
+    let child_input = WorkflowInput {
+        initial_actions: vec![mk_action_set([
+            action::Variant::Timer(TimerAction {
+                milliseconds: 30_000,
+                awaitable_choice: Some(AwaitableChoice {
+                    condition: Some(awaitable_choice::Condition::WaitFinish(())),
+                }),
+            }),
+            action::Variant::ReturnResult(ReturnResultAction {
+                return_this: Some(empty_payload()),
+            }),
+        ])],
+        on_cancel: Some(workflow_cancel_behavior(u, false)?),
+        ..Default::default()
+    };
+    let child_action = action::Variant::ExecChildWorkflow(ExecuteChildWorkflowAction {
+        workflow_type: WF_TYPE_NAME.to_string(),
+        input: vec![to_proto_payload(
+            child_input,
+            "temporal.omes.kitchen_sink.WorkflowInput",
+        )],
+        cancellation_type: ChildWorkflowCancellationType::ChildWfWaitCancellationCompleted as i32,
+        awaitable_choice: Some(AwaitableChoice {
+            condition: Some(awaitable_choice::Condition::CancelAfterStarted(())),
+        }),
+        workflow_execution_timeout: Some(Duration::from_secs(120).try_into().unwrap()),
+        workflow_run_timeout: Some(Duration::from_secs(60).try_into().unwrap()),
+        workflow_task_timeout: Some(Duration::from_secs(10).try_into().unwrap()),
+        memo: if ARB_CONTEXT.with_borrow(|c| c.disable_child_memo) {
+            HashMap::new()
+        } else {
+            HashMap::from([("fuzzer-child".to_string(), json_payload("cancel-child"))])
+        },
+        retry_policy: Some(RetryPolicy {
+            maximum_attempts: 1,
+            initial_interval: Some(Duration::from_secs(1).try_into().unwrap()),
+            backoff_coefficient: 2.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    Ok(ClientActionSet {
+        // Use an update rather than a fire-and-forget signal so the client waits
+        // for the child workflow cancellation to finish before sending DoCancel.
+        actions: vec![ClientAction {
+            variant: Some(client_action::Variant::DoUpdate(DoUpdate {
+                variant: Some(do_update::Variant::DoActions(
+                    Some(do_actions_update::Variant::DoActions(mk_action_set([
+                        child_action,
+                    ])))
+                    .into(),
+                )),
+                ..Default::default()
+            })),
+        }],
+        ..Default::default()
+    })
 }
 
 fn signal_dedup_set() -> ClientActionSet {
@@ -822,6 +958,7 @@ impl<'a> Arbitrary<'a> for WorkflowInput {
             expected_signal_count: 0,
             expected_signal_ids: vec![],
             received_signal_ids: vec![],
+            on_cancel: None,
         })
     }
 }
@@ -863,6 +1000,7 @@ impl<'a> Arbitrary<'a> for ClientActionSet {
                         expected_signal_count: 0,
                         expected_signal_ids: vec![],
                         received_signal_ids: vec![],
+                        on_cancel: ARB_CONTEXT.with_borrow(|c| c.workflow_on_cancel.clone()),
                     },
                     "temporal.omes.kitchen_sink.WorkflowInput",
                 )],
@@ -1196,6 +1334,18 @@ impl<'a> Arbitrary<'a> for ExecuteActivityAction {
 
 impl<'a> Arbitrary<'a> for ExecuteChildWorkflowAction {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
+        let cancel_enabled = ARB_CONTEXT.with_borrow(|c| c.config.enable_workflow_cancellation);
+        let on_cancel = if cancel_enabled && u.arbitrary()? {
+            Some(WorkflowCancelBehavior {
+                cleanup_actions: Some(mk_action_set([action::Variant::Timer(TimerAction {
+                    milliseconds: u.int_in_range(1..=50)?,
+                    awaitable_choice: None,
+                })])),
+                swallow_cancel: u.arbitrary()?,
+            })
+        } else {
+            None
+        };
         let input = WorkflowInput {
             initial_actions: vec![ActionSet {
                 actions: vec![
@@ -1216,12 +1366,24 @@ impl<'a> Arbitrary<'a> for ExecuteChildWorkflowAction {
             expected_signal_count: 0,
             expected_signal_ids: vec![],
             received_signal_ids: vec![],
+            on_cancel,
         };
         let input = to_proto_payload(input, "temporal.omes.kitchen_sink.WorkflowInput");
+        let cancellation_type = if cancel_enabled {
+            *u.choose(&[
+                ChildWorkflowCancellationType::ChildWfAbandon,
+                ChildWorkflowCancellationType::ChildWfTryCancel,
+                ChildWorkflowCancellationType::ChildWfWaitCancellationRequested,
+                ChildWorkflowCancellationType::ChildWfWaitCancellationCompleted,
+            ])? as i32
+        } else {
+            ChildWorkflowCancellationType::ChildWfAbandon as i32
+        };
         Ok(Self {
             // Use KS as own child, with an input to just return right away
             workflow_type: WF_TYPE_NAME.to_string(),
             input: vec![input],
+            cancellation_type,
             awaitable_choice: Some(u.arbitrary()?),
             workflow_execution_timeout: Some(Duration::from_secs(120).try_into().unwrap()),
             workflow_run_timeout: Some(Duration::from_secs(60).try_into().unwrap()),
@@ -1555,5 +1717,121 @@ fn json_payload(value: &str) -> Payload {
             m
         },
         data: serde_json::to_vec(value).expect("serializes"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn generate_for_seed(seed: u64, enable_workflow_cancellation: bool) -> TestInput {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+        let mut config = GeneratorConfig {
+            max_client_action_sets: 10,
+            max_initial_actions: 3,
+            enable_workflow_cancellation,
+            ..Default::default()
+        };
+        config.action_chances.timer += config.action_chances.nexus_operation;
+        config.action_chances.nexus_operation = 0.0;
+        ARB_CONTEXT.set(ArbContext {
+            config,
+            nexus_endpoint: String::new(),
+            nexus_enabled: false,
+            disable_child_memo: false,
+            cur_workflow_state: stable_workflow_state(),
+            generating_initial_actions: false,
+            action_set_nest_level: 0,
+            workflow_on_cancel: None,
+        });
+        let mut raw_dat = [0u8; 1024 * 64];
+        rng.fill(&mut raw_dat[..]);
+        let mut unstructured = Unstructured::new(&raw_dat);
+        unstructured.arbitrary().expect("generates test input")
+    }
+
+    #[test]
+    fn default_config_does_not_emit_workflow_cancellation() {
+        let input = generate_for_seed(1, false);
+        assert!(!input.expect_workflow_canceled);
+        assert!(input.workflow_input.unwrap().on_cancel.is_none());
+        let last_set = input
+            .client_sequence
+            .unwrap()
+            .action_sets
+            .pop()
+            .expect("has final action set");
+        assert!(matches!(
+            last_set.actions.first().and_then(|a| a.variant.as_ref()),
+            Some(client_action::Variant::DoSignal(_))
+        ));
+    }
+
+    #[test]
+    fn enabled_workflow_cancellation_emits_cancel_and_swallow_variants() {
+        let mut saw_canceled = false;
+        let mut saw_swallowed = false;
+        for seed in 1..=30 {
+            let input = generate_for_seed(seed, true);
+            let wf_input = input.workflow_input.expect("has workflow_input");
+            let on_cancel = wf_input.on_cancel.expect("has on_cancel");
+            assert!(
+                on_cancel
+                    .cleanup_actions
+                    .as_ref()
+                    .is_some_and(|s| !s.actions.is_empty()),
+                "cleanup_actions should be populated"
+            );
+            assert_eq!(input.expect_workflow_canceled, !on_cancel.swallow_cancel);
+            if on_cancel.swallow_cancel {
+                saw_swallowed = true;
+            } else {
+                saw_canceled = true;
+            }
+
+            let action_sets = input
+                .client_sequence
+                .expect("has client_sequence")
+                .action_sets;
+            let last_set = action_sets.last().expect("has final action set");
+            assert!(
+                matches!(
+                    last_set.actions.first().and_then(|a| a.variant.as_ref()),
+                    Some(client_action::Variant::DoCancel(_))
+                ),
+                "final client action should be DoCancel"
+            );
+
+            // Second set (after signal_dedup_set) should be the child workflow cancellation update.
+            let child_set = &action_sets[1];
+            let has_wait_cancel_child = child_set.actions.iter().any(|a| {
+                let Some(client_action::Variant::DoUpdate(upd)) = &a.variant else {
+                    return false;
+                };
+                let Some(do_update::Variant::DoActions(da)) = &upd.variant else {
+                    return false;
+                };
+                let Some(do_actions_update::Variant::DoActions(set)) = &da.variant else {
+                    return false;
+                };
+                set.actions.iter().any(|act| {
+                    matches!(
+                        &act.variant,
+                        Some(action::Variant::ExecChildWorkflow(cw))
+                            if cw.cancellation_type
+                                == ChildWorkflowCancellationType::ChildWfWaitCancellationCompleted as i32
+                    )
+                })
+            });
+            assert!(
+                has_wait_cancel_child,
+                "should include child workflow cancellation action set"
+            );
+        }
+        assert!(
+            saw_canceled,
+            "expected at least one complete-as-canceled seed"
+        );
+        assert!(saw_swallowed, "expected at least one swallow-cancel seed");
     }
 }
