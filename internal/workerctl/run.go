@@ -168,7 +168,7 @@ func (r *Runner) Run(ctx context.Context, baseDir string) error {
 	}
 
 	// Start the command. Do not use the context so we can send interrupt.
-	r.Logger.Infof("Starting worker with command: %v", cmd.Args)
+	r.Logger.Infof("Starting worker with command: %v", redactAuthHeader(cmd.Args))
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start: %w", err)
 	}
@@ -241,6 +241,17 @@ func passthrough(fs *pflag.FlagSet, prefix string) (flags []string) {
 		))
 	})
 	return
+}
+
+// redactAuthHeader hides the value of --auth-header, which passthrough forwards and which holds a credential.
+func redactAuthHeader(args []string) []string {
+	redacted := slices.Clone(args)
+	for i, arg := range redacted {
+		if strings.HasPrefix(arg, "--auth-header=") {
+			redacted[i] = "--auth-header=<redacted>"
+		}
+	}
+	return redacted
 }
 
 // workerMetricsArgs forwards only the SDK metrics listener address. Prometheus

@@ -46,6 +46,7 @@ type testEnvConfig struct {
 	runID           string
 	namespace       string
 	sharedDevServer *devserver.Server
+	server          *clioptions.ClientOptions
 }
 
 type TestEnvOption func(*testEnvConfig)
@@ -94,6 +95,14 @@ func WithDevServer(server *devserver.Server) TestEnvOption {
 	}
 }
 
+// WithServer connects the test environment to an existing server with these client options, whose namespace replaces
+// WithNamespace, instead of starting a dev server. RunExecutorTest then needs WithoutWorker.
+func WithServer(options *clioptions.ClientOptions) TestEnvOption {
+	return func(c *testEnvConfig) {
+		c.server = options
+	}
+}
+
 type TestResult struct {
 	ObservedLogs *observer.ObservedLogs
 }
@@ -138,6 +147,7 @@ func (env *TestEnvironment) TemporalClient() client.Client {
 	return env.temporalClient
 }
 
+// DevServerAddress returns the dev server's frontend address; an environment made WithServer has no dev server.
 func (env *TestEnvironment) DevServerAddress() string {
 	return env.devServer.FrontendHostPort()
 }
@@ -198,18 +208,29 @@ func startDevServer(t *testing.T, namespace string, opts ...DevServerOption) *de
 
 func SetupTestEnvironment(t *testing.T, opts ...TestEnvOption) *TestEnvironment {
 	cfg := newTestEnvConfig(opts...)
-	server := cfg.sharedDevServer
-	if server == nil {
-		server = startDevServer(t, cfg.namespace)
+	var server *devserver.Server
+	var temporalClient client.Client
+	var err error
+	if cfg.server != nil {
+		require.Nil(t, cfg.sharedDevServer, "WithServer and WithDevServer are mutually exclusive")
+		cfg.namespace = cfg.server.Namespace
+		logger := zaptest.NewLogger(t).Sugar()
+		metrics := (&clioptions.MetricsOptions{}).MustCreateMetrics(t.Context(), logger)
+		temporalClient, err = cfg.server.Dial(metrics, logger)
 	} else {
-		err := server.RegisterNamespace(t.Context(), cfg.namespace)
-		require.NoErrorf(t, err, "Failed to register namespace %q", cfg.namespace)
-	}
+		server = cfg.sharedDevServer
+		if server == nil {
+			server = startDevServer(t, cfg.namespace)
+		} else {
+			err := server.RegisterNamespace(t.Context(), cfg.namespace)
+			require.NoErrorf(t, err, "Failed to register namespace %q", cfg.namespace)
+		}
 
-	temporalClient, err := client.Dial(client.Options{
-		HostPort:  server.FrontendHostPort(),
-		Namespace: cfg.namespace,
-	})
+		temporalClient, err = client.Dial(client.Options{
+			HostPort:  server.FrontendHostPort(),
+			Namespace: cfg.namespace,
+		})
+	}
 	require.NoError(t, err, "Failed to create Temporal client")
 
 	testDir, _ := os.Getwd()
@@ -282,6 +303,9 @@ func (env *TestEnvironment) RunExecutorTest(
 	observeLogger, observedLogs := observer.New(zap.DebugLevel)
 	logger := zap.New(zapcore.NewTee(testLogger, observeLogger)).Sugar()
 
+	if !cfg.withoutWorker && env.devServer == nil {
+		return TestResult{ObservedLogs: observedLogs}, errors.New("starting a worker needs a dev server; use WithoutWorker")
+	}
 	if !cfg.withoutWorker {
 		err := env.workerPool.ensureWorkerBuilt(t, logger, sdk)
 		if err != nil {

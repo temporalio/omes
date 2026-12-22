@@ -99,6 +99,9 @@ func TestWorkerSessions(t *testing.T) {
 // runWorkerSessionsTest runs the scenario's single iteration with these options against a dev server with worker
 // sessions and this dynamic config, and returns a client, the iteration's run and the scenario's logs. It needs a Python
 // SDK with worker session support (temporalio/sdk-python#2190): set OMES_TEST_PYTHON_SDK to its checkout or version.
+// With OMES_TEST_SERVER_ADDRESS set, it runs against that server instead, which must already have this dynamic config;
+// see useExistingServer. Run these tests with go test -timeout 30m: a step after a kill alone can take
+// workerSessionsMoveTimeout, beyond the go test default of 10m.
 func runWorkerSessionsTest(
 	t *testing.T,
 	scenarioName string,
@@ -110,14 +113,6 @@ func runWorkerSessionsTest(
 	if sdkVersion == "" {
 		t.Skip("OMES_TEST_PYTHON_SDK is not set")
 	}
-	server := workertest.StartDevServer(t,
-		workertest.WithServerRef(workerSessionsServerRef),
-		workertest.WithDynamicConfig(dynamicConfig),
-	)
-	env := workertest.SetupTestEnvironment(t,
-		workertest.WithDevServer(server),
-		workertest.WithExecutorTimeout(10*time.Minute))
-
 	options := map[string]string{PythonSDKVersionFlag: sdkVersion}
 	maps.Copy(options, scenarioOptions)
 	repoDir, err := filepath.Abs("..")
@@ -126,18 +121,61 @@ func runWorkerSessionsTest(
 		ScenarioName: scenarioName,
 		RunID:        fmt.Sprintf("%s-%d", strings.ReplaceAll(scenarioName, "_", "-"), time.Now().UnixNano()),
 		ExecutionID:  "exec",
-		Namespace:    env.Namespace(),
 		// NewRun needs a logger; RunExecutorTest replaces it for the run.
 		Logger:        zaptest.NewLogger(t).Sugar(),
 		RootPath:      repoDir,
 		Configuration: loadgen.RunConfiguration{Iterations: 1},
 		Options:       loadgen.MustResolveScenarioOptions(scenarioName, options),
 	}
-	require.NoError(t, info.ClientOptions.FlagSet().Set("server-address", env.DevServerAddress()))
+
+	// A step after a kill can take workerSessionsMoveTimeout, on top of the worker build and every other step.
+	envOptions := []workertest.TestEnvOption{workertest.WithExecutorTimeout(15 * time.Minute)}
+	if address := os.Getenv("OMES_TEST_SERVER_ADDRESS"); address != "" {
+		useExistingServer(t, &info.ClientOptions, address)
+		// A Cloud namespace rejects AddSearchAttributes from its own clients; its owner adds them instead.
+		info.Configuration.DoNotRegisterSearchAttributes = true
+		t.Logf("Not starting a dev server: %s must run %s or later with this dynamic config: %v, and the "+
+			"namespace must have the Keyword search attribute %s", address, workerSessionsServerRef, dynamicConfig,
+			loadgen.OmesExecutionIDSearchAttribute)
+		envOptions = append(envOptions, workertest.WithServer(&info.ClientOptions))
+	} else {
+		server := workertest.StartDevServer(t,
+			workertest.WithServerRef(workerSessionsServerRef),
+			workertest.WithDynamicConfig(dynamicConfig),
+		)
+		require.NoError(t, info.ClientOptions.FlagSet().Set("server-address", server.FrontendHostPort()))
+		envOptions = append(envOptions, workertest.WithDevServer(server))
+	}
+	env := workertest.SetupTestEnvironment(t, envOptions...)
+	info.Namespace = env.Namespace()
 	require.NoError(t, info.ClientOptions.FlagSet().Set("namespace", env.Namespace()))
 	result, err := env.RunExecutorTest(t, executor, info, clioptions.LangPython, workertest.WithoutWorker())
 	require.NoError(t, err)
 	return env.TemporalClient(), info.NewRun(1), result
+}
+
+// useExistingServer points options, which the scenario's workers and the test's client share, at address and the
+// namespace in OMES_TEST_NAMESPACE. It authenticates with the client certificate in OMES_TEST_TLS_CERT_PATH and
+// OMES_TEST_TLS_KEY_PATH, or with the API key in OMES_TEST_API_KEY.
+func useExistingServer(t *testing.T, options *clioptions.ClientOptions, address string) {
+	namespace := os.Getenv("OMES_TEST_NAMESPACE")
+	require.NotEmpty(t, namespace, "OMES_TEST_NAMESPACE must be set with OMES_TEST_SERVER_ADDRESS")
+	flags := map[string]string{
+		"server-address": address,
+		"namespace":      namespace,
+		"tls-cert-path":  os.Getenv("OMES_TEST_TLS_CERT_PATH"),
+		"tls-key-path":   os.Getenv("OMES_TEST_TLS_KEY_PATH"),
+	}
+	if apiKey := os.Getenv("OMES_TEST_API_KEY"); apiKey != "" {
+		flags["auth-header"] = "Bearer " + apiKey
+		// API keys need TLS, which the client certificate otherwise turns on.
+		flags["tls"] = "true"
+	}
+	for name, value := range flags {
+		if value != "" {
+			require.NoError(t, options.FlagSet().Set(name, value))
+		}
+	}
 }
 
 func workflowHistory(t *testing.T, c client.Client, workflowID, runID string) []*historypb.HistoryEvent {

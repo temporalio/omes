@@ -121,3 +121,14 @@ func TestWithEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactAuthHeader(t *testing.T) {
+	args := []string{"worker", "--auth-header=Bearer secret", "--namespace=ns"}
+	want := []string{"worker", "--auth-header=<redacted>", "--namespace=ns"}
+	if got := redactAuthHeader(args); !slices.Equal(got, want) {
+		t.Fatalf("expected %v, got %v", want, got)
+	}
+	if args[1] != "--auth-header=Bearer secret" {
+		t.Fatalf("redactAuthHeader changed its input: %v", args)
+	}
+}

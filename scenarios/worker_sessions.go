@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +18,7 @@ import (
 	enumspb "go.temporal.io/api/enums/v1"
 	sessionpb "go.temporal.io/api/session/v1"
 	taskqueuepb "go.temporal.io/api/taskqueue/v1"
+	workerpb "go.temporal.io/api/worker/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -30,8 +30,13 @@ const (
 	PythonSDKVersionFlag = "python-sdk-version"
 
 	workerSessionsShutdownTimeout = 10 * time.Second
-	// workerSessionsStepTimeout bounds each step, so a step that never completes fails the iteration.
-	workerSessionsStepTimeout  = 30 * time.Second
+	// workerSessionsStepTimeout bounds every other step, so a step that never completes fails the iteration.
+	workerSessionsStepTimeout = 30 * time.Second
+	// workerSessionsMoveTimeout bounds the step that moves a workflow off a worker the scenario killed. If its first
+	// push misses the dead worker's queue drain, the workflow moves only once the server's worker registry evicts the
+	// worker: matching.workerRegistryEntryTTL (default 5m) after its last heartbeat, at the next eviction run
+	// (matching.workerRegistryEvictionInterval, default 1m).
+	workerSessionsMoveTimeout  = 8 * time.Minute
 	workerSessionsPollInterval = 100 * time.Millisecond
 )
 
@@ -140,7 +145,7 @@ func (e workerSessionsExecutor) executeIteration(
 	}
 	options := run.DefaultStartWorkflowOptions()
 	var boundRun client.WorkflowRun
-	if err := step("acquisition by "+names.FirstProcess, func(ctx context.Context) (err error) {
+	if err := step("acquisition by "+names.FirstProcess, workerSessionsStepTimeout, func(ctx context.Context) (err error) {
 		if boundRun, err = run.Client.ExecuteWorkflow(ctx, options, "kitchenSink", &kitchensink.WorkflowInput{}); err != nil {
 			return err
 		}
@@ -153,29 +158,33 @@ func (e workerSessionsExecutor) executeIteration(
 
 	// The plain worker starts only now, so the first workflow task could only go to the single-session worker.
 	// It takes no workflow tasks, so it cannot take the other workflow's either.
-	if _, _, err := startWorker(names.Plain, names.PlainTaskQueue, map[string]string{"worker-activities-only": "true"}); err != nil {
+	if _, _, err := startWorker(names.Plain, names.PlainTaskQueue, map[string]string{
+		"worker-activities-only": "true",
+		// awaitPollers reads its heartbeats; the SDK default interval (60s) would not fit in a step.
+		"worker-heartbeat-interval": "1s",
+	}); err != nil {
 		return err
 	}
-	if err := step("waiting for "+names.Plain+" to poll", func(ctx context.Context) error {
+	if err := step("waiting for "+names.Plain+" to poll", workerSessionsStepTimeout, func(ctx context.Context) error {
 		return awaitPollers(ctx, run, names.PlainTaskQueue, enumspb.TASK_QUEUE_TYPE_ACTIVITY, names.Plain)
 	}); err != nil {
 		return err
 	}
 
-	if err := step("starting workflow "+names.Other, func(ctx context.Context) error {
+	if err := step("starting workflow "+names.Other, workerSessionsStepTimeout, func(ctx context.Context) error {
 		options.ID = names.Other
 		_, err := run.Client.ExecuteWorkflow(ctx, options, "kitchenSink", &kitchensink.WorkflowInput{})
 		return err
 	}); err != nil {
 		return err
 	}
-	if err := step("session activity on "+names.FirstProcess, func(ctx context.Context) error {
+	if err := step("session activity on "+names.FirstProcess, workerSessionsStepTimeout, func(ctx context.Context) error {
 		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(newWorkflowSession(), 1))
 	}); err != nil {
 		return err
 	}
 	// Only the plain worker polls the plain task queue, so only it can run this activity.
-	if err := step("activity outside the session", func(ctx context.Context) error {
+	if err := step("activity outside the session", workerSessionsStepTimeout, func(ctx context.Context) error {
 		actions := noopActivitySet(nil, 1)
 		actions.Actions[0].GetExecActivity().TaskQueue = names.PlainTaskQueue
 		return doActionsUpdate(ctx, run.Client, names.Bound, actions)
@@ -184,7 +193,7 @@ func (e workerSessionsExecutor) executeIteration(
 	}
 	// The other workflow's task waits on the normal task queue while the single-session worker polls, so it could
 	// have taken it.
-	if err := step("waiting for workflow "+names.Other+" to be backlogged", func(ctx context.Context) error {
+	if err := step("waiting for workflow "+names.Other+" to be backlogged", workerSessionsStepTimeout, func(ctx context.Context) error {
 		return awaitTaskQueue(ctx, run.Client, &workflowservice.DescribeTaskQueueRequest{
 			Namespace:     run.Namespace,
 			TaskQueue:     &taskqueuepb.TaskQueue{Name: run.TaskQueue(), Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
@@ -202,7 +211,7 @@ func (e workerSessionsExecutor) executeIteration(
 	}
 	// The SDK sent ShutdownWorker while shutting down; sending it again after the process has exited means no poll
 	// still in flight can have reloaded the worker queue.
-	if err := step("shutting down "+names.FirstProcess, func(ctx context.Context) error {
+	if err := step("shutting down "+names.FirstProcess, workerSessionsStepTimeout, func(ctx context.Context) error {
 		_, err := run.Client.WorkflowService().ShutdownWorker(ctx, &workflowservice.ShutdownWorkerRequest{
 			Namespace: run.Namespace,
 			// The SDK names a single-session worker's worker queue after its stable identity.
@@ -216,14 +225,14 @@ func (e workerSessionsExecutor) executeIteration(
 	if _, _, err := startWorker(names.SecondProcess, run.TaskQueue(), sessionWorkerFlags); err != nil {
 		return err
 	}
-	if err := step("session activity after restart", func(ctx context.Context) error {
+	if err := step("session activity after restart", workerSessionsStepTimeout, func(ctx context.Context) error {
 		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(newWorkflowSession(), 1))
 	}); err != nil {
 		return err
 	}
 
 	var nextRunID string
-	if err := step("continue-as-new", func(ctx context.Context) (err error) {
+	if err := step("continue-as-new", workerSessionsStepTimeout, func(ctx context.Context) (err error) {
 		if err := signalInMain(ctx, run.Client, names.Bound, &kitchensink.Action{
 			Variant: &kitchensink.Action_ContinueAsNew{ContinueAsNew: &kitchensink.ContinueAsNewAction{}},
 		}); err != nil {
@@ -234,19 +243,19 @@ func (e workerSessionsExecutor) executeIteration(
 	}); err != nil {
 		return err
 	}
-	if err := step("session activity after continue-as-new", func(ctx context.Context) error {
+	if err := step("session activity after continue-as-new", workerSessionsStepTimeout, func(ctx context.Context) error {
 		return doActionsUpdate(ctx, run.Client, names.Bound, noopActivitySet(newWorkflowSession(), 1))
 	}); err != nil {
 		return err
 	}
-	if err := step("completing workflow "+names.Bound, func(ctx context.Context) error {
+	if err := step("completing workflow "+names.Bound, workerSessionsStepTimeout, func(ctx context.Context) error {
 		return completeWorkflow(ctx, run.Client, names.Bound, nextRunID)
 	}); err != nil {
 		return err
 	}
 
 	// The other workflow outlives the bound one: the single-session worker stays bound after its workflow closes.
-	return step("terminating workflow "+names.Other, func(ctx context.Context) error {
+	return step("terminating workflow "+names.Other, workerSessionsStepTimeout, func(ctx context.Context) error {
 		return run.Client.TerminateWorkflow(ctx, names.Other, "", "worker_sessions: isolation checked")
 	})
 }
@@ -282,9 +291,9 @@ func (i *workerSessionsIteration) startWorker(
 	return stop, awaitExit, err
 }
 
-// step runs fn with its own deadline.
-func (i *workerSessionsIteration) step(name string, fn func(ctx context.Context) error) error {
-	ctx, cancelStep := context.WithTimeout(i.ctx, workerSessionsStepTimeout)
+// step runs fn with its own deadline, timeout from now.
+func (i *workerSessionsIteration) step(name string, timeout time.Duration, fn func(ctx context.Context) error) error {
+	ctx, cancelStep := context.WithTimeout(i.ctx, timeout)
 	defer cancelStep()
 	if err := fn(ctx); err != nil {
 		return fmt.Errorf("%s: %w", name, withCause(ctx, err))
@@ -463,7 +472,9 @@ func awaitTaskQueue(
 	}
 }
 
-// awaitPollers waits until every worker with these identities polls this type of task on the task queue.
+// awaitPollers waits until every worker with these identities reports in a heartbeat that the SDK has a poll for this
+// type of task on the task queue in flight. DescribeTaskQueue would not do: it lists only the pollers of the root
+// partition, which sees a poll on another partition only while that partition forwards it, one poll at a time.
 func awaitPollers(
 	ctx context.Context,
 	run *loadgen.Run,
@@ -471,20 +482,18 @@ func awaitPollers(
 	taskQueueType enumspb.TaskQueueType,
 	identities ...string,
 ) error {
-	return awaitTaskQueue(ctx, run.Client, &workflowservice.DescribeTaskQueueRequest{
-		Namespace:     run.Namespace,
-		TaskQueue:     &taskqueuepb.TaskQueue{Name: taskQueue, Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
-		TaskQueueType: taskQueueType,
-	}, func(response *workflowservice.DescribeTaskQueueResponse) bool {
-		for _, identity := range identities {
-			if !slices.ContainsFunc(response.GetPollers(), func(poller *taskqueuepb.PollerInfo) bool {
-				return poller.GetIdentity() == identity
-			}) {
-				return false
+	for _, identity := range identities {
+		if _, err := awaitWorkerHeartbeat(ctx, run.Client, run.Namespace, taskQueue, identity, func(heartbeat *workerpb.WorkerHeartbeat) bool {
+			pollerInfo := heartbeat.GetWorkflowPollerInfo()
+			if taskQueueType == enumspb.TASK_QUEUE_TYPE_ACTIVITY {
+				pollerInfo = heartbeat.GetActivityPollerInfo()
 			}
+			return pollerInfo.GetCurrentPollers() > 0
+		}); err != nil {
+			return err
 		}
-		return true
-	})
+	}
+	return nil
 }
 
 // withCause reports why the iteration was canceled, e.g. a worker exiting, instead of a bare context error.

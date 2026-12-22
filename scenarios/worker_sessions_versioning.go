@@ -60,7 +60,8 @@ func init() {
 			"on build v2. au: an auto-upgrade workflow moves to v2 when it becomes Current and back to a v1 worker on " +
 			"rollback, while a workflow pinned to v2 stays there. au-mid-switch: session activities started on v1 " +
 			"before the switch finish there, and one not started yet runs on v2. pinned: a pinned workflow stays on " +
-			"its v1 worker after v2 becomes Current and, when that worker dies, moves to the other v1 worker. " +
+			"its v1 worker after v2 becomes Current and, when that worker dies, moves to the other v1 worker (which, " +
+			"as in worker_sessions_multi, can take up to the worker registry TTL). " +
 			"upgrade-on-can: a pinned workflow moves to v2 by continuing as new with the auto-upgrade initial " +
 			"behavior. ramping: workflows started with v2 ramping stay on a worker of their version. " +
 			"unversioned-to-versioned: a workflow bound to an unversioned worker moves to v2 when it becomes Current. " +
@@ -188,7 +189,7 @@ func (m *workerSessionsVersioningMode) autoUpgrade() error {
 	if err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, first); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, workflow, first); err != nil {
 		return err
 	}
 
@@ -198,7 +199,7 @@ func (m *workerSessionsVersioningMode) autoUpgrade() error {
 	if err := m.setCurrent(workerSessionsV2); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, m.names.V2); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, workflow, m.names.V2); err != nil {
 		return err
 	}
 	pinnedOptions := m.startOptions(pinnedWorkflow)
@@ -208,17 +209,17 @@ func (m *workerSessionsVersioningMode) autoUpgrade() error {
 	if _, _, err := m.bind(pinnedOptions, m.names.V2); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(pinnedWorkflow, m.names.V2); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, pinnedWorkflow, m.names.V2); err != nil {
 		return err
 	}
 
 	if err := m.setCurrent(workerSessionsV1); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, m.names.V1[:]...); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, workflow, m.names.V1[:]...); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(pinnedWorkflow, m.names.V2); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, pinnedWorkflow, m.names.V2); err != nil {
 		return err
 	}
 	return m.complete(m.names.Workflows...)
@@ -256,13 +257,13 @@ func (m *workerSessionsVersioningMode) autoUpgradeMidSwitch() error {
 		action.GetExecActivity().StartToCloseTimeout = durationpb.New(workerSessionsStepTimeout)
 	}
 	var update client.WorkflowUpdateHandle
-	if err := m.step("starting session activities on "+first, func(ctx context.Context) (err error) {
+	if err := m.step("starting session activities on "+first, workerSessionsStepTimeout, func(ctx context.Context) (err error) {
 		update, err = startActionsUpdate(ctx, m.run.Client, workflow, activities, client.WorkflowUpdateStageAccepted)
 		return err
 	}); err != nil {
 		return err
 	}
-	if err := m.step("waiting for "+first+" to start a session activity", func(ctx context.Context) error {
+	if err := m.step("waiting for "+first+" to start a session activity", workerSessionsStepTimeout, func(ctx context.Context) error {
 		for {
 			started, _, err := m.pendingActivitiesStartedBy(ctx, workflow, first)
 			if err != nil || len(started) > 0 {
@@ -282,7 +283,7 @@ func (m *workerSessionsVersioningMode) autoUpgradeMidSwitch() error {
 	}
 	// Once the task queues have the new routing, an activity the v1 worker has not started can no longer start there.
 	var started, notStarted []string
-	if err := m.step("listing the session activities at the switch", func(ctx context.Context) (err error) {
+	if err := m.step("listing the session activities at the switch", workerSessionsStepTimeout, func(ctx context.Context) (err error) {
 		started, notStarted, err = m.pendingActivitiesStartedBy(ctx, workflow, first)
 		return err
 	}); err != nil {
@@ -294,7 +295,7 @@ func (m *workerSessionsVersioningMode) autoUpgradeMidSwitch() error {
 	}
 	m.run.Logger.Infof("Session activities started at the switch: %s", strings.Join(started, ","))
 	m.run.Logger.Infof("Session activities not started at the switch: %s", strings.Join(notStarted, ","))
-	if err := m.step("waiting for the session activities", func(ctx context.Context) error {
+	if err := m.step("waiting for the session activities", workerSessionsStepTimeout, func(ctx context.Context) error {
 		if err := update.Get(ctx, nil); err != nil {
 			return err
 		}
@@ -333,7 +334,7 @@ func (m *workerSessionsVersioningMode) pinned() error {
 	if err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, first); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, workflow, first); err != nil {
 		return err
 	}
 	if _, err := m.startWorkers(m.deploymentFlags(workerSessionsV2, "pinned"), m.names.V2); err != nil {
@@ -342,15 +343,15 @@ func (m *workerSessionsVersioningMode) pinned() error {
 	if err := m.setCurrent(workerSessionsV2); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, first); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, workflow, first); err != nil {
 		return err
 	}
-	if err := m.step("killing "+first, func(ctx context.Context) error {
+	if err := m.step("killing "+first, workerSessionsStepTimeout, func(ctx context.Context) error {
 		return killWorker(ctx, m.run, m.names.TaskQueue, first, awaitExits[first])
 	}); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, m.names.otherV1(first)); err != nil {
+	if err := m.sessionActivities(workerSessionsMoveTimeout, workflow, m.names.otherV1(first)); err != nil {
 		return err
 	}
 	return m.complete(workflow)
@@ -377,10 +378,10 @@ func (m *workerSessionsVersioningMode) upgradeOnContinueAsNew() error {
 	if err := m.setCurrent(workerSessionsV2); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, first); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, workflow, first); err != nil {
 		return err
 	}
-	if err := m.step("continue-as-new with upgrade", func(ctx context.Context) error {
+	if err := m.step("continue-as-new with upgrade", workerSessionsStepTimeout, func(ctx context.Context) error {
 		if err := signalInMain(ctx, m.run.Client, workflow, &kitchensink.Action{
 			Variant: &kitchensink.Action_ContinueAsNew{ContinueAsNew: &kitchensink.ContinueAsNewAction{
 				InitialVersioningBehavior: enumspb.CONTINUE_AS_NEW_VERSIONING_BEHAVIOR_AUTO_UPGRADE,
@@ -394,7 +395,7 @@ func (m *workerSessionsVersioningMode) upgradeOnContinueAsNew() error {
 		return err
 	}
 	for range 2 {
-		if err := m.sessionActivities(workflow, m.names.V2); err != nil {
+		if err := m.sessionActivities(workerSessionsStepTimeout, workflow, m.names.V2); err != nil {
 			return err
 		}
 	}
@@ -423,7 +424,7 @@ func (m *workerSessionsVersioningMode) ramping() error {
 		}
 	}
 	for i, workflow := range m.names.Workflows {
-		if err := m.sessionActivities(workflow, binders[i]); err != nil {
+		if err := m.sessionActivities(workerSessionsStepTimeout, workflow, binders[i]); err != nil {
 			return err
 		}
 	}
@@ -444,7 +445,7 @@ func (m *workerSessionsVersioningMode) unversionedToVersioned() error {
 	if err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, first); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, workflow, first); err != nil {
 		return err
 	}
 	if _, err := m.startWorkers(m.deploymentFlags(workerSessionsV2, "auto-upgrade"), m.names.V2); err != nil {
@@ -453,7 +454,7 @@ func (m *workerSessionsVersioningMode) unversionedToVersioned() error {
 	if err := m.setCurrent(workerSessionsV2); err != nil {
 		return err
 	}
-	if err := m.sessionActivities(workflow, m.names.V2); err != nil {
+	if err := m.sessionActivities(workerSessionsStepTimeout, workflow, m.names.V2); err != nil {
 		return err
 	}
 	return m.complete(workflow)
@@ -481,7 +482,7 @@ func (m *workerSessionsVersioningMode) startWorkers(extraFlags map[string]string
 		}
 		awaitExits[identity] = awaitExit
 	}
-	return awaitExits, m.step("waiting for "+strings.Join(identities, ", ")+" to poll", func(ctx context.Context) error {
+	return awaitExits, m.step("waiting for "+strings.Join(identities, ", ")+" to poll", workerSessionsStepTimeout, func(ctx context.Context) error {
 		if err := awaitPollers(ctx, m.run, m.names.TaskQueue, enumspb.TASK_QUEUE_TYPE_WORKFLOW, identities...); err != nil {
 			return err
 		}
@@ -490,7 +491,7 @@ func (m *workerSessionsVersioningMode) startWorkers(extraFlags map[string]string
 }
 
 func (m *workerSessionsVersioningMode) setCurrent(buildID string) error {
-	return m.step("making "+buildID+" Current", func(ctx context.Context) error {
+	return m.step("making "+buildID+" Current", workerSessionsStepTimeout, func(ctx context.Context) error {
 		return m.route(ctx, func(handle client.WorkerDeploymentHandle) error {
 			_, err := handle.SetCurrentVersion(ctx, client.WorkerDeploymentSetCurrentVersionOptions{BuildID: buildID})
 			return err
@@ -499,7 +500,7 @@ func (m *workerSessionsVersioningMode) setCurrent(buildID string) error {
 }
 
 func (m *workerSessionsVersioningMode) setRamping(buildID string, percentage float32) error {
-	return m.step(fmt.Sprintf("ramping %s to %v%%", buildID, percentage), func(ctx context.Context) error {
+	return m.step(fmt.Sprintf("ramping %s to %v%%", buildID, percentage), workerSessionsStepTimeout, func(ctx context.Context) error {
 		return m.route(ctx, func(handle client.WorkerDeploymentHandle) error {
 			_, err := handle.SetRampingVersion(ctx, client.WorkerDeploymentSetRampingVersionOptions{
 				BuildID:    buildID,
@@ -560,7 +561,7 @@ func (m *workerSessionsVersioningMode) startOptions(workflowID string) client.St
 func (m *workerSessionsVersioningMode) bind(options client.StartWorkflowOptions, workers ...string) (client.WorkflowRun, string, error) {
 	var workflowRun client.WorkflowRun
 	var binder string
-	if err := m.step("binding "+options.ID, func(ctx context.Context) (err error) {
+	if err := m.step("binding "+options.ID, workerSessionsStepTimeout, func(ctx context.Context) (err error) {
 		workflowRun, binder, err = startBoundWorkflow(ctx, m.run.Client, options)
 		return err
 	}); err != nil {
@@ -573,9 +574,9 @@ func (m *workerSessionsVersioningMode) bind(options client.StartWorkflowOptions,
 	return workflowRun, binder, nil
 }
 
-// sessionActivities runs session activities on the workflow and checks that one of workers ran them all.
-func (m *workerSessionsVersioningMode) sessionActivities(workflowID string, workers ...string) error {
-	return m.step(fmt.Sprintf("session activities of %s on %s", workflowID, strings.Join(workers, " or ")), func(ctx context.Context) error {
+// sessionActivities runs session activities on the workflow within timeout and checks that one of workers ran them all.
+func (m *workerSessionsVersioningMode) sessionActivities(timeout time.Duration, workflowID string, workers ...string) error {
+	return m.step(fmt.Sprintf("session activities of %s on %s", workflowID, strings.Join(workers, " or ")), timeout, func(ctx context.Context) error {
 		if err := doActionsUpdate(ctx, m.run.Client, workflowID, noopActivitySet(newWorkflowSession(), workerSessionsVersioningActivities)); err != nil {
 			return err
 		}
@@ -621,7 +622,7 @@ func (m *workerSessionsVersioningMode) pendingActivitiesStartedBy(
 
 func (m *workerSessionsVersioningMode) complete(workflowIDs ...string) error {
 	for _, workflowID := range workflowIDs {
-		if err := m.step("completing workflow "+workflowID, func(ctx context.Context) error {
+		if err := m.step("completing workflow "+workflowID, workerSessionsStepTimeout, func(ctx context.Context) error {
 			return completeWorkflow(ctx, m.run.Client, workflowID, "")
 		}); err != nil {
 			return err

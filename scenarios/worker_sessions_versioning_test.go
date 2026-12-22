@@ -55,7 +55,7 @@ type workerSessionsVersioningCheck struct {
 func checkWorkerSessionsAutoUpgrade(t *testing.T, v workerSessionsVersioningCheck) {
 	z := v.names.V2
 	events := workflowHistory(t, v.c, v.names.Workflows[0], "")
-	v.requireWorkflowTasks(t, events, autoUpgradeBehaviors(v.names))
+	v.requireWorkflowTasks(t, events, autoUpgradeBehaviors(v.names), false)
 	binders := workflowTaskBinders(events)
 	require.Len(t, binders, 3, "workers that bound the workflow: %v", binders)
 	first, rebinder := binders[0], binders[2]
@@ -89,7 +89,7 @@ func checkWorkerSessionsAutoUpgrade(t *testing.T, v workerSessionsVersioningChec
 
 	// The pinned workflow started while v2 was Current and stayed on Z across the rollback.
 	pinned := workflowHistory(t, v.c, v.names.Workflows[1], "")
-	v.requireWorkflowTasks(t, pinned, autoUpgradeBehaviors(v.names))
+	v.requireWorkflowTasks(t, pinned, autoUpgradeBehaviors(v.names), false)
 	require.Equal(t, []string{z}, workflowTaskBinders(pinned))
 	require.Equal(t, slices.Repeat([]string{z}, 2*workerSessionsVersioningActivities), sessionActivitiesStartedBy(pinned))
 	description, err := v.c.DescribeWorkflowExecution(t.Context(), v.names.Workflows[1], "")
@@ -104,7 +104,7 @@ func checkWorkerSessionsAutoUpgrade(t *testing.T, v workerSessionsVersioningChec
 func checkWorkerSessionsAutoUpgradeMidSwitch(t *testing.T, v workerSessionsVersioningCheck) {
 	z := v.names.V2
 	events := workflowHistory(t, v.c, v.names.Workflows[0], "")
-	v.requireWorkflowTasks(t, events, autoUpgradeBehaviors(v.names))
+	v.requireWorkflowTasks(t, events, autoUpgradeBehaviors(v.names), false)
 	binders := workflowTaskBinders(events)
 	require.Len(t, binders, 2, "workers that bound the workflow: %v", binders)
 	first := binders[0]
@@ -144,7 +144,7 @@ func checkWorkerSessionsPinned(t *testing.T, v workerSessionsVersioningCheck) {
 	v.requireWorkflowTasks(t, events, map[string]enumspb.VersioningBehavior{
 		v.names.V1[0]: enumspb.VERSIONING_BEHAVIOR_PINNED,
 		v.names.V1[1]: enumspb.VERSIONING_BEHAVIOR_PINNED,
-	})
+	}, true)
 	binders := workflowTaskBinders(events)
 	require.Len(t, binders, 2, "workers that bound the workflow: %v", binders)
 	first := binders[0]
@@ -175,8 +175,8 @@ func checkWorkerSessionsUpgradeOnContinueAsNew(t *testing.T, v workerSessionsVer
 	secondRun := workflowHistory(t, v.c, v.names.Workflows[0], "")
 	firstRun := workflowHistory(t, v.c, v.names.Workflows[0],
 		secondRun[0].GetWorkflowExecutionStartedEventAttributes().GetContinuedExecutionRunId())
-	v.requireWorkflowTasks(t, firstRun, pinned)
-	v.requireWorkflowTasks(t, secondRun, pinned)
+	v.requireWorkflowTasks(t, firstRun, pinned, false)
+	v.requireWorkflowTasks(t, secondRun, pinned, false)
 
 	binders := workflowTaskBinders(firstRun)
 	require.Len(t, binders, 1, "workers that bound the first run: %v", binders)
@@ -206,7 +206,7 @@ func checkWorkerSessionsRamping(t *testing.T, v workerSessionsVersioningCheck) {
 	var onV2 int
 	for _, workflowID := range v.names.Workflows {
 		events := workflowHistory(t, v.c, workflowID, "")
-		v.requireWorkflowTasks(t, events, autoUpgradeBehaviors(v.names))
+		v.requireWorkflowTasks(t, events, autoUpgradeBehaviors(v.names), false)
 		binders := workflowTaskBinders(events)
 		require.Len(t, binders, 1, "workers that bound workflow %s: %v", workflowID, binders)
 		require.Equal(t, slices.Repeat(binders, workerSessionsVersioningActivities), sessionActivitiesStartedBy(events))
@@ -228,7 +228,7 @@ func checkWorkerSessionsUnversionedToVersioned(t *testing.T, v workerSessionsVer
 		v.names.V1[0]: enumspb.VERSIONING_BEHAVIOR_UNSPECIFIED,
 		v.names.V1[1]: enumspb.VERSIONING_BEHAVIOR_UNSPECIFIED,
 		z:             enumspb.VERSIONING_BEHAVIOR_AUTO_UPGRADE,
-	})
+	}, false)
 	binders := workflowTaskBinders(events)
 	require.Len(t, binders, 2, "workers that bound the workflow: %v", binders)
 	first := binders[0]
@@ -243,11 +243,13 @@ func checkWorkerSessionsUnversionedToVersioned(t *testing.T, v workerSessionsVer
 // requireWorkflowTasks checks what holds for every run of every mode: each event comes from a worker that may run the
 // workflow (one in behaviors); each workflow task binds the workflow to the worker that started it, without
 // exclusivity, and reports that worker's version and versioning behavior; and no task failed, timed out or was
-// retried.
+// retried. With allowUnstartedTimeouts, a workflow task that never started may time out before it starts: after a kill,
+// one can wait on the dead worker's queue until the server moves the workflow.
 func (v workerSessionsVersioningCheck) requireWorkflowTasks(
 	t *testing.T,
 	events []*historypb.HistoryEvent,
 	behaviors map[string]enumspb.VersioningBehavior,
+	allowUnstartedTimeouts bool,
 ) {
 	t.Helper()
 	buildIDs := map[string]string{v.names.V1[0]: workerSessionsV1, v.names.V1[1]: workerSessionsV1, v.names.V2: workerSessionsV2}
@@ -256,8 +258,15 @@ func (v workerSessionsVersioningCheck) requireWorkflowTasks(
 			require.Containsf(t, behaviors, identity, "event %d came from a worker that may not run the workflow", event.GetEventId())
 		}
 		switch event.GetEventType() {
-		case enumspb.EVENT_TYPE_WORKFLOW_TASK_FAILED, enumspb.EVENT_TYPE_WORKFLOW_TASK_TIMED_OUT,
-			enumspb.EVENT_TYPE_ACTIVITY_TASK_FAILED, enumspb.EVENT_TYPE_ACTIVITY_TASK_TIMED_OUT:
+		case enumspb.EVENT_TYPE_WORKFLOW_TASK_TIMED_OUT:
+			timedOut := event.GetWorkflowTaskTimedOutEventAttributes()
+			started := slices.ContainsFunc(events, func(e *historypb.HistoryEvent) bool {
+				return e.GetWorkflowTaskStartedEventAttributes().GetScheduledEventId() == timedOut.GetScheduledEventId()
+			})
+			if !allowUnstartedTimeouts || timedOut.GetTimeoutType() != enumspb.TIMEOUT_TYPE_SCHEDULE_TO_START || started {
+				require.Failf(t, "task dropped", "event %d is %v (%v)", event.GetEventId(), event.GetEventType(), timedOut.GetTimeoutType())
+			}
+		case enumspb.EVENT_TYPE_WORKFLOW_TASK_FAILED, enumspb.EVENT_TYPE_ACTIVITY_TASK_FAILED, enumspb.EVENT_TYPE_ACTIVITY_TASK_TIMED_OUT:
 			require.Failf(t, "task dropped", "event %d is %v", event.GetEventId(), event.GetEventType())
 		}
 		// A retried attempt leaves no event, so an attempt lost or started on the wrong worker would hide behind a
