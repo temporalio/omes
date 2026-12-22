@@ -235,9 +235,7 @@ func TestExecuteKitchenSinkWorkflowDoCancelAndExpectCanceled(t *testing.T) {
 	t.Run("expected cancel succeeds", func(t *testing.T) {
 		workflowRun := &sdkmocks.WorkflowRun{}
 		workflowRun.On("GetRunID").Return("test-run")
-		workflowRun.On("Get", mock.Anything, mock.Anything).Return(
-			fmt.Errorf("workflow execution error: %w", temporal.NewCanceledError()),
-		)
+		workflowRun.On("Get", mock.Anything, mock.Anything).Return(temporal.NewCanceledError())
 		temporalClient := &sdkmocks.Client{}
 		temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, "kitchenSink", mock.Anything).Return(workflowRun, nil)
 		temporalClient.On("CancelWorkflowWithOptions", mock.Anything, client.CancelWorkflowOptions{
@@ -265,6 +263,24 @@ func TestExecuteKitchenSinkWorkflowDoCancelAndExpectCanceled(t *testing.T) {
 		temporalClient.AssertExpectations(t)
 	})
 
+	t.Run("expected cancel fails when workflow fails wrapping child cancellation", func(t *testing.T) {
+		workflowRun := &sdkmocks.WorkflowRun{}
+		workflowRun.On("GetRunID").Return("test-run")
+		workflowRun.On("Get", mock.Anything, mock.Anything).Return(
+			fmt.Errorf("child workflow failed: %w", temporal.NewCanceledError()),
+		)
+		temporalClient := &sdkmocks.Client{}
+		temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, "kitchenSink", mock.Anything).Return(workflowRun, nil)
+		info := ScenarioInfo{Client: temporalClient, Logger: zap.NewNop().Sugar()}
+		run := Run{ScenarioInfo: &info, Logger: info.Logger}
+		err := run.ExecuteKitchenSinkWorkflow(t.Context(), &KitchenSinkWorkflowOptions{
+			StartOptions: client.StartWorkflowOptions{ID: "test-workflow"},
+			Params:       &kitchensink.TestInput{ExpectWorkflowCanceled: true},
+		})
+		require.ErrorContains(t, err, "child workflow failed")
+		temporalClient.AssertExpectations(t)
+	})
+
 	t.Run("expected cancel fails when workflow completes normally", func(t *testing.T) {
 		workflowRun := &sdkmocks.WorkflowRun{}
 		workflowRun.On("GetRunID").Return("test-run")
@@ -284,9 +300,7 @@ func TestExecuteKitchenSinkWorkflowDoCancelAndExpectCanceled(t *testing.T) {
 	t.Run("unexpected cancel still fails", func(t *testing.T) {
 		workflowRun := &sdkmocks.WorkflowRun{}
 		workflowRun.On("GetRunID").Return("test-run")
-		workflowRun.On("Get", mock.Anything, mock.Anything).Return(
-			fmt.Errorf("workflow execution error: %w", temporal.NewCanceledError()),
-		)
+		workflowRun.On("Get", mock.Anything, mock.Anything).Return(temporal.NewCanceledError())
 		temporalClient := &sdkmocks.Client{}
 		temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, "kitchenSink", mock.Anything).Return(workflowRun, nil)
 		info := ScenarioInfo{Client: temporalClient, Logger: zap.NewNop().Sugar()}
