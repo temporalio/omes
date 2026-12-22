@@ -523,9 +523,7 @@ fn workflow_cancel_behavior(
     })
 }
 
-fn workflow_cancellation_child_set(
-    u: &mut Unstructured<'_>,
-) -> arbitrary::Result<ClientActionSet> {
+fn workflow_cancellation_child_set(u: &mut Unstructured<'_>) -> arbitrary::Result<ClientActionSet> {
     let child_input = WorkflowInput {
         initial_actions: vec![mk_action_set([
             action::Variant::Timer(TimerAction {
@@ -1779,7 +1777,10 @@ mod tests {
                 saw_canceled = true;
             }
 
-            let action_sets = input.client_sequence.expect("has client_sequence").action_sets;
+            let action_sets = input
+                .client_sequence
+                .expect("has client_sequence")
+                .action_sets;
             let last_set = action_sets.last().expect("has final action set");
             assert!(
                 matches!(
@@ -1815,7 +1816,10 @@ mod tests {
                 "should include child workflow cancellation action set"
             );
         }
-        assert!(saw_canceled, "expected at least one complete-as-canceled seed");
+        assert!(
+            saw_canceled,
+            "expected at least one complete-as-canceled seed"
+        );
         assert!(saw_swallowed, "expected at least one swallow-cancel seed");
     }
 }
