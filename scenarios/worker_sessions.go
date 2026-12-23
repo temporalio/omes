@@ -16,12 +16,14 @@ import (
 	"github.com/temporalio/omes/loadgen"
 	"github.com/temporalio/omes/loadgen/kitchensink"
 	enumspb "go.temporal.io/api/enums/v1"
+	historypb "go.temporal.io/api/history/v1"
 	sessionpb "go.temporal.io/api/session/v1"
 	taskqueuepb "go.temporal.io/api/taskqueue/v1"
 	workerpb "go.temporal.io/api/worker/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.uber.org/zap"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -37,6 +39,8 @@ const (
 	// workerSessionsStepTimeout bounds every other step, so a step that never completes fails the iteration.
 	workerSessionsStepTimeout  = 30 * time.Second
 	workerSessionsPollInterval = 100 * time.Millisecond
+	// workerSessionsConcurrency bounds the requests a scenario sends at once for its workflows.
+	workerSessionsConcurrency = 100
 	// workerSessionsHeartbeatInterval is every worker's heartbeat interval. Steps read heartbeats, and a worker's first
 	// one can take a full interval, so the SDK default (60s) would not fit in a step; a server with a short worker
 	// registry TTL would also evict a live worker.
@@ -423,11 +427,28 @@ func startWorkerProcess(
 func terminateWorkerSessionsWorkflows(ctx context.Context, run *loadgen.Run, workflowIDs ...string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerSessionsStepTimeout)
 	defer cancel()
-	for _, workflowID := range workflowIDs {
+	_ = forEachWorkflow(ctx, workflowIDs, func(ctx context.Context, _ int, workflowID string) error {
 		if err := run.Client.TerminateWorkflow(ctx, workflowID, "", "worker_sessions: iteration failed"); err != nil {
 			run.Logger.Warnf("Failed terminating workflow %s: %v", workflowID, err)
 		}
+		return nil
+	})
+}
+
+// forEachWorkflow calls fn with the index and ID of every workflow, workerSessionsConcurrency at a time, and
+// returns the first error.
+func forEachWorkflow(ctx context.Context, workflowIDs []string, fn func(ctx context.Context, i int, workflowID string) error) error {
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(workerSessionsConcurrency)
+	for i, workflowID := range workflowIDs {
+		group.Go(func() error {
+			if err := fn(ctx, i, workflowID); err != nil {
+				return fmt.Errorf("workflow %s: %w", workflowID, err)
+			}
+			return nil
+		})
 	}
+	return group.Wait()
 }
 
 // newWorkflowSession places activities in the workflow's session, on the worker the workflow is bound to.
@@ -558,4 +579,33 @@ func awaitContinuedAsNew(ctx context.Context, c client.Client, workflowID, runID
 		return "", fmt.Errorf("run %s closed with %v instead of continuing as new", runID, event.GetEventType())
 	}
 	return "", fmt.Errorf("run %s has no close event", runID)
+}
+
+// readWorkflowHistory returns every event of the run.
+func readWorkflowHistory(ctx context.Context, c client.Client, workflowID, runID string) ([]*historypb.HistoryEvent, error) {
+	var events []*historypb.HistoryEvent
+	iter := c.GetWorkflowHistory(ctx, workflowID, runID, false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for iter.HasNext() {
+		event, err := iter.Next()
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, event)
+	}
+	return events, nil
+}
+
+// eventIdentity returns the identity of the worker that started or completed the task the event records, or "".
+func eventIdentity(event *historypb.HistoryEvent) string {
+	switch {
+	case event.GetWorkflowTaskStartedEventAttributes() != nil:
+		return event.GetWorkflowTaskStartedEventAttributes().GetIdentity()
+	case event.GetWorkflowTaskCompletedEventAttributes() != nil:
+		return event.GetWorkflowTaskCompletedEventAttributes().GetIdentity()
+	case event.GetActivityTaskStartedEventAttributes() != nil:
+		return event.GetActivityTaskStartedEventAttributes().GetIdentity()
+	case event.GetActivityTaskCompletedEventAttributes() != nil:
+		return event.GetActivityTaskCompletedEventAttributes().GetIdentity()
+	}
+	return ""
 }

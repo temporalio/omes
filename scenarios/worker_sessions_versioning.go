@@ -359,7 +359,7 @@ func (m *workerSessionsVersioningMode) pinned() error {
 	if err := m.sessionActivities(workerSessionsMoveTimeout(m.run), workflow, m.names.otherV1(first)); err != nil {
 		return err
 	}
-	logMove(m.run, workflow, first, exited)
+	logMove(m.run, workflow, first, exited, time.Now())
 	return m.complete(workflow)
 }
 

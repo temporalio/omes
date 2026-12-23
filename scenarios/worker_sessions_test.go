@@ -15,7 +15,6 @@ import (
 	"github.com/temporalio/omes/internal/workerctl"
 	"github.com/temporalio/omes/internal/workertest"
 	"github.com/temporalio/omes/loadgen"
-	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/client"
 	"go.uber.org/zap/zaptest"
@@ -94,6 +93,7 @@ func TestWorkerSessions(t *testing.T) {
 
 	t.Run("single", func(t *testing.T) { testWorkerSessionsSingle(t, env) })
 	t.Run("multi", func(t *testing.T) { testWorkerSessionsMulti(t, env) })
+	t.Run("drain", func(t *testing.T) { testWorkerSessionsDrain(t, env) })
 	t.Run("versioning", func(t *testing.T) { testWorkerSessionsVersioning(t, env) })
 }
 
@@ -244,13 +244,8 @@ func useExistingServer(t *testing.T, options *clioptions.ClientOptions, address 
 }
 
 func workflowHistory(t *testing.T, c client.Client, workflowID, runID string) []*historypb.HistoryEvent {
-	var events []*historypb.HistoryEvent
-	iter := c.GetWorkflowHistory(t.Context(), workflowID, runID, false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
-	for iter.HasNext() {
-		event, err := iter.Next()
-		require.NoError(t, err)
-		events = append(events, event)
-	}
+	events, err := readWorkflowHistory(t.Context(), c, workflowID, runID)
+	require.NoError(t, err)
 	return events
 }
 
@@ -295,18 +290,4 @@ func activityStartedBy(events []*historypb.HistoryEvent) map[int64]string {
 		}
 	}
 	return startedBy
-}
-
-func eventIdentity(event *historypb.HistoryEvent) string {
-	switch {
-	case event.GetWorkflowTaskStartedEventAttributes() != nil:
-		return event.GetWorkflowTaskStartedEventAttributes().GetIdentity()
-	case event.GetWorkflowTaskCompletedEventAttributes() != nil:
-		return event.GetWorkflowTaskCompletedEventAttributes().GetIdentity()
-	case event.GetActivityTaskStartedEventAttributes() != nil:
-		return event.GetActivityTaskStartedEventAttributes().GetIdentity()
-	case event.GetActivityTaskCompletedEventAttributes() != nil:
-		return event.GetActivityTaskCompletedEventAttributes().GetIdentity()
-	}
-	return ""
 }

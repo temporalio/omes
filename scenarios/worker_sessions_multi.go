@@ -148,7 +148,7 @@ func (e workerSessionsMultiExecutor) executeIteration(
 	}); err != nil {
 		return err
 	}
-	logMove(run, names.Workflow, first, exited)
+	logMove(run, names.Workflow, first, exited, time.Now())
 
 	var nextRunID string
 	if err := step("continue-as-new", workerSessionsStepTimeout, func(ctx context.Context) (err error) {
@@ -239,19 +239,24 @@ func workerSessionsMoveTimeout(run *loadgen.Run) time.Duration {
 	return run.OptionDuration(workerSessionsRegistryTTLFlag) + workerSessionsMoveMargin
 }
 
-// logMove logs how the workflow moved off the killed worker, and how soon after the scenario saw the worker exit the
-// step that needed the move was done. The registry evicts the worker no earlier than a TTL after the final heartbeat
-// the worker sent while shutting down, shortly before it exited. A drain at shutdown moves the workflow at once, and
-// the step's own work takes seconds, so half the TTL tells the two apart.
-func logMove(run *loadgen.Run, workflowID, killed string, exited time.Time) {
-	ttl := run.OptionDuration(workerSessionsRegistryTTLFlag)
-	elapsed := time.Since(exited)
+// logMove logs how the workflow moved off the killed worker: moved is when it had moved, at the latest, and exited is
+// when the scenario saw the worker exit. The registry evicts the worker no earlier than a TTL after the final heartbeat
+// the worker sent while shutting down, shortly before it exited. A drain at shutdown moves the workflow within seconds,
+// so half the TTL tells the two apart, even with moved read from a server clock.
+func logMove(run *loadgen.Run, workflowID, killed string, exited, moved time.Time) {
+	elapsed := moved.Sub(exited)
 	path := "the drain at shutdown"
-	if elapsed >= ttl/2 {
+	if movedByRegistryEviction(run, elapsed) {
 		path = "registry eviction"
 	}
 	run.Logger.Infof("Workflow %s moved off killed worker %s through %s, within %v of the worker's exit (registry TTL %v)",
-		workflowID, killed, path, elapsed.Round(time.Millisecond), ttl)
+		workflowID, killed, path, elapsed.Round(time.Millisecond), run.OptionDuration(workerSessionsRegistryTTLFlag))
+}
+
+// movedByRegistryEviction reports whether a move that took this long after the worker's exit came from registry
+// eviction rather than the drain at shutdown; see logMove.
+func movedByRegistryEviction(run *loadgen.Run, elapsed time.Duration) bool {
+	return elapsed >= run.OptionDuration(workerSessionsRegistryTTLFlag)/2
 }
 
 // firstWorkflowTaskCompletedBy returns the identity of the worker that completed the run's first workflow task, which
