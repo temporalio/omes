@@ -14,7 +14,7 @@ public interface KitchenSinkWorkflow {
   void doActionsSignal(KitchenSink.DoSignal.DoSignalActions signalInput);
 
   @UpdateMethod(name = "do_actions_update")
-  Object doActionsUpdate(KitchenSink.DoActionsUpdate updateInput);
+  RawValue doActionsUpdate(KitchenSink.DoActionsUpdate updateInput);
 
   @UpdateValidatorMethod(updateName = "do_actions_update")
   void doActionsUpdateValidator(KitchenSink.DoActionsUpdate updateInput);

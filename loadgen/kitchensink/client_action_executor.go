@@ -1,6 +1,7 @@
 package kitchensink
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,9 +49,9 @@ func (e *ClientActionsExecutor) Start(
 }
 
 func (e *ClientActionsExecutor) ExecuteClientSequence(ctx context.Context, clientSeq *ClientSequence) error {
-	for _, actionSet := range clientSeq.ActionSets {
+	for index, actionSet := range clientSeq.ActionSets {
 		if err := e.executeClientActionSet(ctx, actionSet); err != nil {
-			return err
+			return fmt.Errorf("client action set %d/%d: %w", index+1, len(clientSeq.ActionSets), err)
 		}
 	}
 	return nil
@@ -78,12 +79,12 @@ func (e *ClientActionsExecutor) executeClientActionSet(ctx context.Context, acti
 		if err := errs.Wait(); err != nil {
 			return err
 		}
-		if actionSet.WaitAtEnd != nil {
-			select {
-			case <-time.After(actionSet.WaitAtEnd.AsDuration()):
-			case <-ctx.Done():
-				return fmt.Errorf("context done while waiting for end %w", ctx.Err())
-			}
+	}
+	if actionSet.WaitAtEnd != nil {
+		select {
+		case <-time.After(actionSet.WaitAtEnd.AsDuration()):
+		case <-ctx.Done():
+			return fmt.Errorf("context done while waiting for end %w", ctx.Err())
 		}
 	}
 	if actionSet.GetWaitForCurrentRunToFinishAtEnd() {
@@ -121,7 +122,10 @@ func (e *ClientActionsExecutor) executeClientAction(ctx context.Context, action 
 			return fmt.Errorf("do_query must recognizable variant")
 		}
 		if query.FailureExpected {
-			err = nil
+			if err == nil {
+				return fmt.Errorf("query succeeded although failure was expected")
+			}
+			return nil
 		}
 		return err
 	} else if action.GetDoDescribe() != nil {
@@ -187,7 +191,10 @@ func (e *ClientActionsExecutor) executeUpdateAction(ctx context.Context, upd *Do
 		}
 	}
 	if upd.FailureExpected {
-		err = nil
+		if err == nil {
+			return nil, fmt.Errorf("update succeeded although failure was expected")
+		}
+		return run, nil
 	}
 	return run, err
 }
@@ -241,11 +248,14 @@ func (e *ClientActionsExecutor) executeStandaloneActivity(ctx context.Context, s
 		return fmt.Errorf("DoStandaloneActivity.activity is required")
 	}
 
-	actType, args := ActivityNameAndArgs(act)
+	actType, args, err := ActivityNameAndArgs(act)
+	if err != nil {
+		return err
+	}
 
 	handle, err := e.Client.ExecuteActivity(ctx, client.StartActivityOptions{
 		ID:                     fmt.Sprintf("standalone-activity-%s-%s", e.WorkflowOptions.ID, uuid.NewString()),
-		TaskQueue:              act.TaskQueue,
+		TaskQueue:              cmp.Or(act.TaskQueue, e.WorkflowOptions.TaskQueue),
 		ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
 		ScheduleToStartTimeout: act.ScheduleToStartTimeout.AsDuration(),
 		StartToCloseTimeout:    act.StartToCloseTimeout.AsDuration(),

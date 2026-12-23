@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import logging
 import os
+import signal
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -42,6 +43,11 @@ def run_worker_cli(
     interrupt_event = asyncio.Event()
     loop = asyncio.new_event_loop()
     try:
+        try:
+            loop.add_signal_handler(signal.SIGINT, interrupt_event.set)
+            loop.add_signal_handler(signal.SIGTERM, interrupt_event.set)
+        except NotImplementedError:
+            pass
         loop.run_until_complete(
             _run(
                 worker_factory,
@@ -53,8 +59,11 @@ def run_worker_cli(
         )
     except KeyboardInterrupt:
         interrupt_event.set()
-        loop.run_until_complete(loop.shutdown_asyncgens())
+        loop.run_until_complete(
+            asyncio.gather(*asyncio.all_tasks(loop), return_exceptions=True)
+        )
     finally:
+        loop.run_until_complete(loop.shutdown_asyncgens())
         loop.close()
 
 

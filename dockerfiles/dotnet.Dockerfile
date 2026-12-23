@@ -1,12 +1,12 @@
 # Build in a full featured container
 ARG TARGETARCH
-FROM --platform=linux/$TARGETARCH mcr.microsoft.com/dotnet/sdk:8.0-jammy AS build
+FROM --platform=linux/$TARGETARCH mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
 
 # Install protobuf compiler and build tools
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive \
     apt-get install --no-install-recommends --assume-yes \
-      protobuf-compiler=3.12.4* libprotobuf-dev=3.12.4* build-essential=12.*
+      protobuf-compiler=3.21.12* libprotobuf-dev=3.21.12* build-essential=12.*
 
 # Get go compiler
 ARG TARGETARCH
@@ -52,7 +52,7 @@ COPY workers/dotnet ./workers/dotnet
 RUN CGO_ENABLED=0 ./temporal-omes prepare-worker --language cs --dir-name prepared --version "$SDK_VERSION"
 
 # Copy the CLI and prepared feature to a distroless "run" container
-FROM --platform=linux/$TARGETARCH mcr.microsoft.com/dotnet/sdk:8.0-jammy
+FROM --platform=linux/$TARGETARCH mcr.microsoft.com/dotnet/sdk:10.0-noble
 
 COPY --from=build /app/temporal-omes /app/temporal-omes
 COPY --from=build /app/workers/dotnet /app/workers/dotnet

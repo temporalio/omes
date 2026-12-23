@@ -1,0 +1,8 @@
+workflow_input {
+  initial_actions { actions { return_result { return_this { metadata { key: "encoding" value: "json/plain" } data: "null" } } } }
+  expected_signal_count: 1
+  expected_signal_ids: 1
+}
+client_sequence {
+  action_sets { actions { do_signal { do_signal_actions { do_actions_in_main { actions { timer {} } } signal_id: 1 } } } }
+}

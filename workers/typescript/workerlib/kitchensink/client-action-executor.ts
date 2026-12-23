@@ -3,6 +3,7 @@ import { ApplicationFailure } from '@temporalio/common';
 import { WorkflowIdConflictPolicy } from '@temporalio/client';
 import {
   activityNameAndArgs,
+  durationConvert,
   durationConvertMaybeUndefined,
   retryPolicyFromProto,
 } from './proto_help';
@@ -39,16 +40,21 @@ export class ClientActionExecutor {
 
   private async executeClientActionSet(actionSet: IClientActionSet): Promise<void> {
     if (actionSet.concurrent) {
-      if (this.errOnUnimplemented) {
-        throw ApplicationFailure.nonRetryable('concurrent client actions are not supported');
+      await Promise.all(
+        (actionSet.actions ?? []).map((action) => this.executeClientAction(action)),
+      );
+    } else {
+      for (const action of actionSet.actions ?? []) {
+        await this.executeClientAction(action);
       }
-      // Skip concurrent actions when not erroring on unimplemented
-      console.log('Skipping concurrent client actions (not implemented)');
-      return;
     }
-
-    for (const action of actionSet.actions || []) {
-      await this.executeClientAction(action);
+    if (actionSet.waitAtEnd) {
+      await new Promise((resolve) => setTimeout(resolve, durationConvert(actionSet.waitAtEnd)));
+    }
+    if (actionSet.waitForCurrentRunToFinishAtEnd && this.errOnUnimplemented) {
+      throw ApplicationFailure.nonRetryable(
+        'wait_for_current_run_to_finish_at_end is not supported in TypeScript client activities',
+      );
     }
   }
 
@@ -60,8 +66,15 @@ export class ClientActionExecutor {
     } else if (action.doQuery) {
       await this.executeQueryAction(action.doQuery);
     } else if (action.doDescribe) {
-      const handle = this.client.workflow.getHandle(this.workflowId);
-      await handle.describe();
+      // The generated memo may contain an opaque Payload without an encoding.
+      // The high-level describe() eagerly decodes memo fields and rejects it.
+      const response = await this.client.workflowService.describeWorkflowExecution({
+        namespace: this.client.options.namespace,
+        execution: { workflowId: this.workflowId },
+      });
+      if (!response.workflowExecutionInfo) {
+        throw new Error(`DescribeWorkflowExecution returned no info for ${this.workflowId}`);
+      }
     } else if (action.nestedActions) {
       await this.executeClientActionSet(action.nestedActions);
     } else if (action.doStandaloneNexusOperation) {
@@ -165,6 +178,10 @@ export class ClientActionExecutor {
       if (!update.failureExpected) {
         throw error;
       }
+      return;
+    }
+    if (update.failureExpected) {
+      throw new Error(`Update ${updateName} succeeded although failure was expected`);
     }
   }
 
@@ -176,7 +193,7 @@ export class ClientActionExecutor {
     const [actType, args] = activityNameAndArgs(act);
     await this.client.activity.execute(actType, {
       id: `standalone-${this.workflowId}-${process.hrtime.bigint()}`,
-      taskQueue: act.taskQueue ?? '',
+      taskQueue: act.taskQueue || this.taskQueue,
       args,
       scheduleToCloseTimeout: durationConvertMaybeUndefined(act.scheduleToCloseTimeout),
       startToCloseTimeout: durationConvertMaybeUndefined(act.startToCloseTimeout),
@@ -187,6 +204,9 @@ export class ClientActionExecutor {
   }
 
   private async executeQueryAction(query: IDoQuery): Promise<void> {
+    if (!query.reportState && !query.custom) {
+      throw new Error('DoQuery must have a recognizable variant');
+    }
     try {
       if (query.reportState) {
         const handle = this.client.workflow.getHandle(this.workflowId);
@@ -195,13 +215,15 @@ export class ClientActionExecutor {
         const handle = this.client.workflow.getHandle(this.workflowId);
         const queryArgs = query.custom.args || [];
         await handle.query(query.custom.name || '', ...queryArgs);
-      } else {
-        throw new Error('DoQuery must have a recognizable variant');
       }
     } catch (error: unknown) {
       if (!query.failureExpected) {
         throw error;
       }
+      return;
+    }
+    if (query.failureExpected) {
+      throw new Error('Query succeeded although failure was expected');
     }
   }
 }

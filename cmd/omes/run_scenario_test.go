@@ -28,6 +28,15 @@ func newRunner(scenario string) *scenarioRunner {
 	}
 }
 
+func TestRustFuzzerOptions(t *testing.T) {
+	require.Equal(t, []string{"child-workflow-memo=false", "nexus-actions=false"},
+		rustFuzzerOptions(nil))
+	require.Equal(t, []string{"child-workflow-memo=true", "nexus-actions=true"},
+		rustFuzzerOptions([]string{"child-workflow-memo=true", "nexus-actions=true"}))
+	require.Equal(t, []string{"nexus-endpoint=my-endpoint", "child-workflow-memo=false"},
+		rustFuzzerOptions([]string{"nexus-endpoint=my-endpoint"}))
+}
+
 // Bad input must be reported as a usage error rather than as a failure during a
 // run: that is what keeps a stack trace off the screen for a typo.
 func TestValidateInputClassifiesBadInputAsUsageErrors(t *testing.T) {
@@ -491,4 +500,32 @@ func readResult(t *testing.T, path string) runResult {
 	var result runResult
 	require.NoError(t, json.Unmarshal(data, &result))
 	return result
+}
+
+func TestDisableSelfTargetedNexus(t *testing.T) {
+	t.Run("disables nexus-enabled by default for throughput_stress", func(t *testing.T) {
+		opts, disabled := disableSelfTargetedNexus("throughput_stress", nil)
+		require.Equal(t, loadgen.NexusEnabledOption, disabled)
+		require.Equal(t, []string{"nexus-enabled=false"}, opts)
+	})
+
+	t.Run("preserves throughput_stress when nexus-endpoint is set", func(t *testing.T) {
+		input := []string{"nexus-endpoint=go-handler-ep"}
+		opts, disabled := disableSelfTargetedNexus("throughput_stress", input)
+		require.Empty(t, disabled)
+		require.Equal(t, input, opts)
+	})
+
+	t.Run("disables nexus-actions by default for fuzzer", func(t *testing.T) {
+		opts, disabled := disableSelfTargetedNexus("fuzzer", nil)
+		require.Equal(t, loadgen.NexusActionsOption, disabled)
+		require.Equal(t, []string{"nexus-actions=false"}, opts)
+	})
+
+	t.Run("preserves fuzzer when nexus-endpoint is set", func(t *testing.T) {
+		input := []string{"nexus-endpoint=go-handler-ep"}
+		opts, disabled := disableSelfTargetedNexus("fuzzer", input)
+		require.Empty(t, disabled)
+		require.Equal(t, input, opts)
+	})
 }

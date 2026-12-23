@@ -9,6 +9,8 @@ import (
 	"go.temporal.io/api/failure/v1"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -27,10 +29,23 @@ const (
 // ActivityNameAndArgs maps an ExecuteActivityAction's activity variant to the
 // registered activity name and its args. Shared by the workflow-scheduled path
 // (worker launchActivity) and the standalone-activity client path so the two
-// stay in sync. Unrecognized variants fall back to "noop".
-func ActivityNameAndArgs(act *ExecuteActivityAction) (string, []any) {
-	if delay := act.GetDelay(); delay != nil {
-		return "delay", []any{delay.AsDuration()}
+// stay in sync. An unrecognized variant is an error so fuzz runs cannot pass
+// after silently replacing an action with a no-op.
+func ActivityNameAndArgs(act *ExecuteActivityAction) (string, []any, error) {
+	if act == nil {
+		return "", nil, fmt.Errorf("activity action is required")
+	}
+	if generic := act.GetGeneric(); generic != nil {
+		if generic.Type == "" {
+			return "", nil, fmt.Errorf("generic activity type is required")
+		}
+		args := make([]any, len(generic.Arguments))
+		for i, payload := range generic.Arguments {
+			args[i] = converter.NewRawValue(payload)
+		}
+		return generic.Type, args, nil
+	} else if delay := act.GetDelay(); delay != nil {
+		return "delay", []any{delay.AsDuration()}, nil
 	} else if payload := act.GetPayload(); payload != nil {
 		// Fill with pseudo-random, incompressible bytes so the payload occupies its full
 		// configured size in history/persistence instead of compressing away. The rng is
@@ -38,17 +53,19 @@ func ActivityNameAndArgs(act *ExecuteActivityAction) (string, []any) {
 		inputData := make([]byte, payload.BytesToReceive)
 		r := rand.New(rand.NewSource(int64(payload.BytesToReceive)))
 		_, _ = r.Read(inputData)
-		return "payload", []any{inputData, payload.BytesToReturn}
+		return "payload", []any{inputData, payload.BytesToReturn}, nil
 	} else if client := act.GetClient(); client != nil {
-		return "client", []any{client}
+		return "client", []any{client}, nil
 	} else if retryable := act.GetRetryableError(); retryable != nil {
-		return "retryable_error", []any{retryable}
+		return "retryable_error", []any{retryable}, nil
 	} else if timeout := act.GetTimeout(); timeout != nil {
-		return "timeout", []any{timeout}
+		return "timeout", []any{timeout}, nil
 	} else if heartbeat := act.GetHeartbeat(); heartbeat != nil {
-		return "heartbeat", []any{heartbeat}
+		return "heartbeat", []any{heartbeat}, nil
+	} else if _, ok := act.GetActivityType().(*ExecuteActivityAction_Noop); ok {
+		return "noop", nil, nil
 	}
-	return "noop", nil
+	return "", nil, fmt.Errorf("unsupported activity type %T", act.GetActivityType())
 }
 
 func SignalNameAndArg(signal *DoSignal) (string, any, error) {
@@ -469,8 +486,37 @@ func ConvertToPayload(newInput any) *common.Payload {
 }
 
 func CheckExpectedOutput(expected *common.Payload, actual converter.RawValue) error {
-	if !expected.Equal(actual.Payload()) {
-		return fmt.Errorf("expected output %v, got %v", expected, actual.Payload())
+	got := actual.Payload()
+	if expected.Equal(got) {
+		return nil
 	}
-	return nil
+	const stateMessageType = "temporal.omes.kitchen_sink.WorkflowState"
+	if string(expected.GetMetadata()["messageType"]) == stateMessageType &&
+		string(got.GetMetadata()["messageType"]) == stateMessageType {
+		decodeState := func(payload *common.Payload) (*WorkflowState, error) {
+			state := &WorkflowState{}
+			switch string(payload.GetMetadata()["encoding"]) {
+			case "binary/protobuf":
+				if err := proto.Unmarshal(payload.GetData(), state); err != nil {
+					return nil, err
+				}
+			case "json/protobuf":
+				if err := protojson.Unmarshal(payload.GetData(), state); err != nil {
+					return nil, err
+				}
+			default:
+				return nil, fmt.Errorf("unsupported WorkflowState encoding %q", payload.GetMetadata()["encoding"])
+			}
+			return state, nil
+		}
+		wantState, wantErr := decodeState(expected)
+		gotState, gotErr := decodeState(got)
+		if wantErr != nil || gotErr != nil {
+			return fmt.Errorf("decode expected WorkflowState: %v; decode actual WorkflowState: %v", wantErr, gotErr)
+		}
+		if proto.Equal(wantState, gotState) {
+			return nil
+		}
+	}
+	return fmt.Errorf("expected output %v, got %v", expected, got)
 }

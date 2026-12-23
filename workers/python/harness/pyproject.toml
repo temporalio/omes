@@ -3,10 +3,10 @@ name = "harness"
 version = "0.1.0"
 description = "Reusable Python worker harness for Omes projects"
 authors = [{ name = "Temporal Technologies Inc", email = "sdk@temporal.io" }]
-requires-python = "~=3.10.0"
+requires-python = "~=3.11.0"
 license = "MIT"
 dependencies = [
-    "temporalio>=1.31.0,<2",
+    "temporalio>=1.38.0,<2",
     "grpcio>=1.60.0,<2",
     "prometheus-client>=0.16.0,<0.17",
     "python-json-logger>=2.0.7,<3",

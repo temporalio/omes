@@ -1,6 +1,7 @@
 package kitchensink
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ func (e *ClientActionsExecutor) executeStandaloneActivityOperatorCommands(
 	if act == nil {
 		return fmt.Errorf("DoStandaloneActivityOperatorCommands.activity is required")
 	}
-	if act.TaskQueue == "" {
+	if act.TaskQueue == "" && e.WorkflowOptions.TaskQueue == "" {
 		return fmt.Errorf("DoStandaloneActivityOperatorCommands.activity.task_queue is required")
 	}
 	commandType := action.GetCommandType()
@@ -47,7 +48,10 @@ func (e *ClientActionsExecutor) executeStandaloneActivityOperatorCommands(
 		return fmt.Errorf("start standalone activity for operator commands: %w", err)
 	}
 
-	activityType, args := ActivityNameAndArgs(act)
+	activityType, args, err := ActivityNameAndArgs(act)
+	if err != nil {
+		return err
+	}
 	activityID := fmt.Sprintf("standalone-activity-operator-%s", uuid.NewString())
 	target := standaloneActivityOperatorTarget{namespace: e.Namespace, activityID: activityID}
 	service := e.Client.WorkflowService()
@@ -66,7 +70,7 @@ func (e *ClientActionsExecutor) executeStandaloneActivityOperatorCommands(
 
 	handle, err := e.Client.ExecuteActivity(ctx, client.StartActivityOptions{
 		ID:                     activityID,
-		TaskQueue:              act.TaskQueue,
+		TaskQueue:              cmp.Or(act.TaskQueue, e.WorkflowOptions.TaskQueue),
 		ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
 		StartToCloseTimeout:    act.StartToCloseTimeout.AsDuration(),
 		HeartbeatTimeout:       act.HeartbeatTimeout.AsDuration(),

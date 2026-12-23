@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/temporalio/features/sdkbuild"
 	"github.com/temporalio/omes/clioptions"
 	"go.uber.org/zap"
+	"golang.org/x/mod/semver"
 )
 
 type Builder struct {
@@ -208,6 +210,14 @@ func (b *Builder) buildTypeScript(ctx context.Context, baseDir string) (sdkbuild
 			return nil, fmt.Errorf("version not found in package.json for %s", temporalTypeScriptSDKPackage)
 		}
 	}
+	nexusVersion := version
+	if strings.ContainsAny(version, `/\\`) {
+		localSDKPath, err := filepath.Abs(version)
+		if err != nil {
+			return nil, fmt.Errorf("resolve local TypeScript SDK path: %w", err)
+		}
+		nexusVersion = "link:" + filepath.Join(localSDKPath, "packages", "nexus")
+	}
 
 	// Generated TypeScript proto files are source-local and intentionally not
 	// checked in. sdkbuild installs and builds a separate prepared package, so
@@ -234,7 +244,7 @@ func (b *Builder) buildTypeScript(ctx context.Context, baseDir string) (sdkbuild
 		Version:        version,
 		TSConfigPaths:  map[string][]string{"@temporalio/omes": {filepath.ToSlash(filepath.Join("..", "apps", "registry.ts"))}},
 		DirName:        b.DirName,
-		ApplyToCommand: usePnpmInsteadOfCorepack,
+		ApplyToCommand: prepareTypeScriptBuildCommand,
 		Includes: []string{
 			"../apps/**/*.ts",
 			"../harness/*.ts",
@@ -244,7 +254,9 @@ func (b *Builder) buildTypeScript(ctx context.Context, baseDir string) (sdkbuild
 			"../workerlib/kitchensink/protos/root.js",
 		},
 		MoreDependencies: map[string]string{
+			"@temporalio/nexus":  nexusVersion,
 			"@grpc/proto-loader": "^0.8.0",
+			"nexus-rpc":          "^0.0.3",
 			// Keep generated types and SDK converters on the same protobufjs instance.
 			"protobufjs": "^8.8.0",
 			"winston":    "^3.11.0",
@@ -273,6 +285,40 @@ func usePnpmInsteadOfCorepack(_ context.Context, cmd *exec.Cmd) error {
 	return nil
 }
 
+// sdkbuild's generated package.json includes an older nexus-rpc dependency
+// after MoreDependencies. Normalize the dependency before pnpm reads it so the
+// worker compiles against the Nexus API used by the Kitchen Sink handler.
+func prepareTypeScriptBuildCommand(ctx context.Context, cmd *exec.Cmd) error {
+	if len(cmd.Args) >= 3 && cmd.Args[1] == "pnpm" && cmd.Args[2] == "install" {
+		packagePath := filepath.Join(cmd.Dir, "package.json")
+		contents, err := os.ReadFile(packagePath)
+		if err != nil {
+			return err
+		}
+		var pkg map[string]json.RawMessage
+		if err := json.Unmarshal(contents, &pkg); err != nil {
+			return err
+		}
+		var dependencies map[string]string
+		if err := json.Unmarshal(pkg["dependencies"], &dependencies); err != nil {
+			return err
+		}
+		dependencies["nexus-rpc"] = "^0.0.3"
+		pkg["dependencies"], err = json.Marshal(dependencies)
+		if err != nil {
+			return err
+		}
+		contents, err = json.Marshal(pkg)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(packagePath, contents, 0644); err != nil {
+			return err
+		}
+	}
+	return usePnpmInsteadOfCorepack(ctx, cmd)
+}
+
 func isCorepackExecutable(path string) bool {
 	switch strings.ToLower(filepath.Base(path)) {
 	case "corepack", "corepack.bat", "corepack.cmd", "corepack.exe":
@@ -283,22 +329,27 @@ func isCorepackExecutable(path string) bool {
 }
 
 func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Program, error) {
-	// Get version from dotnet.csproj if not present
-	version := b.SdkOptions.Version
+	// Get pinned version from Temporalio.Omes.csproj
+	const packageVersionPrefix = `<PackageReference Include="Temporalio" Version="`
 	csprojBytes, err := os.ReadFile(filepath.Join(baseDir, "Temporalio.Omes.csproj"))
 	if err != nil {
 		return nil, fmt.Errorf("failed reading dotnet.csproj: %w", err)
 	}
+	csproj := string(csprojBytes)
+	versionStart := strings.Index(csproj, packageVersionPrefix)
+	if versionStart == -1 {
+		return nil, fmt.Errorf("cannot find Temporal dependency in csproj")
+	}
+	versionStart += len(packageVersionPrefix)
+	versionLen := strings.Index(csproj[versionStart:], `"`)
+	if versionLen == -1 {
+		return nil, fmt.Errorf("cannot parse Temporal dependency version in csproj")
+	}
+	pinnedVersion := csproj[versionStart : versionStart+versionLen]
+
+	version := b.SdkOptions.Version
 	if version == "" {
-		const prefix = `<PackageReference Include="Temporalio" Version="`
-		csproj := string(csprojBytes)
-		beginIndex := strings.Index(csproj, prefix)
-		if beginIndex == -1 {
-			return nil, fmt.Errorf("cannot find Temporal dependency in csproj")
-		}
-		beginIndex += len(prefix)
-		length := strings.Index(csproj[beginIndex:], `"`)
-		version = csproj[beginIndex : beginIndex+length]
+		version = pinnedVersion
 	}
 	omesProjPath := "../Temporalio.Omes.csproj"
 
@@ -308,7 +359,7 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		return nil, fmt.Errorf("failed removing temp csproj: %w", err)
 	}
 
-	// Prepare replaced csproj if using path-dependency
+	// Prepare replaced csproj if using a path-dependency or overriding the pinned package version
 	if strings.ContainsAny(version, `/\`) {
 		// Get absolute path of csproj file
 		absCsproj, err := filepath.Abs(filepath.Join(version, "src/Temporalio/Temporalio.csproj"))
@@ -320,17 +371,33 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		depLine := `<ProjectReference Include="` + html.EscapeString(absCsproj) + `" />`
 
 		// Remove whole original package reference tag
-		csproj := string(csprojBytes)
 		beginIndex := strings.Index(csproj, `<PackageReference Include="Temporalio"`)
 		packageRefStr := "</PackageReference>"
 		endIndex := strings.Index(csproj[beginIndex:], packageRefStr) + beginIndex
-		csproj = csproj[:beginIndex] + depLine + csproj[endIndex+len(packageRefStr):]
+		updatedCsproj := csproj[:beginIndex] + depLine + csproj[endIndex+len(packageRefStr):]
 
 		// Write new csproj
-		if err := os.WriteFile(tempCsProjPath, []byte(csproj), 0644); err != nil {
+		if err := os.WriteFile(tempCsProjPath, []byte(updatedCsproj), 0644); err != nil {
 			return nil, fmt.Errorf("failed writing temp csproj: %w", err)
 		}
 		omesProjPath = "../Temporalio.Omes.temp.csproj"
+	} else if pkgVersion := strings.TrimPrefix(version, "v"); pkgVersion != pinnedVersion {
+		updatedCsproj := csproj[:versionStart] + html.EscapeString(pkgVersion) + csproj[versionStart+versionLen:]
+		if err := os.WriteFile(tempCsProjPath, []byte(updatedCsproj), 0644); err != nil {
+			return nil, fmt.Errorf("failed writing temp csproj: %w", err)
+		}
+		omesProjPath = "../Temporalio.Omes.temp.csproj"
+	}
+
+	// sdk-dotnet removed TemporalOperationStartContext after 1.23.0; pass the MSBuild property so
+	// both pinned releases (<= 1.23.x) and newer source/package builds (>= 1.24.0 / main) compile.
+	removedStartContext, err := dotNetSDKRemovedStartContext(version)
+	if err != nil {
+		return nil, err
+	}
+	projectRefAttrs := `Include="` + omesProjPath + `"`
+	if removedStartContext {
+		projectRefAttrs += ` AdditionalProperties="TemporalNexusNoStartContext=true"`
 	}
 
 	prog, err := sdkbuild.BuildDotNetProgram(ctx, sdkbuild.BuildDotNetProgramOptions{
@@ -342,10 +409,10 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		CsprojContents: `<Project Sdk="Microsoft.NET.Sdk">
 			<PropertyGroup>
 				<OutputType>Exe</OutputType>
-				<TargetFramework>net8.0</TargetFramework>
+				<TargetFramework>net10.0</TargetFramework>
 			</PropertyGroup>
 			<ItemGroup>
-				<ProjectReference Include="` + omesProjPath + `" />
+				<ProjectReference ` + projectRefAttrs + ` />
 			</ItemGroup>
 		</Project>`,
 		Stdout: b.stdout,
@@ -355,6 +422,50 @@ func (b *Builder) buildDotNet(ctx context.Context, baseDir string) (sdkbuild.Pro
 		return nil, fmt.Errorf("failed preparing: %w", err)
 	}
 	return prog, nil
+}
+
+func dotNetSDKRemovedStartContext(version string) (bool, error) {
+	if strings.ContainsAny(version, `/\`) {
+		srcDir := filepath.Join(version, "src", "Temporalio")
+		found := false
+		err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				switch d.Name() {
+				case "bin", "obj", "target":
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if filepath.Ext(path) != ".cs" {
+				return nil
+			}
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(contents), "class TemporalOperationStartContext") {
+				found = true
+				return filepath.SkipAll
+			}
+			return nil
+		})
+		if err != nil {
+			return false, fmt.Errorf("failed scanning .NET SDK sources in %s: %w", srcDir, err)
+		}
+		return !found, nil
+	}
+
+	v := version
+	if !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
+	if !semver.IsValid(v) {
+		return false, nil
+	}
+	return semver.Compare(semver.MajorMinor(v), "v1.24") >= 0, nil
 }
 
 func (b *Builder) buildRuby(ctx context.Context, baseDir string) (sdkbuild.Program, error) {

@@ -61,13 +61,23 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	if r.SdkOptions.Language == clioptions.LangRust {
-		if options, changed := disableSelfTargetedNexus(r.ScenarioID.Scenario, r.scenarioOptions); changed {
-			r.Logger.Infof("Rust workers cannot handle Nexus operations; defaulting --option %s=false",
-				loadgen.NexusEnabledOption)
-			// Keep the runner's copied options in sync with the Rust defaults.
+	if r.SdkOptions.Language == clioptions.LangRust || r.SdkOptions.Language == clioptions.LangRuby {
+		if options, disabledOption := disableSelfTargetedNexus(r.ScenarioID.Scenario, r.scenarioOptions); disabledOption != "" {
+			r.Logger.Infof("%s workers cannot handle Nexus operations; defaulting --option %s=false",
+				r.SdkOptions.Language, disabledOption)
+			// Keep the runner's copied options in sync with the worker defaults.
 			r.scenarioOptions = options
 			srunner.scenarioOptions = options
+		}
+		if r.ScenarioID.Scenario == "fuzzer" {
+			r.scenarioOptions = rustFuzzerOptions(r.scenarioOptions)
+			srunner.scenarioOptions = r.scenarioOptions
+		}
+	}
+	if r.ScenarioID.Scenario == "fuzzer" &&
+		!r.WorkerOptions.FlagSet().Changed("worker-err-on-unimplemented") {
+		if err := r.WorkerOptions.FlagSet().Set("worker-err-on-unimplemented", "true"); err != nil {
+			return err
 		}
 	}
 
@@ -115,21 +125,51 @@ func (r *workerWithScenarioRunner) run(ctx context.Context) (retErr error) {
 	return nil
 }
 
+func rustFuzzerOptions(options []string) []string {
+	hasOption := func(name string) bool {
+		return slices.ContainsFunc(options, func(option string) bool {
+			key, _, _ := strings.Cut(option, "=")
+			return key == name
+		})
+	}
+	options = slices.Clone(options)
+	if !hasOption(loadgen.ChildWorkflowMemoOption) {
+		options = append(options, loadgen.ChildWorkflowMemoOption+"=false")
+	}
+	if !hasOption(loadgen.NexusActionsOption) && !hasOption(loadgen.NexusEndpointOption) {
+		options = append(options, loadgen.NexusActionsOption+"=false")
+	}
+	return options
+}
+
 // disableSelfTargetedNexus turns off Nexus load for a scenario whose default
 // endpoint targets the worker under test, unless the user chose Nexus options
-// explicitly. Workers that cannot handle Nexus operations would otherwise hang.
-func disableSelfTargetedNexus(scenarioName string, options []string) ([]string, bool) {
+// (including an explicit external endpoint) explicitly. Workers that cannot
+// handle Nexus operations would otherwise hang.
+func disableSelfTargetedNexus(scenarioName string, options []string) ([]string, string) {
 	scenario := loadgen.GetScenario(scenarioName)
-	if scenario == nil || !slices.ContainsFunc(scenario.DeclaredOptions(), func(o loadgen.DeclaredOption) bool {
+	if scenario == nil {
+		return options, ""
+	}
+	declared := scenario.DeclaredOptions()
+	var targetOption string
+	switch {
+	case slices.ContainsFunc(declared, func(o loadgen.DeclaredOption) bool {
 		return o.Name == loadgen.NexusEnabledOption
-	}) {
-		return options, false
+	}):
+		targetOption = loadgen.NexusEnabledOption
+	case slices.ContainsFunc(declared, func(o loadgen.DeclaredOption) bool {
+		return o.Name == loadgen.NexusActionsOption
+	}):
+		targetOption = loadgen.NexusActionsOption
+	default:
+		return options, ""
 	}
 	for _, option := range options {
 		key, _, _ := strings.Cut(option, "=")
-		if key == loadgen.NexusEnabledOption || key == loadgen.NexusEndpointOption {
-			return options, false
+		if key == targetOption || key == loadgen.NexusEndpointOption {
+			return options, ""
 		}
 	}
-	return append(slices.Clone(options), loadgen.NexusEnabledOption+"=false"), true
+	return append(slices.Clone(options), targetOption+"=false"), targetOption
 }

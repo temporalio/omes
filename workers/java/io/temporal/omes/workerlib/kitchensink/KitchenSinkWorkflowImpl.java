@@ -10,6 +10,7 @@ import io.temporal.api.enums.v1.ParentClosePolicy;
 import io.temporal.common.Priority;
 import io.temporal.common.RetryOptions;
 import io.temporal.common.VersioningIntent;
+import io.temporal.common.converter.DefaultDataConverter;
 import io.temporal.common.converter.RawValue;
 import io.temporal.failure.ActivityFailure;
 import io.temporal.failure.ApplicationFailure;
@@ -21,8 +22,10 @@ import io.temporal.workflow.*;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.annotation.Nonnull;
 import org.slf4j.Logger;
 
@@ -30,9 +33,32 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
   public static final Logger log = Workflow.getLogger(KitchenSinkWorkflowImpl.class);
   KitchenSink.WorkflowState state = KitchenSink.WorkflowState.getDefaultInstance();
   WorkflowQueue<KitchenSink.ActionSet> signalActionQueue = Workflow.newWorkflowQueue(1_000);
+  private final Set<Integer> expectedSignalIds = new HashSet<>();
+  private final Set<Integer> receivedSignalIds = new HashSet<>();
+  private final List<PendingNexusOperation> pendingNexusOperations = new ArrayList<>();
+
+  private static final class PendingNexusOperation {
+    final KitchenSink.ExecuteNexusOperation operation;
+    final Promise<RawValue> result;
+
+    PendingNexusOperation(KitchenSink.ExecuteNexusOperation operation, Promise<RawValue> result) {
+      this.operation = operation;
+      this.result = result;
+    }
+  }
 
   @Override
   public RawValue execute(KitchenSink.WorkflowInput input) {
+    if (input != null) {
+      expectedSignalIds.addAll(input.getExpectedSignalIdsList());
+      if (expectedSignalIds.isEmpty()) {
+        for (int id = 1; id <= input.getExpectedSignalCount(); id++) {
+          expectedSignalIds.add(id);
+        }
+      }
+      receivedSignalIds.addAll(input.getReceivedSignalIdsList());
+      expectedSignalIds.removeAll(receivedSignalIds);
+    }
     // Run all initial input actions
     Payload initialReturnValue = null;
     if (input != null) {
@@ -46,14 +72,9 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       }
     }
 
-    // Check signal deduplication after initial actions
-    // (if initial actions errored, we never reach here)
-    if (input != null && input.getExpectedSignalCount() > 0) {
-      throw ApplicationFailure.newNonRetryableFailure("signal deduplication not implemented", "");
-    }
-
     // If initial actions returned a value, return it now
     if (initialReturnValue != null) {
+      waitForExpectedSignals();
       return new RawValue(initialReturnValue);
     }
 
@@ -62,6 +83,7 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       KitchenSink.ActionSet actionSet = signalActionQueue.cancellableTake();
       Payload result = handleActionSet(actionSet);
       if (result != null) {
+        waitForExpectedSignals();
         return new RawValue(result);
       }
     }
@@ -69,6 +91,11 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
 
   @Override
   public void doActionsSignal(KitchenSink.DoSignal.DoSignalActions signalActions) {
+    int signalId = signalActions.getSignalId();
+    if (signalId != 0 && !receivedSignalIds.add(signalId)) {
+      return;
+    }
+    expectedSignalIds.remove(signalId);
     if (signalActions.hasDoActionsInMain()) {
       signalActionQueue.put(signalActions.getDoActionsInMain());
     } else if (signalActions.hasDoActions()) {
@@ -79,13 +106,26 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
     }
   }
 
+  private void waitForExpectedSignals() {
+    Duration executionTimeout = Workflow.getInfo().getWorkflowExecutionTimeout();
+    Duration waitTimeout =
+        executionTimeout == null
+            ? Duration.ofSeconds(60)
+            : Duration.ofSeconds(Math.max(executionTimeout.getSeconds() - 10, 1));
+    if (!Workflow.await(
+        waitTimeout, () -> expectedSignalIds.isEmpty() && Workflow.isEveryHandlerFinished())) {
+      throw ApplicationFailure.newNonRetryableFailure(
+          "missing signals: " + expectedSignalIds, "MissingSignals");
+    }
+  }
+
   @Override
-  public Object doActionsUpdate(KitchenSink.DoActionsUpdate updateInput) {
+  public RawValue doActionsUpdate(KitchenSink.DoActionsUpdate updateInput) {
     Payload result = handleActionSet(updateInput.getDoActions());
     if (result != null) {
       return new RawValue(result);
     }
-    return this.state;
+    return new RawValue(DefaultDataConverter.STANDARD_INSTANCE.toPayload(this.state).orElseThrow());
   }
 
   @Override
@@ -127,8 +167,10 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
                     returnResult.complete(actionResult);
                   }
                 } catch (Exception e) {
-                  returnResult.completeExceptionally(new RuntimeException(e));
-                  throw e;
+                  returnResult.completeExceptionally(
+                      e instanceof RuntimeException
+                          ? (RuntimeException) e
+                          : new RuntimeException(e));
                 }
               }));
     }
@@ -156,22 +198,19 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       throw ApplicationFailure.newFailure(error.getFailure().getMessage(), "");
     } else if (action.hasContinueAsNew()) {
       KitchenSink.ContinueAsNewAction continueAsNew = action.getContinueAsNew();
+      Workflow.await(Workflow::isEveryHandlerFinished);
 
       // Preserve search attributes across continue-as-new
       io.temporal.common.SearchAttributes currentSearchAttributes =
           Workflow.getTypedSearchAttributes();
 
-      if (currentSearchAttributes != null && currentSearchAttributes.size() > 0) {
-        // Explicitly preserve search attributes
-        ContinueAsNewOptions options =
-            ContinueAsNewOptions.newBuilder()
-                .setTypedSearchAttributes(currentSearchAttributes)
-                .build();
-        Workflow.continueAsNew(options, continueAsNew.getArgumentsList().get(0));
-      } else {
-        // No search attributes to preserve
-        Workflow.continueAsNew(continueAsNew.getArgumentsList().get(0));
-      }
+      ContinueAsNewOptions options =
+          currentSearchAttributes != null && currentSearchAttributes.size() > 0
+              ? ContinueAsNewOptions.newBuilder()
+                  .setTypedSearchAttributes(currentSearchAttributes)
+                  .build()
+              : null;
+      Workflow.continueAsNew(options, rawArgs(continueAsNew.getArgumentsList()));
     } else if (action.hasTimer()) {
       KitchenSink.TimerAction timer = action.getTimer();
       CancellationScope scope =
@@ -212,11 +251,22 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       CancellationScope scope =
           Workflow.newCancellationScope(
               () -> {
-                Promise promise =
-                    Async.procedure(stub::signal, sendSignal.getSignalName(), sendSignal.getArg());
+                Promise<Void> promise =
+                    Async.procedure(
+                        stub::signal,
+                        sendSignal.getSignalName(),
+                        new RawValue(sendSignal.getArg()));
                 handlePromise(promise, sendSignal.getAwaitableChoice());
               });
       scope.run();
+    } else if (action.hasCancelWorkflow()) {
+      KitchenSink.CancelWorkflowAction cancel = action.getCancelWorkflow();
+      Workflow.newUntypedExternalWorkflowStub(
+              WorkflowExecution.newBuilder()
+                  .setWorkflowId(cancel.getWorkflowId())
+                  .setRunId(cancel.getRunId())
+                  .build())
+          .cancel();
     } else if (action.hasUpsertSearchAttributes()) {
       KitchenSink.UpsertSearchAttributesAction upsertSearchAttributes =
           action.getUpsertSearchAttributes();
@@ -232,11 +282,111 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       upsertMemoAction.getUpsertedMemo().getFieldsMap().forEach(memo::put);
       Workflow.upsertMemo(memo);
     } else if (action.hasNexusOperation()) {
-      throw ApplicationFailure.newNonRetryableFailure("ExecuteNexusOperation is not supported", "");
+      executeNexusOperation(action.getNexusOperation());
+    } else if (action.hasAwaitPendingActions()) {
+      List<PendingNexusOperation> pending = new ArrayList<>(pendingNexusOperations);
+      pendingNexusOperations.clear();
+      for (PendingNexusOperation operation : pending) {
+        checkNexusOutput(operation.operation, operation.result.get());
+      }
     } else {
       throw ApplicationFailure.newNonRetryableFailure("Unrecognized action", "");
     }
     return null;
+  }
+
+  private void executeNexusOperation(KitchenSink.ExecuteNexusOperation operation) {
+    NexusServiceStub service =
+        Workflow.newUntypedNexusServiceStub(
+            "kitchen-sink",
+            NexusServiceOptions.newBuilder().setEndpoint(operation.getEndpoint()).build());
+    List<Promise<RawValue>> canceled = new ArrayList<>(1);
+    CancellationScope scope =
+        Workflow.newCancellationScope(
+            () -> {
+              NexusOperationHandle<RawValue> handle =
+                  service.start(operation.getOperation(), RawValue.class, operation.getInput());
+              Promise<RawValue> result = handle.getResult();
+              // Abandoned and canceled operations can fail after their action has moved on.
+              // Observe both futures so those intentional outcomes are not reported as leaks.
+              handle.getExecution().handle((ignored, failure) -> null);
+              result.handle((ignored, failure) -> null);
+              switch (operation.getAwaitableChoice().getConditionCase()) {
+                case ABANDON:
+                  return;
+                case CANCEL_BEFORE_STARTED:
+                  CancellationScope.current().cancel();
+                  return;
+                case CANCEL_AFTER_STARTED:
+                  handle.getExecution().get();
+                  CancellationScope.current().cancel();
+                  canceled.add(result);
+                  return;
+                case WAIT_STARTED:
+                  handle.getExecution().get();
+                  pendingNexusOperations.add(new PendingNexusOperation(operation, result));
+                  return;
+                case CANCEL_AFTER_COMPLETED:
+                  checkNexusOutput(operation, result.get());
+                  CancellationScope.current().cancel();
+                  return;
+                case WAIT_FINISH:
+                case CONDITION_NOT_SET:
+                  checkNexusOutput(operation, result.get());
+                  return;
+                default:
+                  throw ApplicationFailure.newNonRetryableFailure(
+                      "Unsupported Nexus await condition", "UnsupportedOperation");
+              }
+            });
+    scope.run();
+    for (Promise<RawValue> result : canceled) {
+      if (!Workflow.await(Duration.ofSeconds(15), result::isCompleted)) {
+        throw ApplicationFailure.newNonRetryableFailure(
+            "Nexus cancellation did not complete", "NexusCancellationTimeout");
+      }
+    }
+  }
+
+  static void checkNexusOutput(KitchenSink.ExecuteNexusOperation operation, RawValue actual) {
+    if (!operation.hasExpectedOutput()) {
+      return;
+    }
+    Payload expected = operation.getExpectedOutput();
+    if (actual == null || !nexusPayloadsEqual(expected, actual.getPayload())) {
+      throw ApplicationFailure.newNonRetryableFailure(
+          "Nexus operation output does not match expected output: "
+              + expected.getData().toStringUtf8(),
+          "NexusOutputMismatch");
+    }
+  }
+
+  private static boolean nexusPayloadsEqual(Payload expected, Payload actual) {
+    if (expected.equals(actual)) {
+      return true;
+    }
+    String stateType = "temporal.omes.kitchen_sink.WorkflowState";
+    if (!expected
+            .getMetadataOrDefault("messageType", com.google.protobuf.ByteString.EMPTY)
+            .toStringUtf8()
+            .equals(stateType)
+        || !actual
+            .getMetadataOrDefault("messageType", com.google.protobuf.ByteString.EMPTY)
+            .toStringUtf8()
+            .equals(stateType)) {
+      return false;
+    }
+    try {
+      KitchenSink.WorkflowState expectedState =
+          DefaultDataConverter.STANDARD_INSTANCE.fromPayload(
+              expected, KitchenSink.WorkflowState.class, KitchenSink.WorkflowState.class);
+      KitchenSink.WorkflowState actualState =
+          DefaultDataConverter.STANDARD_INSTANCE.fromPayload(
+              actual, KitchenSink.WorkflowState.class, KitchenSink.WorkflowState.class);
+      return expectedState.equals(actualState);
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   private void launchChildWorkflow(KitchenSink.ExecuteChildWorkflowAction executeChildWorkflow) {
@@ -250,7 +400,10 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
             () -> {
               ChildWorkflowOptions.Builder optionsBuilder =
                   ChildWorkflowOptions.newBuilder()
-                      .setWorkflowId(executeChildWorkflow.getWorkflowId());
+                      .setWorkflowId(
+                          executeChildWorkflow.getWorkflowId().isEmpty()
+                              ? Workflow.randomUUID().toString()
+                              : executeChildWorkflow.getWorkflowId());
 
               // Add typed search attributes if present
               if (!executeChildWorkflow.getSearchAttributesMap().isEmpty()) {
@@ -264,8 +417,8 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
 
               ChildWorkflowStub stub =
                   Workflow.newUntypedChildWorkflowStub(childWorkflowType, optionsBuilder.build());
-              Promise result =
-                  stub.executeAsync(RawValue.class, executeChildWorkflow.getInputList().get(0));
+              Promise<RawValue> result =
+                  stub.executeAsync(RawValue.class, rawArgs(executeChildWorkflow.getInputList()));
               boolean expectCancelled = false;
               switch (executeChildWorkflow.getAwaitableChoice().getConditionCase()) {
                 case ABANDON:
@@ -310,18 +463,6 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
 
     RetryOptions retryOptions = buildRetryOptions(executeActivity.getRetryPolicy());
 
-    Priority.Builder prio = Priority.newBuilder();
-    io.temporal.api.common.v1.Priority priority = executeActivity.getPriority();
-    if (priority.getPriorityKey() > 0) {
-      prio.setPriorityKey(priority.getPriorityKey());
-    }
-    if (executeActivity.getFairnessKey() != "") {
-      throw new IllegalArgumentException("FairnessKey is not supported");
-    }
-    if (executeActivity.getFairnessWeight() > 0) {
-      throw new IllegalArgumentException("FairnessWeight is not supported");
-    }
-
     if (executeActivity.hasIsLocal()) {
       LocalActivityOptions.Builder builder =
           LocalActivityOptions.newBuilder()
@@ -340,10 +481,11 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       CancellationScope scope =
           Workflow.newCancellationScope(
               () -> {
-                Promise<Void> activityResult =
+                Promise<byte[]> activityResult =
                     Workflow.newUntypedLocalActivityStub(builder.build())
-                        .executeAsync(activityType, void.class, args.toArray());
+                        .executeAsync(activityType, byte[].class, args.toArray());
                 handlePromise(activityResult, executeActivity.getAwaitableChoice());
+                assertPayloadResult(executeActivity, activityResult);
               });
       scope.run();
     } else {
@@ -358,7 +500,7 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
               .setVersioningIntent(getVersioningIntent(remoteOptions.getVersioningIntent()))
               .setCancellationType(getActivityCancellationType(remoteOptions.getCancellationType()))
               .setRetryOptions(retryOptions)
-              .setPriority(prio.build());
+              .setPriority(activityPriority(executeActivity));
 
       if (executeActivity.hasScheduleToCloseTimeout()) {
         builder.setScheduleToCloseTimeout(
@@ -373,12 +515,52 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       CancellationScope scope =
           Workflow.newCancellationScope(
               () -> {
-                Promise<Void> activityResult =
+                Promise<byte[]> activityResult =
                     Workflow.newUntypedActivityStub(builder.build())
-                        .executeAsync(activityType, void.class, args.toArray());
+                        .executeAsync(activityType, byte[].class, args.toArray());
                 handlePromise(activityResult, executeActivity.getAwaitableChoice());
+                assertPayloadResult(executeActivity, activityResult);
               });
       scope.run();
+    }
+  }
+
+  static Object[] rawArgs(List<Payload> args) {
+    return args.stream().map(RawValue::new).toArray();
+  }
+
+  static Priority activityPriority(KitchenSink.ExecuteActivityAction activity) {
+    io.temporal.api.common.v1.Priority priority = activity.getPriority();
+    return Priority.newBuilder()
+        .setPriorityKey(priority.getPriorityKey())
+        .setFairnessKey(
+            activity.getFairnessKey().isEmpty()
+                ? priority.getFairnessKey()
+                : activity.getFairnessKey())
+        .setFairnessWeight(
+            activity.getFairnessWeight() == 0
+                ? priority.getFairnessWeight()
+                : activity.getFairnessWeight())
+        .build();
+  }
+
+  private void assertPayloadResult(
+      KitchenSink.ExecuteActivityAction activity, Promise<byte[]> result) {
+    if (!activity.hasPayload()) {
+      return;
+    }
+    switch (activity.getAwaitableChoice().getConditionCase()) {
+      case CONDITION_NOT_SET:
+      case WAIT_FINISH:
+      case CANCEL_AFTER_COMPLETED:
+        byte[] output = result.get();
+        if (output == null || output.length != activity.getPayload().getBytesToReturn()) {
+          throw ApplicationFailure.newNonRetryableFailure(
+              "payload activity returned an unexpected length", "PayloadResultMismatch");
+        }
+        break;
+      default:
+        break;
     }
   }
 
@@ -405,6 +587,9 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       case CONDITION_NOT_SET:
         promise.get();
         break;
+      default:
+        throw ApplicationFailure.newNonRetryableFailure(
+            "Unsupported await condition: " + condition.getConditionCase(), "UnsupportedOperation");
     }
 
     if (expectCancelled) {
