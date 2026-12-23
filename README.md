@@ -281,8 +281,17 @@ the embedded dev server enables the required callback and standalone activity fl
 enable `history.enableUpdateCallbacks`, `history.enableCHASMCallbacks`, and
 `history.enableCHASMSignalBacklinks` before running these cases. Generator configuration can
 opt into `enable_standalone_commands` (standalone Nexus and activity commands) and
-`enable_external_workflow_commands` (Python and Go workflow signal and cancel commands). These
+`enable_external_workflow_commands` (Python, Go, and TypeScript workflow signal and cancel commands). These
 features require the corresponding server flags.
+
+For a short TypeScript run exercising external workflow and standalone Nexus commands, use
+[`typescript-small-nexus.json`](./scenarios/fuzz_configs/typescript-small-nexus.json):
+
+```sh
+go run ./cmd/omes run-scenario-with-worker --scenario fuzzer --iterations 1 \
+  --language typescript --embedded-server --worker-err-on-unimplemented \
+  --option config=scenarios/fuzz_configs/typescript-small-nexus.json --option seed=1
+```
 
 The dotnet worker serves Kitchen Sink Nexus operations called from workflows. Use the checked-in
 [`dotnet_supported.json`](./scenarios/fuzz_configs/dotnet_supported.json) generator config to
