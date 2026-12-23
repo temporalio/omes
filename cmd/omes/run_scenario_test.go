@@ -356,6 +356,7 @@ func TestRunningSnapshots(t *testing.T) {
 			done := run(t, path, time.Second, executor)
 
 			failures := []loadgen.IterationFailure{}
+			var failureSummaries []loadgen.FailureSummary
 			for i, counts := range []loadgen.IterationCounts{
 				{Started: 1},
 				{Started: 2, Succeeded: 1},
@@ -365,13 +366,15 @@ func TestRunningSnapshots(t *testing.T) {
 				synctest.Wait()
 				require.Equal(t, runResult{
 					Outcome: "running", Iterations: &counts, Failures: failures,
-					ScenarioState: map[string]any{"completed": float64(i)},
+					FailureSummaries: failureSummaries,
+					ScenarioState:    map[string]any{"completed": float64(i)},
 				}, readResult(t, path))
 
 				var iterationErr error
 				if i == 1 {
 					iterationErr = errors.New("iteration failed")
 					failures = append(failures, loadgen.IterationFailure{Iteration: 2, Attempt: 1, Error: "iteration 2 failed: iteration failed"})
+					failureSummaries = []loadgen.FailureSummary{loadgen.SummarizeFailure(loadgen.PhaseRun, "execute-iteration", iterationErr)}
 				}
 				executor.step <- iterationErr
 			}
@@ -381,9 +384,10 @@ func TestRunningSnapshots(t *testing.T) {
 			final := readResult(t, path)
 			require.Equal(t, runResult{
 				Outcome: "failed", Error: err.Error(),
-				Iterations:    &loadgen.IterationCounts{Started: 3, Succeeded: 2, Failed: 1},
-				Failures:      failures,
-				ScenarioState: map[string]any{"completed": float64(3)},
+				Iterations:       &loadgen.IterationCounts{Started: 3, Succeeded: 2, Failed: 1},
+				Failures:         failures,
+				FailureSummaries: failureSummaries,
+				ScenarioState:    map[string]any{"completed": float64(3)},
 			}, final)
 
 			time.Sleep(10 * time.Second)

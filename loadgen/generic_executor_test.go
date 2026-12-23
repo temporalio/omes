@@ -246,6 +246,9 @@ func TestRunCancellationClassifiesIterationErrors(t *testing.T) {
 				require.Error(t, err)
 				require.Equal(t, tc.want.Iterations.Failed, failed.Load())
 				counts := counter.Snapshot()
+				if tc.want.Iterations.Failed > 0 {
+					tc.want.FailureSummaries = []FailureSummary{SummarizeFailure(PhaseRun, "execute-iteration", tc.iterationError)}
+				}
 				// Classification only; TestGenericExecutorRunCounterEffectiveDefaults covers default iteration counts.
 				require.Equal(t, tc.want, counts)
 			})
