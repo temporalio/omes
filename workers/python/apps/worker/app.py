@@ -14,16 +14,22 @@ from activities import (
 )
 from harness import App, WorkerContext, default_client_factory
 from kitchen_sink import KitchenSinkWorkflow
-from nexus_service import KitchenSinkNexusServiceHandler
 
 
 def build_worker(client: Client, context: WorkerContext) -> Worker:
+    # Single-session workers must not poll the shared task queue, which Nexus tasks
+    # come from, and activities-only workers take nothing but activities. Multi-session
+    # workers skip Nexus too: importing the Nexus handler only when it is used lets
+    # session workers run on SDKs that predate its Nexus API.
+    nexus_service_handlers = []
+    if not context.activities_only and "session_config" not in context.worker_kwargs:
+        from nexus_service import KitchenSinkNexusServiceHandler
+
+        nexus_service_handlers.append(KitchenSinkNexusServiceHandler())
     return Worker(
         client,
         task_queue=context.task_queue,
-        workflows=[
-            KitchenSinkWorkflow,
-        ],
+        workflows=[] if context.activities_only else [KitchenSinkWorkflow],
         activities=[
             noop_activity,
             delay_activity,
@@ -36,7 +42,7 @@ def build_worker(client: Client, context: WorkerContext) -> Worker:
                 context.err_on_unimplemented,
             ),
         ],
-        nexus_service_handlers=[KitchenSinkNexusServiceHandler()],
+        nexus_service_handlers=nexus_service_handlers,
         **context.worker_kwargs,
     )
 

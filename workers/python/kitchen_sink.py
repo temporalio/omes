@@ -5,15 +5,18 @@ import json
 from datetime import timedelta
 from typing import Any, Awaitable, Callable, Coroutine, Optional, TypeVar, Union, cast
 
+import temporalio.api.session.v1
 import temporalio.workflow
 from google.protobuf import json_format
 from temporalio import exceptions, workflow
 from temporalio.api.common.v1 import Payload, SearchAttributes
 from temporalio.common import (
+    ActivitySessionOptions,
     Priority,
     RawValue,
     SearchAttributeKey,
     SearchAttributeUpdate,
+    UseWorkflowSession,
     WorkflowIDReusePolicy,
 )
 from temporalio.workflow import ActivityHandle, ChildWorkflowHandle
@@ -133,6 +136,14 @@ class KitchenSinkWorkflow:
             ) from err
 
     async def handle_action_set(self, action_set: ActionSet) -> Optional[Payload]:
+        if action_set.HasField("activity_session"):
+            with workflow.activity_session(
+                convert_activity_session(action_set.activity_session)
+            ):
+                return await self._handle_action_set(action_set)
+        return await self._handle_action_set(action_set)
+
+    async def _handle_action_set(self, action_set: ActionSet) -> Optional[Payload]:
         return_value = None
         # If these are non-concurrent, just execute and return if requested
         if not action_set.concurrent:
@@ -191,6 +202,9 @@ class KitchenSinkWorkflow:
                 versioning_intent=workflow.VersioningIntent(new.versioning_intent)
                 if new.versioning_intent
                 else None,
+                initial_versioning_behavior=workflow.ContinueAsNewVersioningBehavior(
+                    cast(int, new.initial_versioning_behavior)
+                ),
             )
         elif action.HasField("timer"):
             await handle_awaitable_choice(
@@ -364,7 +378,9 @@ def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
         activity_task = workflow.start_activity(
             activity=act_type,
             args=args,
-            task_queue=execute_activity.task_queue,
+            # Unset is None, not "": the SDK applies an activity session scope only to activities on the
+            # workflow's task queue, and treats "" as another queue.
+            task_queue=execute_activity.task_queue or None,
             schedule_to_close_timeout=timeout_or_none(
                 execute_activity, "schedule_to_close_timeout"
             ),
@@ -550,3 +566,15 @@ def convert_act_cancel_type(
         return temporalio.workflow.ActivityCancellationType.ABANDON
     else:
         raise NotImplementedError("Unknown cancellation type " + str(ctype))
+
+
+def convert_activity_session(
+    options: temporalio.api.session.v1.ActivitySessionOptions,
+) -> ActivitySessionOptions:
+    placement = options.WhichOneof("placement")
+    if placement == "workflow_session":
+        return ActivitySessionOptions(placement=UseWorkflowSession())
+    else:
+        raise NotImplementedError(
+            "Unknown activity session placement " + str(placement)
+        )

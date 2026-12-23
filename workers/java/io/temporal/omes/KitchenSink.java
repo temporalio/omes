@@ -18484,6 +18484,36 @@ java.lang.String defaultValue) {
      * @return The concurrent.
      */
     boolean getConcurrent();
+
+    /**
+     * <pre>
+     * If set, activities started by this set (including nested sets) on the workflow's task queue use
+     * these session options. Only the Python worker implements it.
+     * </pre>
+     *
+     * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+     * @return Whether the activitySession field is set.
+     */
+    boolean hasActivitySession();
+    /**
+     * <pre>
+     * If set, activities started by this set (including nested sets) on the workflow's task queue use
+     * these session options. Only the Python worker implements it.
+     * </pre>
+     *
+     * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+     * @return The activitySession.
+     */
+    io.temporal.api.session.v1.ActivitySessionOptions getActivitySession();
+    /**
+     * <pre>
+     * If set, activities started by this set (including nested sets) on the workflow's task queue use
+     * these session options. Only the Python worker implements it.
+     * </pre>
+     *
+     * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+     */
+    io.temporal.api.session.v1.ActivitySessionOptionsOrBuilder getActivitySessionOrBuilder();
   }
   /**
    * <pre>
@@ -18530,6 +18560,7 @@ java.lang.String defaultValue) {
               io.temporal.omes.KitchenSink.ActionSet.class, io.temporal.omes.KitchenSink.ActionSet.Builder.class);
     }
 
+    private int bitField0_;
     public static final int ACTIONS_FIELD_NUMBER = 1;
     @SuppressWarnings("serial")
     private java.util.List<io.temporal.omes.KitchenSink.Action> actions_;
@@ -18582,6 +18613,47 @@ java.lang.String defaultValue) {
       return concurrent_;
     }
 
+    public static final int ACTIVITY_SESSION_FIELD_NUMBER = 3;
+    private io.temporal.api.session.v1.ActivitySessionOptions activitySession_;
+    /**
+     * <pre>
+     * If set, activities started by this set (including nested sets) on the workflow's task queue use
+     * these session options. Only the Python worker implements it.
+     * </pre>
+     *
+     * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+     * @return Whether the activitySession field is set.
+     */
+    @java.lang.Override
+    public boolean hasActivitySession() {
+      return ((bitField0_ & 0x00000001) != 0);
+    }
+    /**
+     * <pre>
+     * If set, activities started by this set (including nested sets) on the workflow's task queue use
+     * these session options. Only the Python worker implements it.
+     * </pre>
+     *
+     * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+     * @return The activitySession.
+     */
+    @java.lang.Override
+    public io.temporal.api.session.v1.ActivitySessionOptions getActivitySession() {
+      return activitySession_ == null ? io.temporal.api.session.v1.ActivitySessionOptions.getDefaultInstance() : activitySession_;
+    }
+    /**
+     * <pre>
+     * If set, activities started by this set (including nested sets) on the workflow's task queue use
+     * these session options. Only the Python worker implements it.
+     * </pre>
+     *
+     * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+     */
+    @java.lang.Override
+    public io.temporal.api.session.v1.ActivitySessionOptionsOrBuilder getActivitySessionOrBuilder() {
+      return activitySession_ == null ? io.temporal.api.session.v1.ActivitySessionOptions.getDefaultInstance() : activitySession_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -18602,6 +18674,9 @@ java.lang.String defaultValue) {
       if (concurrent_ != false) {
         output.writeBool(2, concurrent_);
       }
+      if (((bitField0_ & 0x00000001) != 0)) {
+        output.writeMessage(3, getActivitySession());
+      }
       getUnknownFields().writeTo(output);
     }
 
@@ -18618,6 +18693,10 @@ java.lang.String defaultValue) {
       if (concurrent_ != false) {
         size += com.google.protobuf.CodedOutputStream
           .computeBoolSize(2, concurrent_);
+      }
+      if (((bitField0_ & 0x00000001) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(3, getActivitySession());
       }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
@@ -18638,6 +18717,11 @@ java.lang.String defaultValue) {
           .equals(other.getActionsList())) return false;
       if (getConcurrent()
           != other.getConcurrent()) return false;
+      if (hasActivitySession() != other.hasActivitySession()) return false;
+      if (hasActivitySession()) {
+        if (!getActivitySession()
+            .equals(other.getActivitySession())) return false;
+      }
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -18656,6 +18740,10 @@ java.lang.String defaultValue) {
       hash = (37 * hash) + CONCURRENT_FIELD_NUMBER;
       hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
           getConcurrent());
+      if (hasActivitySession()) {
+        hash = (37 * hash) + ACTIVITY_SESSION_FIELD_NUMBER;
+        hash = (53 * hash) + getActivitySession().hashCode();
+      }
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
       return hash;
@@ -18784,13 +18872,20 @@ java.lang.String defaultValue) {
 
       // Construct using io.temporal.omes.KitchenSink.ActionSet.newBuilder()
       private Builder() {
-
+        maybeForceBuilderInitialization();
       }
 
       private Builder(
           com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
         super(parent);
-
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+          getActionsFieldBuilder();
+          getActivitySessionFieldBuilder();
+        }
       }
       @java.lang.Override
       public Builder clear() {
@@ -18804,6 +18899,11 @@ java.lang.String defaultValue) {
         }
         bitField0_ = (bitField0_ & ~0x00000001);
         concurrent_ = false;
+        activitySession_ = null;
+        if (activitySessionBuilder_ != null) {
+          activitySessionBuilder_.dispose();
+          activitySessionBuilder_ = null;
+        }
         return this;
       }
 
@@ -18853,6 +18953,14 @@ java.lang.String defaultValue) {
         if (((from_bitField0_ & 0x00000002) != 0)) {
           result.concurrent_ = concurrent_;
         }
+        int to_bitField0_ = 0;
+        if (((from_bitField0_ & 0x00000004) != 0)) {
+          result.activitySession_ = activitySessionBuilder_ == null
+              ? activitySession_
+              : activitySessionBuilder_.build();
+          to_bitField0_ |= 0x00000001;
+        }
+        result.bitField0_ |= to_bitField0_;
       }
 
       @java.lang.Override
@@ -18928,6 +19036,9 @@ java.lang.String defaultValue) {
         if (other.getConcurrent() != false) {
           setConcurrent(other.getConcurrent());
         }
+        if (other.hasActivitySession()) {
+          mergeActivitySession(other.getActivitySession());
+        }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
         return this;
@@ -18972,6 +19083,13 @@ java.lang.String defaultValue) {
                 bitField0_ |= 0x00000002;
                 break;
               } // case 16
+              case 26: {
+                input.readMessage(
+                    getActivitySessionFieldBuilder().getBuilder(),
+                    extensionRegistry);
+                bitField0_ |= 0x00000004;
+                break;
+              } // case 26
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -19259,6 +19377,172 @@ java.lang.String defaultValue) {
         concurrent_ = false;
         onChanged();
         return this;
+      }
+
+      private io.temporal.api.session.v1.ActivitySessionOptions activitySession_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.temporal.api.session.v1.ActivitySessionOptions, io.temporal.api.session.v1.ActivitySessionOptions.Builder, io.temporal.api.session.v1.ActivitySessionOptionsOrBuilder> activitySessionBuilder_;
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       * @return Whether the activitySession field is set.
+       */
+      public boolean hasActivitySession() {
+        return ((bitField0_ & 0x00000004) != 0);
+      }
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       * @return The activitySession.
+       */
+      public io.temporal.api.session.v1.ActivitySessionOptions getActivitySession() {
+        if (activitySessionBuilder_ == null) {
+          return activitySession_ == null ? io.temporal.api.session.v1.ActivitySessionOptions.getDefaultInstance() : activitySession_;
+        } else {
+          return activitySessionBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       */
+      public Builder setActivitySession(io.temporal.api.session.v1.ActivitySessionOptions value) {
+        if (activitySessionBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          activitySession_ = value;
+        } else {
+          activitySessionBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000004;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       */
+      public Builder setActivitySession(
+          io.temporal.api.session.v1.ActivitySessionOptions.Builder builderForValue) {
+        if (activitySessionBuilder_ == null) {
+          activitySession_ = builderForValue.build();
+        } else {
+          activitySessionBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000004;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       */
+      public Builder mergeActivitySession(io.temporal.api.session.v1.ActivitySessionOptions value) {
+        if (activitySessionBuilder_ == null) {
+          if (((bitField0_ & 0x00000004) != 0) &&
+            activitySession_ != null &&
+            activitySession_ != io.temporal.api.session.v1.ActivitySessionOptions.getDefaultInstance()) {
+            getActivitySessionBuilder().mergeFrom(value);
+          } else {
+            activitySession_ = value;
+          }
+        } else {
+          activitySessionBuilder_.mergeFrom(value);
+        }
+        if (activitySession_ != null) {
+          bitField0_ |= 0x00000004;
+          onChanged();
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       */
+      public Builder clearActivitySession() {
+        bitField0_ = (bitField0_ & ~0x00000004);
+        activitySession_ = null;
+        if (activitySessionBuilder_ != null) {
+          activitySessionBuilder_.dispose();
+          activitySessionBuilder_ = null;
+        }
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       */
+      public io.temporal.api.session.v1.ActivitySessionOptions.Builder getActivitySessionBuilder() {
+        bitField0_ |= 0x00000004;
+        onChanged();
+        return getActivitySessionFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       */
+      public io.temporal.api.session.v1.ActivitySessionOptionsOrBuilder getActivitySessionOrBuilder() {
+        if (activitySessionBuilder_ != null) {
+          return activitySessionBuilder_.getMessageOrBuilder();
+        } else {
+          return activitySession_ == null ?
+              io.temporal.api.session.v1.ActivitySessionOptions.getDefaultInstance() : activitySession_;
+        }
+      }
+      /**
+       * <pre>
+       * If set, activities started by this set (including nested sets) on the workflow's task queue use
+       * these session options. Only the Python worker implements it.
+       * </pre>
+       *
+       * <code>.temporal.api.session.v1.ActivitySessionOptions activity_session = 3;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.temporal.api.session.v1.ActivitySessionOptions, io.temporal.api.session.v1.ActivitySessionOptions.Builder, io.temporal.api.session.v1.ActivitySessionOptionsOrBuilder> 
+          getActivitySessionFieldBuilder() {
+        if (activitySessionBuilder_ == null) {
+          activitySessionBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              io.temporal.api.session.v1.ActivitySessionOptions, io.temporal.api.session.v1.ActivitySessionOptions.Builder, io.temporal.api.session.v1.ActivitySessionOptionsOrBuilder>(
+                  getActivitySession(),
+                  getParentForChildren(),
+                  isClean());
+          activitySession_ = null;
+        }
+        return activitySessionBuilder_;
       }
       @java.lang.Override
       public final Builder setUnknownFields(
@@ -49910,6 +50194,27 @@ io.temporal.api.common.v1.Payload defaultValue);
      * @return The versioningIntent.
      */
     io.temporal.omes.KitchenSink.VersioningIntent getVersioningIntent();
+
+    /**
+     * <pre>
+     * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+     * workflow moves to the Current version. Unspecified keeps the default inheritance.
+     * </pre>
+     *
+     * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+     * @return The enum numeric value on the wire for initialVersioningBehavior.
+     */
+    int getInitialVersioningBehaviorValue();
+    /**
+     * <pre>
+     * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+     * workflow moves to the Current version. Unspecified keeps the default inheritance.
+     * </pre>
+     *
+     * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+     * @return The initialVersioningBehavior.
+     */
+    io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior getInitialVersioningBehavior();
   }
   /**
    * Protobuf type {@code temporal.omes.kitchen_sink.ContinueAsNewAction}
@@ -49928,6 +50233,7 @@ io.temporal.api.common.v1.Payload defaultValue);
       taskQueue_ = "";
       arguments_ = java.util.Collections.emptyList();
       versioningIntent_ = 0;
+      initialVersioningBehavior_ = 0;
     }
 
     @java.lang.Override
@@ -50563,6 +50869,34 @@ io.temporal.api.common.v1.Payload defaultValue) {
       return result == null ? io.temporal.omes.KitchenSink.VersioningIntent.UNRECOGNIZED : result;
     }
 
+    public static final int INITIAL_VERSIONING_BEHAVIOR_FIELD_NUMBER = 11;
+    private int initialVersioningBehavior_ = 0;
+    /**
+     * <pre>
+     * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+     * workflow moves to the Current version. Unspecified keeps the default inheritance.
+     * </pre>
+     *
+     * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+     * @return The enum numeric value on the wire for initialVersioningBehavior.
+     */
+    @java.lang.Override public int getInitialVersioningBehaviorValue() {
+      return initialVersioningBehavior_;
+    }
+    /**
+     * <pre>
+     * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+     * workflow moves to the Current version. Unspecified keeps the default inheritance.
+     * </pre>
+     *
+     * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+     * @return The initialVersioningBehavior.
+     */
+    @java.lang.Override public io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior getInitialVersioningBehavior() {
+      io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior result = io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.forNumber(initialVersioningBehavior_);
+      return result == null ? io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.UNRECOGNIZED : result;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -50615,6 +50949,9 @@ io.temporal.api.common.v1.Payload defaultValue) {
       }
       if (versioningIntent_ != io.temporal.omes.KitchenSink.VersioningIntent.UNSPECIFIED.getNumber()) {
         output.writeEnum(10, versioningIntent_);
+      }
+      if (initialVersioningBehavior_ != io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.CONTINUE_AS_NEW_VERSIONING_BEHAVIOR_UNSPECIFIED.getNumber()) {
+        output.writeEnum(11, initialVersioningBehavior_);
       }
       getUnknownFields().writeTo(output);
     }
@@ -50681,6 +51018,10 @@ io.temporal.api.common.v1.Payload defaultValue) {
         size += com.google.protobuf.CodedOutputStream
           .computeEnumSize(10, versioningIntent_);
       }
+      if (initialVersioningBehavior_ != io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.CONTINUE_AS_NEW_VERSIONING_BEHAVIOR_UNSPECIFIED.getNumber()) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeEnumSize(11, initialVersioningBehavior_);
+      }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
       return size;
@@ -50724,6 +51065,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
             .equals(other.getRetryPolicy())) return false;
       }
       if (versioningIntent_ != other.versioningIntent_) return false;
+      if (initialVersioningBehavior_ != other.initialVersioningBehavior_) return false;
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -50769,6 +51111,8 @@ io.temporal.api.common.v1.Payload defaultValue) {
       }
       hash = (37 * hash) + VERSIONING_INTENT_FIELD_NUMBER;
       hash = (53 * hash) + versioningIntent_;
+      hash = (37 * hash) + INITIAL_VERSIONING_BEHAVIOR_FIELD_NUMBER;
+      hash = (53 * hash) + initialVersioningBehavior_;
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
       return hash;
@@ -50967,6 +51311,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
           retryPolicyBuilder_ = null;
         }
         versioningIntent_ = 0;
+        initialVersioningBehavior_ = 0;
         return this;
       }
 
@@ -51049,6 +51394,9 @@ io.temporal.api.common.v1.Payload defaultValue) {
         }
         if (((from_bitField0_ & 0x00000200) != 0)) {
           result.versioningIntent_ = versioningIntent_;
+        }
+        if (((from_bitField0_ & 0x00000400) != 0)) {
+          result.initialVersioningBehavior_ = initialVersioningBehavior_;
         }
         result.bitField0_ |= to_bitField0_;
       }
@@ -51154,6 +51502,9 @@ io.temporal.api.common.v1.Payload defaultValue) {
         if (other.versioningIntent_ != 0) {
           setVersioningIntentValue(other.getVersioningIntentValue());
         }
+        if (other.initialVersioningBehavior_ != 0) {
+          setInitialVersioningBehaviorValue(other.getInitialVersioningBehaviorValue());
+        }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
         return this;
@@ -51256,6 +51607,11 @@ io.temporal.api.common.v1.Payload defaultValue) {
                 bitField0_ |= 0x00000200;
                 break;
               } // case 80
+              case 88: {
+                initialVersioningBehavior_ = input.readEnum();
+                bitField0_ |= 0x00000400;
+                break;
+              } // case 88
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -52913,6 +53269,84 @@ io.temporal.api.common.v1.Payload defaultValue) {
       public Builder clearVersioningIntent() {
         bitField0_ = (bitField0_ & ~0x00000200);
         versioningIntent_ = 0;
+        onChanged();
+        return this;
+      }
+
+      private int initialVersioningBehavior_ = 0;
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @return The enum numeric value on the wire for initialVersioningBehavior.
+       */
+      @java.lang.Override public int getInitialVersioningBehaviorValue() {
+        return initialVersioningBehavior_;
+      }
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @param value The enum numeric value on the wire for initialVersioningBehavior to set.
+       * @return This builder for chaining.
+       */
+      public Builder setInitialVersioningBehaviorValue(int value) {
+        initialVersioningBehavior_ = value;
+        bitField0_ |= 0x00000400;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @return The initialVersioningBehavior.
+       */
+      @java.lang.Override
+      public io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior getInitialVersioningBehavior() {
+        io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior result = io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.forNumber(initialVersioningBehavior_);
+        return result == null ? io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior.UNRECOGNIZED : result;
+      }
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @param value The initialVersioningBehavior to set.
+       * @return This builder for chaining.
+       */
+      public Builder setInitialVersioningBehavior(io.temporal.api.enums.v1.ContinueAsNewVersioningBehavior value) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        bitField0_ |= 0x00000400;
+        initialVersioningBehavior_ = value.getNumber();
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+       * workflow moves to the Current version. Unspecified keeps the default inheritance.
+       * </pre>
+       *
+       * <code>.temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearInitialVersioningBehavior() {
+        bitField0_ = (bitField0_ & ~0x00000400);
+        initialVersioningBehavior_ = 0;
         onChanged();
         return this;
       }
@@ -60412,314 +60846,319 @@ io.temporal.api.common.v1.Payload defaultValue) {
       "\032\033google/protobuf/empty.proto\032$temporal/" +
       "api/common/v1/message.proto\032%temporal/ap" +
       "i/failure/v1/message.proto\032$temporal/api" +
-      "/enums/v1/workflow.proto\"\341\001\n\tTestInput\022A" +
-      "\n\016workflow_input\030\001 \001(\0132).temporal.omes.k" +
-      "itchen_sink.WorkflowInput\022C\n\017client_sequ" +
-      "ence\030\002 \001(\0132*.temporal.omes.kitchen_sink." +
-      "ClientSequence\022L\n\021with_start_action\030\003 \001(" +
-      "\01321.temporal.omes.kitchen_sink.WithStart" +
-      "ClientAction\"R\n\016ClientSequence\022@\n\013action" +
-      "_sets\030\001 \003(\0132+.temporal.omes.kitchen_sink" +
-      ".ClientActionSet\"\277\001\n\017ClientActionSet\0229\n\007" +
-      "actions\030\001 \003(\0132(.temporal.omes.kitchen_si" +
-      "nk.ClientAction\022\022\n\nconcurrent\030\002 \001(\010\022.\n\013w" +
-      "ait_at_end\030\003 \001(\0132\031.google.protobuf.Durat" +
-      "ion\022-\n%wait_for_current_run_to_finish_at" +
-      "_end\030\004 \001(\010\"\230\001\n\025WithStartClientAction\0229\n\t" +
-      "do_signal\030\001 \001(\0132$.temporal.omes.kitchen_" +
-      "sink.DoSignalH\000\0229\n\tdo_update\030\002 \001(\0132$.tem" +
-      "poral.omes.kitchen_sink.DoUpdateH\000B\t\n\007va" +
-      "riant\"\371\004\n\014ClientAction\0229\n\tdo_signal\030\001 \001(" +
-      "\0132$.temporal.omes.kitchen_sink.DoSignalH" +
-      "\000\0227\n\010do_query\030\002 \001(\0132#.temporal.omes.kitc" +
-      "hen_sink.DoQueryH\000\0229\n\tdo_update\030\003 \001(\0132$." +
-      "temporal.omes.kitchen_sink.DoUpdateH\000\022E\n" +
-      "\016nested_actions\030\004 \001(\0132+.temporal.omes.ki" +
-      "tchen_sink.ClientActionSetH\000\022=\n\013do_descr" +
-      "ibe\030\005 \001(\0132&.temporal.omes.kitchen_sink.D" +
-      "oDescribeH\000\022_\n\035do_standalone_nexus_opera" +
-      "tion\030\006 \001(\01326.temporal.omes.kitchen_sink." +
-      "DoStandaloneNexusOperationH\000\022R\n\026do_stand" +
-      "alone_activity\030\007 \001(\01320.temporal.omes.kit" +
-      "chen_sink.DoStandaloneActivityH\000\022t\n(do_s" +
-      "tandalone_activity_operator_commands\030\010 \001" +
-      "(\0132@.temporal.omes.kitchen_sink.DoStanda" +
-      "loneActivityOperatorCommandsH\000B\t\n\007varian" +
-      "t\"b\n\032DoStandaloneNexusOperation\022D\n\topera" +
-      "tion\030\001 \001(\01321.temporal.omes.kitchen_sink." +
-      "ExecuteNexusOperation\"[\n\024DoStandaloneAct" +
-      "ivity\022C\n\010activity\030\001 \001(\01321.temporal.omes." +
-      "kitchen_sink.ExecuteActivityAction\"\305\002\n$D" +
-      "oStandaloneActivityOperatorCommands\022C\n\010a" +
-      "ctivity\030\001 \001(\01321.temporal.omes.kitchen_si" +
-      "nk.ExecuteActivityAction\022b\n\014command_type" +
-      "\030\002 \001(\0162L.temporal.omes.kitchen_sink.DoSt" +
-      "andaloneActivityOperatorCommands.Command" +
-      "Type\"t\n\013CommandType\022\034\n\030COMMAND_TYPE_UNSP" +
-      "ECIFIED\020\000\022\026\n\022COMMAND_TYPE_PAUSE\020\001\022\026\n\022COM" +
-      "MAND_TYPE_RESET\020\002\022\027\n\023COMMAND_TYPE_UPDATE" +
-      "\020\003\"\361\002\n\010DoSignal\022Q\n\021do_signal_actions\030\001 \001" +
-      "(\01324.temporal.omes.kitchen_sink.DoSignal" +
-      ".DoSignalActionsH\000\022?\n\006custom\030\002 \001(\0132-.tem" +
-      "poral.omes.kitchen_sink.HandlerInvocatio" +
-      "nH\000\022\022\n\nwith_start\030\003 \001(\010\032\261\001\n\017DoSignalActi" +
-      "ons\022;\n\ndo_actions\030\001 \001(\0132%.temporal.omes." +
-      "kitchen_sink.ActionSetH\000\022C\n\022do_actions_i" +
-      "n_main\030\002 \001(\0132%.temporal.omes.kitchen_sin" +
-      "k.ActionSetH\000\022\021\n\tsignal_id\030\003 \001(\005B\t\n\007vari" +
-      "antB\t\n\007variant\"\014\n\nDoDescribe\"\251\001\n\007DoQuery" +
-      "\0228\n\014report_state\030\001 \001(\0132 .temporal.api.co" +
-      "mmon.v1.PayloadsH\000\022?\n\006custom\030\002 \001(\0132-.tem" +
-      "poral.omes.kitchen_sink.HandlerInvocatio" +
-      "nH\000\022\030\n\020failure_expected\030\n \001(\010B\t\n\007variant" +
-      "\"\332\001\n\010DoUpdate\022A\n\ndo_actions\030\001 \001(\0132+.temp" +
-      "oral.omes.kitchen_sink.DoActionsUpdateH\000" +
-      "\022?\n\006custom\030\002 \001(\0132-.temporal.omes.kitchen" +
-      "_sink.HandlerInvocationH\000\022\022\n\nwith_start\030" +
-      "\003 \001(\010\022\021\n\tupdate_id\030\004 \001(\t\022\030\n\020failure_expe" +
-      "cted\030\n \001(\010B\t\n\007variant\"\206\001\n\017DoActionsUpdat" +
-      "e\022;\n\ndo_actions\030\001 \001(\0132%.temporal.omes.ki" +
-      "tchen_sink.ActionSetH\000\022+\n\treject_me\030\002 \001(" +
-      "\0132\026.google.protobuf.EmptyH\000B\t\n\007variant\"P" +
-      "\n\021HandlerInvocation\022\014\n\004name\030\001 \001(\t\022-\n\004arg" +
-      "s\030\002 \003(\0132\037.temporal.api.common.v1.Payload" +
-      "\"|\n\rWorkflowState\022?\n\003kvs\030\001 \003(\01322.tempora" +
-      "l.omes.kitchen_sink.WorkflowState.KvsEnt" +
-      "ry\032*\n\010KvsEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001" +
-      "(\t:\0028\001\"\250\001\n\rWorkflowInput\022>\n\017initial_acti" +
-      "ons\030\001 \003(\0132%.temporal.omes.kitchen_sink.A" +
-      "ctionSet\022\035\n\025expected_signal_count\030\002 \001(\005\022" +
-      "\033\n\023expected_signal_ids\030\003 \003(\005\022\033\n\023received" +
-      "_signal_ids\030\004 \003(\005\"T\n\tActionSet\0223\n\007action" +
+      "/enums/v1/workflow.proto\032%temporal/api/s" +
+      "ession/v1/message.proto\"\341\001\n\tTestInput\022A\n" +
+      "\016workflow_input\030\001 \001(\0132).temporal.omes.ki" +
+      "tchen_sink.WorkflowInput\022C\n\017client_seque" +
+      "nce\030\002 \001(\0132*.temporal.omes.kitchen_sink.C" +
+      "lientSequence\022L\n\021with_start_action\030\003 \001(\013" +
+      "21.temporal.omes.kitchen_sink.WithStartC" +
+      "lientAction\"R\n\016ClientSequence\022@\n\013action_" +
+      "sets\030\001 \003(\0132+.temporal.omes.kitchen_sink." +
+      "ClientActionSet\"\277\001\n\017ClientActionSet\0229\n\007a" +
+      "ctions\030\001 \003(\0132(.temporal.omes.kitchen_sin" +
+      "k.ClientAction\022\022\n\nconcurrent\030\002 \001(\010\022.\n\013wa" +
+      "it_at_end\030\003 \001(\0132\031.google.protobuf.Durati" +
+      "on\022-\n%wait_for_current_run_to_finish_at_" +
+      "end\030\004 \001(\010\"\230\001\n\025WithStartClientAction\0229\n\td" +
+      "o_signal\030\001 \001(\0132$.temporal.omes.kitchen_s" +
+      "ink.DoSignalH\000\0229\n\tdo_update\030\002 \001(\0132$.temp" +
+      "oral.omes.kitchen_sink.DoUpdateH\000B\t\n\007var" +
+      "iant\"\371\004\n\014ClientAction\0229\n\tdo_signal\030\001 \001(\013" +
+      "2$.temporal.omes.kitchen_sink.DoSignalH\000" +
+      "\0227\n\010do_query\030\002 \001(\0132#.temporal.omes.kitch" +
+      "en_sink.DoQueryH\000\0229\n\tdo_update\030\003 \001(\0132$.t" +
+      "emporal.omes.kitchen_sink.DoUpdateH\000\022E\n\016" +
+      "nested_actions\030\004 \001(\0132+.temporal.omes.kit" +
+      "chen_sink.ClientActionSetH\000\022=\n\013do_descri" +
+      "be\030\005 \001(\0132&.temporal.omes.kitchen_sink.Do" +
+      "DescribeH\000\022_\n\035do_standalone_nexus_operat" +
+      "ion\030\006 \001(\01326.temporal.omes.kitchen_sink.D" +
+      "oStandaloneNexusOperationH\000\022R\n\026do_standa" +
+      "lone_activity\030\007 \001(\01320.temporal.omes.kitc" +
+      "hen_sink.DoStandaloneActivityH\000\022t\n(do_st" +
+      "andalone_activity_operator_commands\030\010 \001(" +
+      "\0132@.temporal.omes.kitchen_sink.DoStandal" +
+      "oneActivityOperatorCommandsH\000B\t\n\007variant" +
+      "\"b\n\032DoStandaloneNexusOperation\022D\n\toperat" +
+      "ion\030\001 \001(\01321.temporal.omes.kitchen_sink.E" +
+      "xecuteNexusOperation\"[\n\024DoStandaloneActi" +
+      "vity\022C\n\010activity\030\001 \001(\01321.temporal.omes.k" +
+      "itchen_sink.ExecuteActivityAction\"\305\002\n$Do" +
+      "StandaloneActivityOperatorCommands\022C\n\010ac" +
+      "tivity\030\001 \001(\01321.temporal.omes.kitchen_sin" +
+      "k.ExecuteActivityAction\022b\n\014command_type\030" +
+      "\002 \001(\0162L.temporal.omes.kitchen_sink.DoSta" +
+      "ndaloneActivityOperatorCommands.CommandT" +
+      "ype\"t\n\013CommandType\022\034\n\030COMMAND_TYPE_UNSPE" +
+      "CIFIED\020\000\022\026\n\022COMMAND_TYPE_PAUSE\020\001\022\026\n\022COMM" +
+      "AND_TYPE_RESET\020\002\022\027\n\023COMMAND_TYPE_UPDATE\020" +
+      "\003\"\361\002\n\010DoSignal\022Q\n\021do_signal_actions\030\001 \001(" +
+      "\01324.temporal.omes.kitchen_sink.DoSignal." +
+      "DoSignalActionsH\000\022?\n\006custom\030\002 \001(\0132-.temp" +
+      "oral.omes.kitchen_sink.HandlerInvocation" +
+      "H\000\022\022\n\nwith_start\030\003 \001(\010\032\261\001\n\017DoSignalActio" +
+      "ns\022;\n\ndo_actions\030\001 \001(\0132%.temporal.omes.k" +
+      "itchen_sink.ActionSetH\000\022C\n\022do_actions_in" +
+      "_main\030\002 \001(\0132%.temporal.omes.kitchen_sink" +
+      ".ActionSetH\000\022\021\n\tsignal_id\030\003 \001(\005B\t\n\007varia" +
+      "ntB\t\n\007variant\"\014\n\nDoDescribe\"\251\001\n\007DoQuery\022" +
+      "8\n\014report_state\030\001 \001(\0132 .temporal.api.com" +
+      "mon.v1.PayloadsH\000\022?\n\006custom\030\002 \001(\0132-.temp" +
+      "oral.omes.kitchen_sink.HandlerInvocation" +
+      "H\000\022\030\n\020failure_expected\030\n \001(\010B\t\n\007variant\"" +
+      "\332\001\n\010DoUpdate\022A\n\ndo_actions\030\001 \001(\0132+.tempo" +
+      "ral.omes.kitchen_sink.DoActionsUpdateH\000\022" +
+      "?\n\006custom\030\002 \001(\0132-.temporal.omes.kitchen_" +
+      "sink.HandlerInvocationH\000\022\022\n\nwith_start\030\003" +
+      " \001(\010\022\021\n\tupdate_id\030\004 \001(\t\022\030\n\020failure_expec" +
+      "ted\030\n \001(\010B\t\n\007variant\"\206\001\n\017DoActionsUpdate" +
+      "\022;\n\ndo_actions\030\001 \001(\0132%.temporal.omes.kit" +
+      "chen_sink.ActionSetH\000\022+\n\treject_me\030\002 \001(\013" +
+      "2\026.google.protobuf.EmptyH\000B\t\n\007variant\"P\n" +
+      "\021HandlerInvocation\022\014\n\004name\030\001 \001(\t\022-\n\004args" +
+      "\030\002 \003(\0132\037.temporal.api.common.v1.Payload\"" +
+      "|\n\rWorkflowState\022?\n\003kvs\030\001 \003(\01322.temporal" +
+      ".omes.kitchen_sink.WorkflowState.KvsEntr" +
+      "y\032*\n\010KvsEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001(" +
+      "\t:\0028\001\"\250\001\n\rWorkflowInput\022>\n\017initial_actio" +
+      "ns\030\001 \003(\0132%.temporal.omes.kitchen_sink.Ac" +
+      "tionSet\022\035\n\025expected_signal_count\030\002 \001(\005\022\033" +
+      "\n\023expected_signal_ids\030\003 \003(\005\022\033\n\023received_" +
+      "signal_ids\030\004 \003(\005\"\237\001\n\tActionSet\0223\n\007action" +
       "s\030\001 \003(\0132\".temporal.omes.kitchen_sink.Act" +
-      "ion\022\022\n\nconcurrent\030\002 \001(\010\"\314\t\n\006Action\0228\n\005ti" +
-      "mer\030\001 \001(\0132\'.temporal.omes.kitchen_sink.T" +
-      "imerActionH\000\022J\n\rexec_activity\030\002 \001(\01321.te" +
-      "mporal.omes.kitchen_sink.ExecuteActivity" +
-      "ActionH\000\022U\n\023exec_child_workflow\030\003 \001(\01326." +
+      "ion\022\022\n\nconcurrent\030\002 \001(\010\022I\n\020activity_sess" +
+      "ion\030\003 \001(\0132/.temporal.api.session.v1.Acti" +
+      "vitySessionOptions\"\314\t\n\006Action\0228\n\005timer\030\001" +
+      " \001(\0132\'.temporal.omes.kitchen_sink.TimerA" +
+      "ctionH\000\022J\n\rexec_activity\030\002 \001(\01321.tempora" +
+      "l.omes.kitchen_sink.ExecuteActivityActio" +
+      "nH\000\022U\n\023exec_child_workflow\030\003 \001(\01326.tempo" +
+      "ral.omes.kitchen_sink.ExecuteChildWorkfl" +
+      "owActionH\000\022N\n\024await_workflow_state\030\004 \001(\013" +
+      "2..temporal.omes.kitchen_sink.AwaitWorkf" +
+      "lowStateH\000\022C\n\013send_signal\030\005 \001(\0132,.tempor" +
+      "al.omes.kitchen_sink.SendSignalActionH\000\022" +
+      "K\n\017cancel_workflow\030\006 \001(\01320.temporal.omes" +
+      ".kitchen_sink.CancelWorkflowActionH\000\022L\n\020" +
+      "set_patch_marker\030\007 \001(\01320.temporal.omes.k" +
+      "itchen_sink.SetPatchMarkerActionH\000\022\\\n\030up" +
+      "sert_search_attributes\030\010 \001(\01328.temporal." +
+      "omes.kitchen_sink.UpsertSearchAttributes" +
+      "ActionH\000\022C\n\013upsert_memo\030\t \001(\0132,.temporal" +
+      ".omes.kitchen_sink.UpsertMemoActionH\000\022G\n" +
+      "\022set_workflow_state\030\n \001(\0132).temporal.ome" +
+      "s.kitchen_sink.WorkflowStateH\000\022G\n\rreturn" +
+      "_result\030\013 \001(\0132..temporal.omes.kitchen_si" +
+      "nk.ReturnResultActionH\000\022E\n\014return_error\030" +
+      "\014 \001(\0132-.temporal.omes.kitchen_sink.Retur" +
+      "nErrorActionH\000\022J\n\017continue_as_new\030\r \001(\0132" +
+      "/.temporal.omes.kitchen_sink.ContinueAsN" +
+      "ewActionH\000\022B\n\021nested_action_set\030\016 \001(\0132%." +
+      "temporal.omes.kitchen_sink.ActionSetH\000\022L" +
+      "\n\017nexus_operation\030\017 \001(\01321.temporal.omes." +
+      "kitchen_sink.ExecuteNexusOperationH\000\022P\n\025" +
+      "await_pending_actions\030\021 \001(\0132/.temporal.o" +
+      "mes.kitchen_sink.AwaitPendingActionsH\000B\t" +
+      "\n\007variant\"\323\002\n\017AwaitableChoice\022-\n\013wait_fi" +
+      "nish\030\001 \001(\0132\026.google.protobuf.EmptyH\000\022)\n\007" +
+      "abandon\030\002 \001(\0132\026.google.protobuf.EmptyH\000\022" +
+      "7\n\025cancel_before_started\030\003 \001(\0132\026.google." +
+      "protobuf.EmptyH\000\0226\n\024cancel_after_started" +
+      "\030\004 \001(\0132\026.google.protobuf.EmptyH\000\0228\n\026canc" +
+      "el_after_completed\030\005 \001(\0132\026.google.protob" +
+      "uf.EmptyH\000\022.\n\014wait_started\030\006 \001(\0132\026.googl" +
+      "e.protobuf.EmptyH\000B\013\n\tcondition\"j\n\013Timer" +
+      "Action\022\024\n\014milliseconds\030\001 \001(\004\022E\n\020awaitabl" +
+      "e_choice\030\002 \001(\0132+.temporal.omes.kitchen_s" +
+      "ink.AwaitableChoice\"\241\022\n\025ExecuteActivityA" +
+      "ction\022T\n\007generic\030\001 \001(\0132A.temporal.omes.k" +
+      "itchen_sink.ExecuteActivityAction.Generi" +
+      "cActivityH\000\022*\n\005delay\030\002 \001(\0132\031.google.prot" +
+      "obuf.DurationH\000\022&\n\004noop\030\003 \001(\0132\026.google.p" +
+      "rotobuf.EmptyH\000\022X\n\tresources\030\016 \001(\0132C.tem" +
+      "poral.omes.kitchen_sink.ExecuteActivityA" +
+      "ction.ResourcesActivityH\000\022T\n\007payload\030\022 \001" +
+      "(\0132A.temporal.omes.kitchen_sink.ExecuteA" +
+      "ctivityAction.PayloadActivityH\000\022R\n\006clien" +
+      "t\030\023 \001(\0132@.temporal.omes.kitchen_sink.Exe" +
+      "cuteActivityAction.ClientActivityH\000\022c\n\017r" +
+      "etryable_error\030\024 \001(\0132H.temporal.omes.kit" +
+      "chen_sink.ExecuteActivityAction.Retryabl" +
+      "eErrorActivityH\000\022T\n\007timeout\030\025 \001(\0132A.temp" +
+      "oral.omes.kitchen_sink.ExecuteActivityAc" +
+      "tion.TimeoutActivityH\000\022_\n\theartbeat\030\026 \001(" +
+      "\0132J.temporal.omes.kitchen_sink.ExecuteAc" +
+      "tivityAction.HeartbeatTimeoutActivityH\000\022" +
+      "\022\n\ntask_queue\030\004 \001(\t\022O\n\007headers\030\005 \003(\0132>.t" +
+      "emporal.omes.kitchen_sink.ExecuteActivit" +
+      "yAction.HeadersEntry\022<\n\031schedule_to_clos" +
+      "e_timeout\030\006 \001(\0132\031.google.protobuf.Durati" +
+      "on\022<\n\031schedule_to_start_timeout\030\007 \001(\0132\031." +
+      "google.protobuf.Duration\0229\n\026start_to_clo" +
+      "se_timeout\030\010 \001(\0132\031.google.protobuf.Durat" +
+      "ion\0224\n\021heartbeat_timeout\030\t \001(\0132\031.google." +
+      "protobuf.Duration\0229\n\014retry_policy\030\n \001(\0132" +
+      "#.temporal.api.common.v1.RetryPolicy\022*\n\010" +
+      "is_local\030\013 \001(\0132\026.google.protobuf.EmptyH\001" +
+      "\022C\n\006remote\030\014 \001(\01321.temporal.omes.kitchen" +
+      "_sink.RemoteActivityOptionsH\001\022E\n\020awaitab" +
+      "le_choice\030\r \001(\0132+.temporal.omes.kitchen_" +
+      "sink.AwaitableChoice\0222\n\010priority\030\017 \001(\0132 " +
+      ".temporal.api.common.v1.Priority\022\024\n\014fair" +
+      "ness_key\030\020 \001(\t\022\027\n\017fairness_weight\030\021 \001(\002\032" +
+      "S\n\017GenericActivity\022\014\n\004type\030\001 \001(\t\0222\n\targu" +
+      "ments\030\002 \003(\0132\037.temporal.api.common.v1.Pay" +
+      "load\032\232\001\n\021ResourcesActivity\022*\n\007run_for\030\001 " +
+      "\001(\0132\031.google.protobuf.Duration\022\031\n\021bytes_" +
+      "to_allocate\030\002 \001(\004\022$\n\034cpu_yield_every_n_i" +
+      "terations\030\003 \001(\r\022\030\n\020cpu_yield_for_ms\030\004 \001(" +
+      "\r\032D\n\017PayloadActivity\022\030\n\020bytes_to_receive" +
+      "\030\001 \001(\005\022\027\n\017bytes_to_return\030\002 \001(\005\032U\n\016Clien" +
+      "tActivity\022C\n\017client_sequence\030\001 \001(\0132*.tem" +
+      "poral.omes.kitchen_sink.ClientSequence\032/" +
+      "\n\026RetryableErrorActivity\022\025\n\rfail_attempt" +
+      "s\030\001 \001(\005\032\222\001\n\017TimeoutActivity\022\025\n\rfail_atte" +
+      "mpts\030\001 \001(\005\0223\n\020success_duration\030\002 \001(\0132\031.g" +
+      "oogle.protobuf.Duration\0223\n\020failure_durat" +
+      "ion\030\003 \001(\0132\031.google.protobuf.Duration\032\322\001\n" +
+      "\030HeartbeatTimeoutActivity\022\025\n\rfail_attemp" +
+      "ts\030\001 \001(\005\0223\n\020success_duration\030\002 \001(\0132\031.goo" +
+      "gle.protobuf.Duration\0223\n\020failure_duratio" +
+      "n\030\003 \001(\0132\031.google.protobuf.Duration\0225\n\022he" +
+      "artbeat_interval\030\004 \001(\0132\031.google.protobuf" +
+      ".Duration\032O\n\014HeadersEntry\022\013\n\003key\030\001 \001(\t\022." +
+      "\n\005value\030\002 \001(\0132\037.temporal.api.common.v1.P" +
+      "ayload:\0028\001B\017\n\ractivity_typeB\n\n\010locality\"" +
+      "\255\n\n\032ExecuteChildWorkflowAction\022\021\n\tnamesp" +
+      "ace\030\002 \001(\t\022\023\n\013workflow_id\030\003 \001(\t\022\025\n\rworkfl" +
+      "ow_type\030\004 \001(\t\022\022\n\ntask_queue\030\005 \001(\t\022.\n\005inp" +
+      "ut\030\006 \003(\0132\037.temporal.api.common.v1.Payloa" +
+      "d\022=\n\032workflow_execution_timeout\030\007 \001(\0132\031." +
+      "google.protobuf.Duration\0227\n\024workflow_run" +
+      "_timeout\030\010 \001(\0132\031.google.protobuf.Duratio" +
+      "n\0228\n\025workflow_task_timeout\030\t \001(\0132\031.googl" +
+      "e.protobuf.Duration\022J\n\023parent_close_poli" +
+      "cy\030\n \001(\0162-.temporal.omes.kitchen_sink.Pa" +
+      "rentClosePolicy\022N\n\030workflow_id_reuse_pol" +
+      "icy\030\014 \001(\0162,.temporal.api.enums.v1.Workfl" +
+      "owIdReusePolicy\0229\n\014retry_policy\030\r \001(\0132#." +
+      "temporal.api.common.v1.RetryPolicy\022\025\n\rcr" +
+      "on_schedule\030\016 \001(\t\022T\n\007headers\030\017 \003(\0132C.tem" +
+      "poral.omes.kitchen_sink.ExecuteChildWork" +
+      "flowAction.HeadersEntry\022N\n\004memo\030\020 \003(\0132@." +
       "temporal.omes.kitchen_sink.ExecuteChildW" +
-      "orkflowActionH\000\022N\n\024await_workflow_state\030" +
-      "\004 \001(\0132..temporal.omes.kitchen_sink.Await" +
-      "WorkflowStateH\000\022C\n\013send_signal\030\005 \001(\0132,.t" +
-      "emporal.omes.kitchen_sink.SendSignalActi" +
-      "onH\000\022K\n\017cancel_workflow\030\006 \001(\01320.temporal" +
-      ".omes.kitchen_sink.CancelWorkflowActionH" +
-      "\000\022L\n\020set_patch_marker\030\007 \001(\01320.temporal.o" +
-      "mes.kitchen_sink.SetPatchMarkerActionH\000\022" +
-      "\\\n\030upsert_search_attributes\030\010 \001(\01328.temp" +
-      "oral.omes.kitchen_sink.UpsertSearchAttri" +
-      "butesActionH\000\022C\n\013upsert_memo\030\t \001(\0132,.tem" +
-      "poral.omes.kitchen_sink.UpsertMemoAction" +
-      "H\000\022G\n\022set_workflow_state\030\n \001(\0132).tempora" +
-      "l.omes.kitchen_sink.WorkflowStateH\000\022G\n\rr" +
-      "eturn_result\030\013 \001(\0132..temporal.omes.kitch" +
-      "en_sink.ReturnResultActionH\000\022E\n\014return_e" +
-      "rror\030\014 \001(\0132-.temporal.omes.kitchen_sink." +
-      "ReturnErrorActionH\000\022J\n\017continue_as_new\030\r" +
-      " \001(\0132/.temporal.omes.kitchen_sink.Contin" +
-      "ueAsNewActionH\000\022B\n\021nested_action_set\030\016 \001" +
-      "(\0132%.temporal.omes.kitchen_sink.ActionSe" +
-      "tH\000\022L\n\017nexus_operation\030\017 \001(\01321.temporal." +
-      "omes.kitchen_sink.ExecuteNexusOperationH" +
-      "\000\022P\n\025await_pending_actions\030\021 \001(\0132/.tempo" +
-      "ral.omes.kitchen_sink.AwaitPendingAction" +
-      "sH\000B\t\n\007variant\"\323\002\n\017AwaitableChoice\022-\n\013wa" +
-      "it_finish\030\001 \001(\0132\026.google.protobuf.EmptyH" +
-      "\000\022)\n\007abandon\030\002 \001(\0132\026.google.protobuf.Emp" +
-      "tyH\000\0227\n\025cancel_before_started\030\003 \001(\0132\026.go" +
-      "ogle.protobuf.EmptyH\000\0226\n\024cancel_after_st" +
-      "arted\030\004 \001(\0132\026.google.protobuf.EmptyH\000\0228\n" +
-      "\026cancel_after_completed\030\005 \001(\0132\026.google.p" +
-      "rotobuf.EmptyH\000\022.\n\014wait_started\030\006 \001(\0132\026." +
-      "google.protobuf.EmptyH\000B\013\n\tcondition\"j\n\013" +
-      "TimerAction\022\024\n\014milliseconds\030\001 \001(\004\022E\n\020awa" +
-      "itable_choice\030\002 \001(\0132+.temporal.omes.kitc" +
-      "hen_sink.AwaitableChoice\"\241\022\n\025ExecuteActi" +
-      "vityAction\022T\n\007generic\030\001 \001(\0132A.temporal.o" +
-      "mes.kitchen_sink.ExecuteActivityAction.G" +
-      "enericActivityH\000\022*\n\005delay\030\002 \001(\0132\031.google" +
-      ".protobuf.DurationH\000\022&\n\004noop\030\003 \001(\0132\026.goo" +
-      "gle.protobuf.EmptyH\000\022X\n\tresources\030\016 \001(\0132" +
-      "C.temporal.omes.kitchen_sink.ExecuteActi" +
-      "vityAction.ResourcesActivityH\000\022T\n\007payloa" +
-      "d\030\022 \001(\0132A.temporal.omes.kitchen_sink.Exe" +
-      "cuteActivityAction.PayloadActivityH\000\022R\n\006" +
-      "client\030\023 \001(\0132@.temporal.omes.kitchen_sin" +
-      "k.ExecuteActivityAction.ClientActivityH\000" +
-      "\022c\n\017retryable_error\030\024 \001(\0132H.temporal.ome" +
-      "s.kitchen_sink.ExecuteActivityAction.Ret" +
-      "ryableErrorActivityH\000\022T\n\007timeout\030\025 \001(\0132A" +
-      ".temporal.omes.kitchen_sink.ExecuteActiv" +
-      "ityAction.TimeoutActivityH\000\022_\n\theartbeat" +
-      "\030\026 \001(\0132J.temporal.omes.kitchen_sink.Exec" +
-      "uteActivityAction.HeartbeatTimeoutActivi" +
-      "tyH\000\022\022\n\ntask_queue\030\004 \001(\t\022O\n\007headers\030\005 \003(" +
-      "\0132>.temporal.omes.kitchen_sink.ExecuteAc" +
-      "tivityAction.HeadersEntry\022<\n\031schedule_to" +
-      "_close_timeout\030\006 \001(\0132\031.google.protobuf.D" +
-      "uration\022<\n\031schedule_to_start_timeout\030\007 \001" +
-      "(\0132\031.google.protobuf.Duration\0229\n\026start_t" +
-      "o_close_timeout\030\010 \001(\0132\031.google.protobuf." +
-      "Duration\0224\n\021heartbeat_timeout\030\t \001(\0132\031.go" +
-      "ogle.protobuf.Duration\0229\n\014retry_policy\030\n" +
-      " \001(\0132#.temporal.api.common.v1.RetryPolic" +
-      "y\022*\n\010is_local\030\013 \001(\0132\026.google.protobuf.Em" +
-      "ptyH\001\022C\n\006remote\030\014 \001(\01321.temporal.omes.ki" +
-      "tchen_sink.RemoteActivityOptionsH\001\022E\n\020aw" +
-      "aitable_choice\030\r \001(\0132+.temporal.omes.kit" +
-      "chen_sink.AwaitableChoice\0222\n\010priority\030\017 " +
-      "\001(\0132 .temporal.api.common.v1.Priority\022\024\n" +
-      "\014fairness_key\030\020 \001(\t\022\027\n\017fairness_weight\030\021" +
-      " \001(\002\032S\n\017GenericActivity\022\014\n\004type\030\001 \001(\t\0222\n" +
-      "\targuments\030\002 \003(\0132\037.temporal.api.common.v" +
-      "1.Payload\032\232\001\n\021ResourcesActivity\022*\n\007run_f" +
-      "or\030\001 \001(\0132\031.google.protobuf.Duration\022\031\n\021b" +
-      "ytes_to_allocate\030\002 \001(\004\022$\n\034cpu_yield_ever" +
-      "y_n_iterations\030\003 \001(\r\022\030\n\020cpu_yield_for_ms" +
-      "\030\004 \001(\r\032D\n\017PayloadActivity\022\030\n\020bytes_to_re" +
-      "ceive\030\001 \001(\005\022\027\n\017bytes_to_return\030\002 \001(\005\032U\n\016" +
-      "ClientActivity\022C\n\017client_sequence\030\001 \001(\0132" +
-      "*.temporal.omes.kitchen_sink.ClientSeque" +
-      "nce\032/\n\026RetryableErrorActivity\022\025\n\rfail_at" +
-      "tempts\030\001 \001(\005\032\222\001\n\017TimeoutActivity\022\025\n\rfail" +
-      "_attempts\030\001 \001(\005\0223\n\020success_duration\030\002 \001(" +
-      "\0132\031.google.protobuf.Duration\0223\n\020failure_" +
-      "duration\030\003 \001(\0132\031.google.protobuf.Duratio" +
-      "n\032\322\001\n\030HeartbeatTimeoutActivity\022\025\n\rfail_a" +
-      "ttempts\030\001 \001(\005\0223\n\020success_duration\030\002 \001(\0132" +
-      "\031.google.protobuf.Duration\0223\n\020failure_du" +
-      "ration\030\003 \001(\0132\031.google.protobuf.Duration\022" +
-      "5\n\022heartbeat_interval\030\004 \001(\0132\031.google.pro" +
-      "tobuf.Duration\032O\n\014HeadersEntry\022\013\n\003key\030\001 " +
-      "\001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api.common" +
-      ".v1.Payload:\0028\001B\017\n\ractivity_typeB\n\n\010loca" +
-      "lity\"\255\n\n\032ExecuteChildWorkflowAction\022\021\n\tn" +
-      "amespace\030\002 \001(\t\022\023\n\013workflow_id\030\003 \001(\t\022\025\n\rw" +
-      "orkflow_type\030\004 \001(\t\022\022\n\ntask_queue\030\005 \001(\t\022." +
-      "\n\005input\030\006 \003(\0132\037.temporal.api.common.v1.P" +
-      "ayload\022=\n\032workflow_execution_timeout\030\007 \001" +
-      "(\0132\031.google.protobuf.Duration\0227\n\024workflo" +
-      "w_run_timeout\030\010 \001(\0132\031.google.protobuf.Du" +
-      "ration\0228\n\025workflow_task_timeout\030\t \001(\0132\031." +
-      "google.protobuf.Duration\022J\n\023parent_close" +
-      "_policy\030\n \001(\0162-.temporal.omes.kitchen_si" +
-      "nk.ParentClosePolicy\022N\n\030workflow_id_reus" +
-      "e_policy\030\014 \001(\0162,.temporal.api.enums.v1.W" +
-      "orkflowIdReusePolicy\0229\n\014retry_policy\030\r \001" +
-      "(\0132#.temporal.api.common.v1.RetryPolicy\022" +
-      "\025\n\rcron_schedule\030\016 \001(\t\022T\n\007headers\030\017 \003(\0132" +
-      "C.temporal.omes.kitchen_sink.ExecuteChil" +
-      "dWorkflowAction.HeadersEntry\022N\n\004memo\030\020 \003" +
-      "(\0132@.temporal.omes.kitchen_sink.ExecuteC" +
-      "hildWorkflowAction.MemoEntry\022g\n\021search_a" +
-      "ttributes\030\021 \003(\0132L.temporal.omes.kitchen_" +
-      "sink.ExecuteChildWorkflowAction.SearchAt" +
-      "tributesEntry\022T\n\021cancellation_type\030\022 \001(\016" +
-      "29.temporal.omes.kitchen_sink.ChildWorkf" +
-      "lowCancellationType\022G\n\021versioning_intent" +
-      "\030\023 \001(\0162,.temporal.omes.kitchen_sink.Vers" +
-      "ioningIntent\022E\n\020awaitable_choice\030\024 \001(\0132+" +
-      ".temporal.omes.kitchen_sink.AwaitableCho" +
-      "ice\032O\n\014HeadersEntry\022\013\n\003key\030\001 \001(\t\022.\n\005valu" +
-      "e\030\002 \001(\0132\037.temporal.api.common.v1.Payload" +
-      ":\0028\001\032L\n\tMemoEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030" +
-      "\002 \001(\0132\037.temporal.api.common.v1.Payload:\002" +
-      "8\001\032X\n\025SearchAttributesEntry\022\013\n\003key\030\001 \001(\t" +
-      "\022.\n\005value\030\002 \001(\0132\037.temporal.api.common.v1" +
-      ".Payload:\0028\001\"0\n\022AwaitWorkflowState\022\013\n\003ke" +
-      "y\030\001 \001(\t\022\r\n\005value\030\002 \001(\t\"\336\002\n\020SendSignalAct" +
-      "ion\022\023\n\013workflow_id\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t" +
-      "\022\023\n\013signal_name\030\003 \001(\t\022,\n\003arg\030\004 \001(\0132\037.tem" +
-      "poral.api.common.v1.Payload\022J\n\007headers\030\005" +
-      " \003(\01329.temporal.omes.kitchen_sink.SendSi" +
-      "gnalAction.HeadersEntry\022E\n\020awaitable_cho" +
-      "ice\030\006 \001(\0132+.temporal.omes.kitchen_sink.A" +
-      "waitableChoice\032O\n\014HeadersEntry\022\013\n\003key\030\001 " +
-      "\001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api.common" +
-      ".v1.Payload:\0028\001\";\n\024CancelWorkflowAction\022" +
-      "\023\n\013workflow_id\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t\"v\n\024" +
-      "SetPatchMarkerAction\022\020\n\010patch_id\030\001 \001(\t\022\022" +
-      "\n\ndeprecated\030\002 \001(\010\0228\n\014inner_action\030\003 \001(\013" +
-      "2\".temporal.omes.kitchen_sink.Action\"\343\001\n" +
-      "\034UpsertSearchAttributesAction\022i\n\021search_" +
-      "attributes\030\001 \003(\0132N.temporal.omes.kitchen" +
-      "_sink.UpsertSearchAttributesAction.Searc" +
-      "hAttributesEntry\032X\n\025SearchAttributesEntr" +
-      "y\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal" +
-      ".api.common.v1.Payload:\0028\001\"G\n\020UpsertMemo" +
-      "Action\0223\n\rupserted_memo\030\001 \001(\0132\034.temporal" +
-      ".api.common.v1.Memo\"J\n\022ReturnResultActio" +
-      "n\0224\n\013return_this\030\001 \001(\0132\037.temporal.api.co" +
-      "mmon.v1.Payload\"F\n\021ReturnErrorAction\0221\n\007" +
-      "failure\030\001 \001(\0132 .temporal.api.failure.v1." +
-      "Failure\"\336\006\n\023ContinueAsNewAction\022\025\n\rworkf" +
-      "low_type\030\001 \001(\t\022\022\n\ntask_queue\030\002 \001(\t\0222\n\tar" +
-      "guments\030\003 \003(\0132\037.temporal.api.common.v1.P" +
-      "ayload\0227\n\024workflow_run_timeout\030\004 \001(\0132\031.g" +
-      "oogle.protobuf.Duration\0228\n\025workflow_task" +
-      "_timeout\030\005 \001(\0132\031.google.protobuf.Duratio" +
-      "n\022G\n\004memo\030\006 \003(\01329.temporal.omes.kitchen_" +
-      "sink.ContinueAsNewAction.MemoEntry\022M\n\007he" +
-      "aders\030\007 \003(\0132<.temporal.omes.kitchen_sink" +
-      ".ContinueAsNewAction.HeadersEntry\022`\n\021sea" +
-      "rch_attributes\030\010 \003(\0132E.temporal.omes.kit" +
-      "chen_sink.ContinueAsNewAction.SearchAttr" +
-      "ibutesEntry\0229\n\014retry_policy\030\t \001(\0132#.temp" +
-      "oral.api.common.v1.RetryPolicy\022G\n\021versio" +
-      "ning_intent\030\n \001(\0162,.temporal.omes.kitche" +
-      "n_sink.VersioningIntent\032L\n\tMemoEntry\022\013\n\003" +
+      "orkflowAction.MemoEntry\022g\n\021search_attrib" +
+      "utes\030\021 \003(\0132L.temporal.omes.kitchen_sink." +
+      "ExecuteChildWorkflowAction.SearchAttribu" +
+      "tesEntry\022T\n\021cancellation_type\030\022 \001(\01629.te" +
+      "mporal.omes.kitchen_sink.ChildWorkflowCa" +
+      "ncellationType\022G\n\021versioning_intent\030\023 \001(" +
+      "\0162,.temporal.omes.kitchen_sink.Versionin" +
+      "gIntent\022E\n\020awaitable_choice\030\024 \001(\0132+.temp" +
+      "oral.omes.kitchen_sink.AwaitableChoice\032O" +
+      "\n\014HeadersEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001" +
+      "(\0132\037.temporal.api.common.v1.Payload:\0028\001\032" +
+      "L\n\tMemoEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\013" +
+      "2\037.temporal.api.common.v1.Payload:\0028\001\032X\n" +
+      "\025SearchAttributesEntry\022\013\n\003key\030\001 \001(\t\022.\n\005v" +
+      "alue\030\002 \001(\0132\037.temporal.api.common.v1.Payl" +
+      "oad:\0028\001\"0\n\022AwaitWorkflowState\022\013\n\003key\030\001 \001" +
+      "(\t\022\r\n\005value\030\002 \001(\t\"\336\002\n\020SendSignalAction\022\023" +
+      "\n\013workflow_id\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t\022\023\n\013s" +
+      "ignal_name\030\003 \001(\t\022,\n\003arg\030\004 \001(\0132\037.temporal" +
+      ".api.common.v1.Payload\022J\n\007headers\030\005 \003(\0132" +
+      "9.temporal.omes.kitchen_sink.SendSignalA" +
+      "ction.HeadersEntry\022E\n\020awaitable_choice\030\006" +
+      " \001(\0132+.temporal.omes.kitchen_sink.Awaita" +
+      "bleChoice\032O\n\014HeadersEntry\022\013\n\003key\030\001 \001(\t\022." +
+      "\n\005value\030\002 \001(\0132\037.temporal.api.common.v1.P" +
+      "ayload:\0028\001\";\n\024CancelWorkflowAction\022\023\n\013wo" +
+      "rkflow_id\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t\"v\n\024SetPa" +
+      "tchMarkerAction\022\020\n\010patch_id\030\001 \001(\t\022\022\n\ndep" +
+      "recated\030\002 \001(\010\0228\n\014inner_action\030\003 \001(\0132\".te" +
+      "mporal.omes.kitchen_sink.Action\"\343\001\n\034Upse" +
+      "rtSearchAttributesAction\022i\n\021search_attri" +
+      "butes\030\001 \003(\0132N.temporal.omes.kitchen_sink" +
+      ".UpsertSearchAttributesAction.SearchAttr" +
+      "ibutesEntry\032X\n\025SearchAttributesEntry\022\013\n\003" +
       "key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api." +
-      "common.v1.Payload:\0028\001\032O\n\014HeadersEntry\022\013\n" +
-      "\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api" +
-      ".common.v1.Payload:\0028\001\032X\n\025SearchAttribut" +
-      "esEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.te" +
-      "mporal.api.common.v1.Payload:\0028\001\"\321\001\n\025Rem" +
-      "oteActivityOptions\022O\n\021cancellation_type\030" +
-      "\001 \001(\01624.temporal.omes.kitchen_sink.Activ" +
-      "ityCancellationType\022\036\n\026do_not_eagerly_ex" +
-      "ecute\030\002 \001(\010\022G\n\021versioning_intent\030\003 \001(\0162," +
-      ".temporal.omes.kitchen_sink.VersioningIn" +
-      "tent\"\377\001\n\025ExecuteNexusOperation\022\020\n\010endpoi" +
-      "nt\030\001 \001(\t\022\021\n\toperation\030\002 \001(\t\022@\n\005input\030\003 \001" +
-      "(\01321.temporal.omes.kitchen_sink.NexusOpe" +
-      "rationRequest\022E\n\020awaitable_choice\030\005 \001(\0132" +
-      "+.temporal.omes.kitchen_sink.AwaitableCh" +
-      "oice\0228\n\017expected_output\030\006 \001(\0132\037.temporal" +
-      ".api.common.v1.Payload\"\312\001\n\025NexusOperatio" +
-      "nRequest\022\016\n\004echo\030\001 \001(\tH\000\022J\n\017workflow_act" +
-      "ion\030\002 \001(\0132/.temporal.omes.kitchen_sink.N" +
-      "exusWorkflowActionH\000\022K\n\016start_activity\030\003" +
-      " \001(\01321.temporal.omes.kitchen_sink.Execut" +
-      "eActivityActionH\000B\010\n\006action\"\341\002\n\023NexusWor" +
-      "kflowAction\022\023\n\013workflow_id\030\001 \001(\t\022\016\n\006run_" +
-      "id\030\002 \001(\t\022L\n\rstart_options\030\003 \001(\01325.tempor" +
-      "al.omes.kitchen_sink.NexusWorkflowStartO" +
-      "ptions\022\'\n\005start\030\004 \001(\0132\026.google.protobuf." +
-      "EmptyH\000\0226\n\006signal\030\005 \001(\0132$.temporal.omes." +
-      "kitchen_sink.DoSignalH\000\0226\n\006update\030\006 \001(\0132" +
-      "$.temporal.omes.kitchen_sink.DoUpdateH\000\022" +
-      "4\n\005query\030\007 \001(\0132#.temporal.omes.kitchen_s" +
-      "ink.DoQueryH\000B\010\n\006action\"\310\001\n\031NexusWorkflo" +
-      "wStartOptions\022\022\n\ntask_queue\030\001 \001(\t\022T\n\033wor" +
-      "kflow_id_conflict_policy\030\002 \001(\0162/.tempora" +
-      "l.api.enums.v1.WorkflowIdConflictPolicy\022" +
-      "A\n\016workflow_input\030\003 \001(\0132).temporal.omes." +
-      "kitchen_sink.WorkflowInput\"\025\n\023AwaitPendi" +
-      "ngActions*\244\001\n\021ParentClosePolicy\022#\n\037PAREN" +
-      "T_CLOSE_POLICY_UNSPECIFIED\020\000\022!\n\035PARENT_C" +
-      "LOSE_POLICY_TERMINATE\020\001\022\037\n\033PARENT_CLOSE_" +
-      "POLICY_ABANDON\020\002\022&\n\"PARENT_CLOSE_POLICY_" +
-      "REQUEST_CANCEL\020\003*@\n\020VersioningIntent\022\017\n\013" +
-      "UNSPECIFIED\020\000\022\016\n\nCOMPATIBLE\020\001\022\013\n\007DEFAULT" +
-      "\020\002*\242\001\n\035ChildWorkflowCancellationType\022\024\n\020" +
-      "CHILD_WF_ABANDON\020\000\022\027\n\023CHILD_WF_TRY_CANCE" +
-      "L\020\001\022(\n$CHILD_WF_WAIT_CANCELLATION_COMPLE" +
-      "TED\020\002\022(\n$CHILD_WF_WAIT_CANCELLATION_REQU" +
-      "ESTED\020\003*X\n\030ActivityCancellationType\022\016\n\nT" +
-      "RY_CANCEL\020\000\022\037\n\033WAIT_CANCELLATION_COMPLET" +
-      "ED\020\001\022\013\n\007ABANDON\020\002BB\n\020io.temporal.omesZ.g" +
-      "ithub.com/temporalio/omes/loadgen/kitche" +
-      "nsinkb\006proto3"
+      "common.v1.Payload:\0028\001\"G\n\020UpsertMemoActio" +
+      "n\0223\n\rupserted_memo\030\001 \001(\0132\034.temporal.api." +
+      "common.v1.Memo\"J\n\022ReturnResultAction\0224\n\013" +
+      "return_this\030\001 \001(\0132\037.temporal.api.common." +
+      "v1.Payload\"F\n\021ReturnErrorAction\0221\n\007failu" +
+      "re\030\001 \001(\0132 .temporal.api.failure.v1.Failu" +
+      "re\"\273\007\n\023ContinueAsNewAction\022\025\n\rworkflow_t" +
+      "ype\030\001 \001(\t\022\022\n\ntask_queue\030\002 \001(\t\0222\n\targumen" +
+      "ts\030\003 \003(\0132\037.temporal.api.common.v1.Payloa" +
+      "d\0227\n\024workflow_run_timeout\030\004 \001(\0132\031.google" +
+      ".protobuf.Duration\0228\n\025workflow_task_time" +
+      "out\030\005 \001(\0132\031.google.protobuf.Duration\022G\n\004" +
+      "memo\030\006 \003(\01329.temporal.omes.kitchen_sink." +
+      "ContinueAsNewAction.MemoEntry\022M\n\007headers" +
+      "\030\007 \003(\0132<.temporal.omes.kitchen_sink.Cont" +
+      "inueAsNewAction.HeadersEntry\022`\n\021search_a" +
+      "ttributes\030\010 \003(\0132E.temporal.omes.kitchen_" +
+      "sink.ContinueAsNewAction.SearchAttribute" +
+      "sEntry\0229\n\014retry_policy\030\t \001(\0132#.temporal." +
+      "api.common.v1.RetryPolicy\022G\n\021versioning_" +
+      "intent\030\n \001(\0162,.temporal.omes.kitchen_sin" +
+      "k.VersioningIntent\022[\n\033initial_versioning" +
+      "_behavior\030\013 \001(\01626.temporal.api.enums.v1." +
+      "ContinueAsNewVersioningBehavior\032L\n\tMemoE" +
+      "ntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.tempo" +
+      "ral.api.common.v1.Payload:\0028\001\032O\n\014Headers" +
+      "Entry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temp" +
+      "oral.api.common.v1.Payload:\0028\001\032X\n\025Search" +
+      "AttributesEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 " +
+      "\001(\0132\037.temporal.api.common.v1.Payload:\0028\001" +
+      "\"\321\001\n\025RemoteActivityOptions\022O\n\021cancellati" +
+      "on_type\030\001 \001(\01624.temporal.omes.kitchen_si" +
+      "nk.ActivityCancellationType\022\036\n\026do_not_ea" +
+      "gerly_execute\030\002 \001(\010\022G\n\021versioning_intent" +
+      "\030\003 \001(\0162,.temporal.omes.kitchen_sink.Vers" +
+      "ioningIntent\"\377\001\n\025ExecuteNexusOperation\022\020" +
+      "\n\010endpoint\030\001 \001(\t\022\021\n\toperation\030\002 \001(\t\022@\n\005i" +
+      "nput\030\003 \001(\01321.temporal.omes.kitchen_sink." +
+      "NexusOperationRequest\022E\n\020awaitable_choic" +
+      "e\030\005 \001(\0132+.temporal.omes.kitchen_sink.Awa" +
+      "itableChoice\0228\n\017expected_output\030\006 \001(\0132\037." +
+      "temporal.api.common.v1.Payload\"\312\001\n\025Nexus" +
+      "OperationRequest\022\016\n\004echo\030\001 \001(\tH\000\022J\n\017work" +
+      "flow_action\030\002 \001(\0132/.temporal.omes.kitche" +
+      "n_sink.NexusWorkflowActionH\000\022K\n\016start_ac" +
+      "tivity\030\003 \001(\01321.temporal.omes.kitchen_sin" +
+      "k.ExecuteActivityActionH\000B\010\n\006action\"\341\002\n\023" +
+      "NexusWorkflowAction\022\023\n\013workflow_id\030\001 \001(\t" +
+      "\022\016\n\006run_id\030\002 \001(\t\022L\n\rstart_options\030\003 \001(\0132" +
+      "5.temporal.omes.kitchen_sink.NexusWorkfl" +
+      "owStartOptions\022\'\n\005start\030\004 \001(\0132\026.google.p" +
+      "rotobuf.EmptyH\000\0226\n\006signal\030\005 \001(\0132$.tempor" +
+      "al.omes.kitchen_sink.DoSignalH\000\0226\n\006updat" +
+      "e\030\006 \001(\0132$.temporal.omes.kitchen_sink.DoU" +
+      "pdateH\000\0224\n\005query\030\007 \001(\0132#.temporal.omes.k" +
+      "itchen_sink.DoQueryH\000B\010\n\006action\"\310\001\n\031Nexu" +
+      "sWorkflowStartOptions\022\022\n\ntask_queue\030\001 \001(" +
+      "\t\022T\n\033workflow_id_conflict_policy\030\002 \001(\0162/" +
+      ".temporal.api.enums.v1.WorkflowIdConflic" +
+      "tPolicy\022A\n\016workflow_input\030\003 \001(\0132).tempor" +
+      "al.omes.kitchen_sink.WorkflowInput\"\025\n\023Aw" +
+      "aitPendingActions*\244\001\n\021ParentClosePolicy\022" +
+      "#\n\037PARENT_CLOSE_POLICY_UNSPECIFIED\020\000\022!\n\035" +
+      "PARENT_CLOSE_POLICY_TERMINATE\020\001\022\037\n\033PAREN" +
+      "T_CLOSE_POLICY_ABANDON\020\002\022&\n\"PARENT_CLOSE" +
+      "_POLICY_REQUEST_CANCEL\020\003*@\n\020VersioningIn" +
+      "tent\022\017\n\013UNSPECIFIED\020\000\022\016\n\nCOMPATIBLE\020\001\022\013\n" +
+      "\007DEFAULT\020\002*\242\001\n\035ChildWorkflowCancellation" +
+      "Type\022\024\n\020CHILD_WF_ABANDON\020\000\022\027\n\023CHILD_WF_T" +
+      "RY_CANCEL\020\001\022(\n$CHILD_WF_WAIT_CANCELLATIO" +
+      "N_COMPLETED\020\002\022(\n$CHILD_WF_WAIT_CANCELLAT" +
+      "ION_REQUESTED\020\003*X\n\030ActivityCancellationT" +
+      "ype\022\016\n\nTRY_CANCEL\020\000\022\037\n\033WAIT_CANCELLATION" +
+      "_COMPLETED\020\001\022\013\n\007ABANDON\020\002BB\n\020io.temporal" +
+      ".omesZ.github.com/temporalio/omes/loadge" +
+      "n/kitchensinkb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -60729,6 +61168,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
           io.temporal.api.common.v1.MessageProto.getDescriptor(),
           io.temporal.api.failure.v1.MessageProto.getDescriptor(),
           io.temporal.api.enums.v1.WorkflowProto.getDescriptor(),
+          io.temporal.api.session.v1.MessageProto.getDescriptor(),
         });
     internal_static_temporal_omes_kitchen_sink_TestInput_descriptor =
       getDescriptor().getMessageTypes().get(0);
@@ -60843,7 +61283,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
     internal_static_temporal_omes_kitchen_sink_ActionSet_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ActionSet_descriptor,
-        new java.lang.String[] { "Actions", "Concurrent", });
+        new java.lang.String[] { "Actions", "Concurrent", "ActivitySession", });
     internal_static_temporal_omes_kitchen_sink_Action_descriptor =
       getDescriptor().getMessageTypes().get(17);
     internal_static_temporal_omes_kitchen_sink_Action_fieldAccessorTable = new
@@ -61005,7 +61445,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
     internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_descriptor,
-        new java.lang.String[] { "WorkflowType", "TaskQueue", "Arguments", "WorkflowRunTimeout", "WorkflowTaskTimeout", "Memo", "Headers", "SearchAttributes", "RetryPolicy", "VersioningIntent", });
+        new java.lang.String[] { "WorkflowType", "TaskQueue", "Arguments", "WorkflowRunTimeout", "WorkflowTaskTimeout", "Memo", "Headers", "SearchAttributes", "RetryPolicy", "VersioningIntent", "InitialVersioningBehavior", });
     internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_MemoEntry_descriptor =
       internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_descriptor.getNestedTypes().get(0);
     internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_MemoEntry_fieldAccessorTable = new
@@ -61065,6 +61505,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
     io.temporal.api.common.v1.MessageProto.getDescriptor();
     io.temporal.api.failure.v1.MessageProto.getDescriptor();
     io.temporal.api.enums.v1.WorkflowProto.getDescriptor();
+    io.temporal.api.session.v1.MessageProto.getDescriptor();
   }
 
   // @@protoc_insertion_point(outer_class_scope)

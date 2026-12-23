@@ -9,6 +9,7 @@ import "google/protobuf/empty.proto";
 import "temporal/api/common/v1/message.proto";
 import "temporal/api/failure/v1/message.proto";
 import "temporal/api/enums/v1/workflow.proto";
+import "temporal/api/session/v1/message.proto";
 
 // The input to the test overall. A copy of this constitutes everything that is needed to reproduce
 // the test.
@@ -187,6 +188,9 @@ message WorkflowInput {
 message ActionSet {
   repeated Action actions = 1;
   bool concurrent = 2;
+  // If set, activities started by this set (including nested sets) on the workflow's task queue use
+  // these session options. Only the Python worker implements it.
+  temporal.api.session.v1.ActivitySessionOptions activity_session = 3;
 }
 
 message Action {
@@ -463,6 +467,9 @@ message ContinueAsNewAction {
   temporal.api.common.v1.RetryPolicy retry_policy = 9;
   // Whether the continued workflow should run on a worker with a compatible build id or not.
   VersioningIntent versioning_intent = 10;
+  // Versioning behavior of the new run's first workflow task, e.g. auto-upgrade so that a pinned
+  // workflow moves to the Current version. Unspecified keeps the default inheritance.
+  temporal.api.enums.v1.ContinueAsNewVersioningBehavior initial_versioning_behavior = 11;
 }
 
 message RemoteActivityOptions {
