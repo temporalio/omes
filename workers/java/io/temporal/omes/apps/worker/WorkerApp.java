@@ -39,7 +39,6 @@ public final class WorkerApp {
       WorkflowClient client, Worker worker, WorkerHarness.WorkerContext context) {
     worker.registerWorkflowImplementationTypes(KitchenSinkWorkflowImpl.class);
     worker.registerNexusServiceImplementation(new KitchenSinkNexusServiceImpl());
-    worker.registerActivitiesImplementations(
-        new ActivitiesImpl(client, context.errOnUnimplemented));
+    worker.registerActivitiesImplementations(new ActivitiesImpl(client));
   }
 }

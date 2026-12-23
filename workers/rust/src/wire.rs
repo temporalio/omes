@@ -1,4 +1,4 @@
-//! Kitchen Sink messages travel as ProtoJSON (`json/protobuf` payloads).
+//! Kitchen Sink messages travel as ProtoJSON or binary protobuf payloads.
 use prost::{Message, Name};
 use prost_reflect::{DescriptorPool, DynamicMessage};
 use serde::Serialize;
@@ -27,13 +27,15 @@ pub fn decode<T: Name + Message + Default>(raw: &RawValue) -> Result<T, Applicat
     let [payload] = raw.payloads.as_slice() else {
         return Err(invalid("expected exactly one protobuf payload"));
     };
-    if payload.metadata.get("encoding").map(Vec::as_slice) != Some(b"json/protobuf")
+    let encoding = payload.metadata.get("encoding").map(Vec::as_slice);
+    if !matches!(encoding, Some(b"json/protobuf" | b"binary/protobuf"))
         || payload.metadata.get("messageType").map(Vec::as_slice) != Some(T::full_name().as_bytes())
     {
-        return Err(invalid(format!(
-            "expected json/protobuf {}",
-            T::full_name()
-        )));
+        return Err(invalid(format!("expected protobuf {}", T::full_name())));
+    }
+    if encoding == Some(b"binary/protobuf") {
+        return T::decode(payload.data.as_slice())
+            .map_err(|e| invalid(format!("invalid protobuf: {e}")));
     }
     let mut deserializer = serde_json::Deserializer::from_slice(&payload.data);
     let message = DynamicMessage::deserialize(descriptor::<T>(), &mut deserializer)
