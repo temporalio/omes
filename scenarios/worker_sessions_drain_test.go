@@ -14,6 +14,7 @@ import (
 
 // workerSessionsDrainTestWorkflows is the drain test's number of workflows, unless OMES_TEST_SESSIONS_DRAIN_WORKFLOWS
 // sets it, e.g. for a sweep: OMES_TEST_SESSIONS_DRAIN_WORKFLOWS=1000 go test -run 'TestWorkerSessions/drain'.
+// OMES_TEST_SESSIONS_DRAIN_SPARE_POLLERS sets the spare worker's workflow and activity pollers (spare-pollers).
 const workerSessionsDrainTestWorkflows = "20"
 
 func testWorkerSessionsDrain(t *testing.T, env workerSessionsTestEnv) {
@@ -22,6 +23,9 @@ func testWorkerSessionsDrain(t *testing.T, env workerSessionsTestEnv) {
 		workflows = workerSessionsDrainTestWorkflows
 	}
 	options := map[string]string{workerSessionsDrainWorkflowsFlag: workflows}
+	if pollers := os.Getenv("OMES_TEST_SESSIONS_DRAIN_SPARE_POLLERS"); pollers != "" {
+		options[workerSessionsDrainSparePollersFlag] = pollers
+	}
 	maps.Copy(options, env.killOptions())
 	c, run, result := runWorkerSessionsTest(t, env, "worker_sessions_drain", workerSessionsDrainExecutor{}, options)
 	names := newWorkerSessionsDrainNames(run)

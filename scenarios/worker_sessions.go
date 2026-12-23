@@ -559,8 +559,11 @@ func completeWorkflow(ctx context.Context, c client.Client, workflowID, runID st
 	return c.GetWorkflow(ctx, workflowID, runID).Get(ctx, nil)
 }
 
+// doActionsSignal is the kitchen sink workflow's signal that runs actions.
+const doActionsSignal = "do_actions_signal"
+
 func signalInMain(ctx context.Context, c client.Client, workflowID string, actions ...*kitchensink.Action) error {
-	return c.SignalWorkflow(ctx, workflowID, "", "do_actions_signal", &kitchensink.DoSignal_DoSignalActions{
+	return c.SignalWorkflow(ctx, workflowID, "", doActionsSignal, &kitchensink.DoSignal_DoSignalActions{
 		Variant: &kitchensink.DoSignal_DoSignalActions_DoActionsInMain{DoActionsInMain: kitchensink.SingleActionSet(actions...)},
 	})
 }

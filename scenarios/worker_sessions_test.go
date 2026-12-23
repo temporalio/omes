@@ -94,6 +94,7 @@ func TestWorkerSessions(t *testing.T) {
 	t.Run("single", func(t *testing.T) { testWorkerSessionsSingle(t, env) })
 	t.Run("multi", func(t *testing.T) { testWorkerSessionsMulti(t, env) })
 	t.Run("drain", func(t *testing.T) { testWorkerSessionsDrain(t, env) })
+	t.Run("drain_race", func(t *testing.T) { testWorkerSessionsDrainRace(t, env) })
 	t.Run("versioning", func(t *testing.T) { testWorkerSessionsVersioning(t, env) })
 }
 

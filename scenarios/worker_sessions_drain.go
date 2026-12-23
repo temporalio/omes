@@ -2,6 +2,7 @@ package scenarios
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -34,6 +35,9 @@ func init() {
 				"queued on the killed worker.")
 			o.Float64(workerSessionsDrainRateFlag, 100, "The server's matching.sessionWorkerQueueDrainMaxRatePerSecond, "+
 				"which sizes the drain's step timeout and prediction; this does not change it.")
+			drainRaceOptions(o)
+			o.Int(workerSessionsDrainSparePollersFlag, 0, "Workflow and activity pollers of the spare worker; 0 keeps "+
+				"the harness default.")
 		},
 		DefaultConfiguration: &loadgen.RunConfiguration{Iterations: 1},
 		ExecutorFn:           func() loadgen.Executor { return workerSessionsDrainExecutor{} },
@@ -41,8 +45,9 @@ func init() {
 }
 
 const (
-	workerSessionsDrainWorkflowsFlag = "workflows"
-	workerSessionsDrainRateFlag      = "server-session-worker-queue-drain-rate"
+	workerSessionsDrainWorkflowsFlag    = "workflows"
+	workerSessionsDrainRateFlag         = "server-session-worker-queue-drain-rate"
+	workerSessionsDrainSparePollersFlag = "spare-pollers"
 	// workerSessionsDrainPerWorkflow is how much longer than workerSessionsStepTimeout a step that touches every
 	// workflow may take per workflow.
 	workerSessionsDrainPerWorkflow = 50 * time.Millisecond
@@ -84,6 +89,12 @@ func (e workerSessionsDrainExecutor) Run(ctx context.Context, info loadgen.Scena
 	if info.OptionFloat64(workerSessionsDrainRateFlag) <= 0 {
 		return fmt.Errorf("%s needs a positive %s", info.ScenarioName, workerSessionsDrainRateFlag)
 	}
+	if info.OptionInt(workerSessionsDrainSparePollersFlag) < 0 {
+		return fmt.Errorf("%s needs a non-negative %s", info.ScenarioName, workerSessionsDrainSparePollersFlag)
+	}
+	if err := validateDrainRaceOptions(info); err != nil {
+		return err
+	}
 	return runWorkerSessionsScenario(ctx, info, e.executeIteration)
 }
 
@@ -98,6 +109,7 @@ func (e workerSessionsDrainExecutor) executeIteration(
 	defer func() { err = iteration.finish(err, allWorkflows...) }()
 	startWorker, step := iteration.startWorker, iteration.step
 	n := len(names.Workflows)
+	queued := drainQueuedWorkflows(run, names.Workflows)
 	bulkTimeout := workerSessionsStepTimeout + time.Duration(n)*workerSessionsDrainPerWorkflow
 
 	// The fewest activity slots a multi-session worker can have, so two filler activities stop it polling activities.
@@ -140,15 +152,15 @@ func (e workerSessionsDrainExecutor) executeIteration(
 				return err
 			}
 		}
-		return awaitPendingActivities(ctx, run.Client, names.Filler, 2, enumspb.PENDING_ACTIVITY_STATE_STARTED)
+		return awaitPendingActivities(ctx, run.Client, names.Filler, 2, enumspb.PENDING_ACTIVITY_STATE_STARTED, false)
 	}); err != nil {
 		return err
 	}
 	// Each update is accepted by the workflow task that schedules its activity, which then waits on the killed worker's
 	// queue behind the filler.
-	updates := make([]client.WorkflowUpdateHandle, n)
-	if err := step(fmt.Sprintf("queueing %d session activities on %s", n, names.Killed), bulkTimeout, func(ctx context.Context) error {
-		return forEachWorkflow(ctx, names.Workflows, func(ctx context.Context, i int, workflowID string) (err error) {
+	updates := make([]client.WorkflowUpdateHandle, len(queued))
+	if err := step(fmt.Sprintf("queueing %d session activities on %s", len(queued), names.Killed), bulkTimeout, func(ctx context.Context) error {
+		return forEachWorkflow(ctx, queued, func(ctx context.Context, i int, workflowID string) (err error) {
 			updates[i], err = startActionsUpdate(ctx, run.Client, workflowID, noopActivitySet(newWorkflowSession(), 1),
 				client.WorkflowUpdateStageAccepted)
 			return err
@@ -158,7 +170,12 @@ func (e workerSessionsDrainExecutor) executeIteration(
 	}
 	// The spare worker starts only now: it polls the normal queue, so before the fill it could have taken the plain filler
 	// activity. It starts before the kill, so moved work does not wait for it to start polling.
-	if _, _, err := startWorker(names.Spare, run.TaskQueue(), multiSessionWorkerFlags()); err != nil {
+	spareFlags := multiSessionWorkerFlags()
+	if pollers := run.OptionInt(workerSessionsDrainSparePollersFlag); pollers > 0 {
+		spareFlags["worker-max-concurrent-workflow-pollers"] = fmt.Sprint(pollers)
+		spareFlags["worker-max-concurrent-activity-pollers"] = fmt.Sprint(pollers)
+	}
+	if _, _, err := startWorker(names.Spare, run.TaskQueue(), spareFlags); err != nil {
 		return err
 	}
 	if err := step("waiting for "+names.Spare+" to poll", workerSessionsStepTimeout, func(ctx context.Context) error {
@@ -174,20 +191,35 @@ func (e workerSessionsDrainExecutor) executeIteration(
 	}
 
 	if err := step("checking the backlog", bulkTimeout, func(ctx context.Context) error {
-		return checkDrainBacklog(ctx, run, names.Workflows)
+		return checkDrainBacklog(ctx, run, queued)
 	}); err != nil {
 		return err
 	}
 
+	signals, err := startDrainRace(iteration.ctx, run, step, names.Workflows)
+	if signals != nil {
+		defer func() {
+			if err != nil {
+				_, signalErr := signals.stop()
+				err = errors.Join(err, signalErr)
+			}
+		}()
+	}
+	if err != nil {
+		return err
+	}
 	if err := step("killing "+names.Killed, workerSessionsStepTimeout, func(ctx context.Context) error {
 		return killWorker(ctx, run, run.TaskQueue(), names.Killed, awaitKilledExit)
 	}); err != nil {
 		return err
 	}
 	exited := time.Now()
-	drainTime := time.Duration(float64(n) / run.OptionFloat64(workerSessionsDrainRateFlag) * float64(time.Second))
+	drainTime := time.Duration(float64(len(queued)) / run.OptionFloat64(workerSessionsDrainRateFlag) * float64(time.Second))
+	if signals != nil {
+		return runDrainRace(run, step, names, len(queued), signals, exited, drainTime, bulkTimeout)
+	}
 	if err := step(fmt.Sprintf("waiting for the session activities on %s", names.Spare), workerSessionsMoveTimeout(run)+drainTime+bulkTimeout, func(ctx context.Context) error {
-		return forEachWorkflow(ctx, names.Workflows, func(ctx context.Context, i int, _ string) error {
+		return forEachWorkflow(ctx, queued, func(ctx context.Context, i int, _ string) error {
 			return updates[i].Get(ctx, nil)
 		})
 	}); err != nil {
@@ -204,31 +236,54 @@ func (e workerSessionsDrainExecutor) executeIteration(
 		return err
 	}
 	logDrain(run, names, moves, exited)
+	return finishDrainIteration(run, step, names, names.Workflows, bulkTimeout)
+}
 
-	if err := step(fmt.Sprintf("completing %d workflows", n), bulkTimeout, func(ctx context.Context) error {
-		return forEachWorkflow(ctx, names.Workflows, func(ctx context.Context, _ int, workflowID string) error {
+// finishDrainIteration completes these workflows and terminates the filler, which is not measured and never completed.
+func finishDrainIteration(
+	run *loadgen.Run,
+	step func(string, time.Duration, func(context.Context) error) error,
+	names workerSessionsDrainNames,
+	workflowIDs []string,
+	bulkTimeout time.Duration,
+) error {
+	if err := step(fmt.Sprintf("completing %d workflows", len(workflowIDs)), bulkTimeout, func(ctx context.Context) error {
+		return forEachWorkflow(ctx, workflowIDs, func(ctx context.Context, _ int, workflowID string) error {
 			return completeWorkflow(ctx, run.Client, workflowID, "")
 		})
 	}); err != nil {
 		return err
 	}
-	// The filler is not measured, and is never completed.
 	return step("terminating workflow "+names.Filler, workerSessionsStepTimeout, func(ctx context.Context) error {
 		return run.Client.TerminateWorkflow(ctx, names.Filler, "", "worker_sessions_drain: done")
 	})
 }
 
-// awaitPendingActivities waits until the workflow has count pending activities, all in this state.
-func awaitPendingActivities(ctx context.Context, c client.Client, workflowID string, count int, state enumspb.PendingActivityState) error {
+// errWorkflowNotRunning is awaitPendingActivities' error for a workflow that closed while it waited.
+var errWorkflowNotRunning = errors.New("workflow is not running")
+
+// awaitPendingActivities waits until the running workflow has count pending activities, all in this state, and, if
+// noWorkflowTask, no pending workflow task. It returns errWorkflowNotRunning if the workflow closes first.
+func awaitPendingActivities(
+	ctx context.Context,
+	c client.Client,
+	workflowID string,
+	count int,
+	state enumspb.PendingActivityState,
+	noWorkflowTask bool,
+) error {
 	for {
 		description, err := c.DescribeWorkflowExecution(ctx, workflowID, "")
 		if err != nil {
 			return err
 		}
+		if status := description.GetWorkflowExecutionInfo().GetStatus(); status != enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING {
+			return fmt.Errorf("%w: %v", errWorkflowNotRunning, status)
+		}
 		pending := description.GetPendingActivities()
 		if len(pending) == count && !slices.ContainsFunc(pending, func(activity *workflowpb.PendingActivityInfo) bool {
 			return activity.GetState() != state
-		}) {
+		}) && (!noWorkflowTask || description.GetPendingWorkflowTask() == nil) {
 			return nil
 		}
 		select {
@@ -271,6 +326,8 @@ func checkDrainBacklog(ctx context.Context, run *loadgen.Run, workflowIDs []stri
 type drainedActivity struct {
 	// Unbound is when the drain unbound the workflow: History scheduled a workflow task on the normal queue.
 	Unbound time.Time
+	// BindStarted is when the spare worker started the workflow task the unbind scheduled, which binds the workflow.
+	BindStarted time.Time
 	// Started is when the spare worker started the activity.
 	Started time.Time
 }
@@ -306,6 +363,10 @@ func readDrainedActivity(ctx context.Context, c client.Client, workflowID string
 				}
 				moved.Unbound = event.GetEventTime().AsTime()
 			}
+		case event.GetWorkflowTaskStartedEventAttributes() != nil:
+			if workflowTasksScheduled == 1 && moved.BindStarted.IsZero() {
+				moved.BindStarted = event.GetEventTime().AsTime()
+			}
 		case event.GetActivityTaskStartedEventAttributes().GetScheduledEventId() == events[scheduled].GetEventId():
 			activityStarts++
 			if attempt := event.GetActivityTaskStartedEventAttributes().GetAttempt(); attempt != 1 {
@@ -338,11 +399,17 @@ func logDrain(run *loadgen.Run, names workerSessionsDrainNames, moves []drainedA
 	unbinds := make([]time.Time, len(moves))
 	fromDrainStart := make([]time.Duration, len(moves))
 	fromUnbind := make([]time.Duration, len(moves))
+	toBind := make([]time.Duration, len(moves))
+	bindToStart := make([]time.Duration, len(moves))
 	for i, move := range moves {
 		unbinds[i] = move.Unbound
 		fromDrainStart[i] = move.Started.Sub(moves[first].Unbound)
 		fromUnbind[i] = move.Started.Sub(move.Unbound)
+		toBind[i] = move.BindStarted.Sub(move.Unbound)
+		bindToStart[i] = move.Started.Sub(move.BindStarted)
 	}
+	slices.Sort(toBind)
+	slices.Sort(bindToStart)
 	slices.SortFunc(unbinds, time.Time.Compare)
 	slices.Sort(fromDrainStart)
 	slices.Sort(fromUnbind)
@@ -360,10 +427,6 @@ func logDrain(run *loadgen.Run, names workerSessionsDrainNames, moves []drainedA
 		rate = fmt.Sprintf("%.1f/s", float64(len(unbinds)-1)/span.Seconds())
 	}
 	ms := func(d time.Duration) time.Duration { return d.Round(time.Millisecond) }
-	// Nearest rank.
-	percentile := func(sorted []time.Duration, p float64) time.Duration {
-		return ms(sorted[int(math.Ceil(p*float64(len(sorted))))-1])
-	}
 	last := fromDrainStart[len(fromDrainStart)-1]
 	run.Logger.Infof("Drained %d session activities from %s to %s: unbind span %v (rate %s; predicted %v at %v/s), "+
 		"stalls %d; start after the first unbind p50 %v p90 %v p99 %v max %v; start after its own unbind p50 %v "+
@@ -373,4 +436,12 @@ func logDrain(run *loadgen.Run, names workerSessionsDrainNames, moves []drainedA
 		percentile(fromDrainStart, 0.5), percentile(fromDrainStart, 0.9), percentile(fromDrainStart, 0.99), ms(last),
 		percentile(fromUnbind, 0.5), percentile(fromUnbind, 0.9), percentile(fromUnbind, 0.99), ms(fromUnbind[len(fromUnbind)-1]),
 		ms(moves[first].Unbound.Add(last).Sub(exited)), ms(moves[first].Unbound.Sub(exited)))
+	run.Logger.Infof("Spare pollers %d: unbind to bind workflow task start p50 %v max %v; bind workflow task start to "+
+		"activity start p50 %v max %v", run.OptionInt(workerSessionsDrainSparePollersFlag),
+		percentile(toBind, 0.5), ms(toBind[len(toBind)-1]), percentile(bindToStart, 0.5), ms(bindToStart[len(bindToStart)-1]))
+}
+
+// percentile returns the p-th percentile (nearest rank) of sorted, rounded to the millisecond.
+func percentile(sorted []time.Duration, p float64) time.Duration {
+	return sorted[int(math.Ceil(p*float64(len(sorted))))-1].Round(time.Millisecond)
 }
