@@ -1,0 +1,20 @@
+# TEMPORARY: drop before merging. Publishes a Python worker image built from the
+# unreleased sessions SDK (sdk-python#2190) so session scenarios can run on a cloud cell.
+name: Sessions image
+
+on:
+  push:
+    branches:
+      - shivam/worker-sessions-drain
+
+jobs:
+  python-sessions-image:
+    uses: ./.github/workflows/docker-images.yml
+    secrets: inherit
+    with:
+      push-command: build-push-worker-image
+      lang: python
+      sdk-repo-url: temporalio/sdk-python
+      sdk-repo-ref: b3abb64a4b88e4041ae863684d5f797d05f4260a
+      docker-tag-ext: sessions-b3abb64
+      do-push: true
