@@ -17,7 +17,8 @@ env:
   MISE_VERSION: v2025.12.1
   MISE_NODE_VERIFY: no
   SDK_REF: b3abb64a4b88e4041ae863684d5f797d05f4260a
-  IMAGE_TAG: python-sessions-b3abb64
+  # The omes commit makes each push a new tag: ECR mirror tags are immutable.
+  IMAGE_TAG: python-sessions-b3abb64-${{ github.sha }}
 
 jobs:
   build:
