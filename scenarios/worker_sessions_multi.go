@@ -17,7 +17,7 @@ import (
 
 func init() {
 	loadgen.MustRegisterScenario(loadgen.Scenario{
-		Description: "Checks multi-session workers end to end in a single iteration: a workflow bound to one of two " +
+		Description: "Checks multi-session workers end to end in each iteration: a workflow bound to one of two " +
 			"workers stays on it while the other polls, moves to the other worker when the first shuts down " +
 			"gracefully (at once if the next push comes while the first worker's queue drains, otherwise once the " +
 			"server's worker registry evicts the first worker: the server-worker-registry-ttl option, plus up to an " +
@@ -57,6 +57,8 @@ type workerSessionsMultiExecutor struct{}
 
 // workerSessionsMultiNames are the names one iteration uses, shared with the test that checks its histories.
 type workerSessionsMultiNames struct {
+	// TaskQueue is the iteration's task queue; see workerSessionsTaskQueue.
+	TaskQueue string
 	// Workers are the identities of the two multi-session workers. Whichever binds the workflow first is A, the other
 	// is B: the workflow is bound to A until A dies, then to B.
 	Workers [2]string
@@ -74,6 +76,7 @@ func (n workerSessionsMultiNames) otherWorker(identity string) string {
 
 func newWorkerSessionsMultiNames(run *loadgen.Run) workerSessionsMultiNames {
 	return workerSessionsMultiNames{
+		TaskQueue: workerSessionsTaskQueue(run),
 		Workers: [2]string{
 			fmt.Sprintf("%s-%d-1", run.RunID, run.Iteration),
 			fmt.Sprintf("%s-%d-2", run.RunID, run.Iteration),
@@ -97,14 +100,14 @@ func (e workerSessionsMultiExecutor) executeIteration(
 	startWorker, step := iteration.startWorker, iteration.step
 	awaitExits := make(map[string]awaitWorkerExit)
 	for _, identity := range names.Workers {
-		_, awaitExit, err := startWorker(identity, run.TaskQueue(), multiSessionWorkerFlags())
+		_, awaitExit, err := startWorker(identity, names.TaskQueue, multiSessionWorkerFlags())
 		if err != nil {
 			return err
 		}
 		awaitExits[identity] = awaitExit
 	}
 	if err := step("waiting for both workers to poll", workerSessionsStepTimeout, func(ctx context.Context) error {
-		return awaitPollers(ctx, run, run.TaskQueue(), enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Workers[:]...)
+		return awaitPollers(ctx, run, names.TaskQueue, enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Workers[:]...)
 	}); err != nil {
 		return err
 	}
@@ -113,7 +116,9 @@ func (e workerSessionsMultiExecutor) executeIteration(
 	var workflowRun client.WorkflowRun
 	var first string
 	if err := step("binding", workerSessionsStepTimeout, func(ctx context.Context) (err error) {
-		workflowRun, first, err = startBoundWorkflow(ctx, run.Client, run.DefaultStartWorkflowOptions())
+		options := run.DefaultStartWorkflowOptions()
+		options.TaskQueue = names.TaskQueue
+		workflowRun, first, err = startBoundWorkflow(ctx, run.Client, options)
 		return err
 	}); err != nil {
 		return err
@@ -126,7 +131,7 @@ func (e workerSessionsMultiExecutor) executeIteration(
 
 	// The test reads both workers' instance keys from the log, since the first worker is gone by then.
 	if err := step("waiting for heartbeats from both workers", workerSessionsStepTimeout, func(ctx context.Context) error {
-		return logInstanceKeys(ctx, run, run.TaskQueue(), names.Workers[:]...)
+		return logInstanceKeys(ctx, run, names.TaskQueue, names.Workers[:]...)
 	}); err != nil {
 		return err
 	}
@@ -138,7 +143,7 @@ func (e workerSessionsMultiExecutor) executeIteration(
 	}
 
 	if err := step("killing "+first, workerSessionsStepTimeout, func(ctx context.Context) error {
-		return killWorker(ctx, run, run.TaskQueue(), first, awaitExits[first])
+		return killWorker(ctx, run, names.TaskQueue, first, awaitExits[first])
 	}); err != nil {
 		return err
 	}

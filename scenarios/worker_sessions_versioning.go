@@ -55,7 +55,7 @@ func init() {
 		modes[i] = mode.name
 	}
 	loadgen.MustRegisterScenario(loadgen.Scenario{
-		Description: "Checks Worker Deployment versioning with multi-session workers end to end in a single iteration. " +
+		Description: "Checks Worker Deployment versioning with multi-session workers end to end in each iteration. " +
 			"Each mode starts its own workers on its own deployment and task queue: two on build v1 and, mid-run, one " +
 			"on build v2. au: an auto-upgrade workflow moves to v2 when it becomes Current and back to a v1 worker on " +
 			"rollback, while a workflow pinned to v2 stays there. au-mid-switch: session activities started on v1 " +
@@ -104,8 +104,8 @@ func newWorkerSessionsVersioningNames(run *loadgen.Run, mode workerSessionsVersi
 		workflows[i] = fmt.Sprintf("%s-%d", workflowPrefix, i)
 	}
 	return workerSessionsVersioningNames{
-		Deployment: fmt.Sprintf("%s-%s", run.RunID, mode.name),
-		TaskQueue:  run.TaskQueue() + "-" + mode.name,
+		Deployment: prefix,
+		TaskQueue:  workerSessionsTaskQueue(run) + "-" + mode.name,
 		V1:         [2]string{prefix + "-X", prefix + "-Y"},
 		V2:         prefix + "-Z",
 		Workflows:  workflows,

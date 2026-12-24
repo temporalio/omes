@@ -60,6 +60,8 @@ type workerSessionsDrainExecutor struct{}
 
 // workerSessionsDrainNames are the names one iteration uses, shared with the test that checks its histories.
 type workerSessionsDrainNames struct {
+	// TaskQueue is the iteration's task queue; see workerSessionsTaskQueue.
+	TaskQueue string
 	// Killed is the worker every workflow is bound to first; the scenario kills it. Spare starts only once the session
 	// activities are queued on Killed, so it never binds a workflow or takes an activity before the kill.
 	Killed, Spare string
@@ -75,6 +77,7 @@ func newWorkerSessionsDrainNames(run *loadgen.Run) workerSessionsDrainNames {
 		workflows[i] = fmt.Sprintf("%s-%d", base, i)
 	}
 	return workerSessionsDrainNames{
+		TaskQueue: workerSessionsTaskQueue(run),
 		Killed:    fmt.Sprintf("%s-%d-killed", run.RunID, run.Iteration),
 		Spare:     fmt.Sprintf("%s-%d-spare", run.RunID, run.Iteration),
 		Workflows: workflows,
@@ -115,12 +118,12 @@ func (e workerSessionsDrainExecutor) executeIteration(
 	// The fewest activity slots a multi-session worker can have, so two filler activities stop it polling activities.
 	killedFlags := multiSessionWorkerFlags()
 	killedFlags["worker-max-concurrent-activities"] = "2"
-	_, awaitKilledExit, err := startWorker(names.Killed, run.TaskQueue(), killedFlags)
+	_, awaitKilledExit, err := startWorker(names.Killed, names.TaskQueue, killedFlags)
 	if err != nil {
 		return err
 	}
 	if err := step("waiting for "+names.Killed+" to poll", workerSessionsStepTimeout, func(ctx context.Context) error {
-		return awaitPollers(ctx, run, run.TaskQueue(), enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Killed)
+		return awaitPollers(ctx, run, names.TaskQueue, enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Killed)
 	}); err != nil {
 		return err
 	}
@@ -128,6 +131,7 @@ func (e workerSessionsDrainExecutor) executeIteration(
 		return forEachWorkflow(ctx, allWorkflows, func(ctx context.Context, _ int, workflowID string) error {
 			options := run.DefaultStartWorkflowOptions()
 			options.ID = workflowID
+			options.TaskQueue = names.TaskQueue
 			_, binder, err := startBoundWorkflow(ctx, run.Client, options)
 			if err == nil && binder != names.Killed {
 				err = fmt.Errorf("workflow %s was bound by %q", workflowID, binder)
@@ -175,17 +179,17 @@ func (e workerSessionsDrainExecutor) executeIteration(
 		spareFlags["worker-max-concurrent-workflow-pollers"] = fmt.Sprint(pollers)
 		spareFlags["worker-max-concurrent-activity-pollers"] = fmt.Sprint(pollers)
 	}
-	if _, _, err := startWorker(names.Spare, run.TaskQueue(), spareFlags); err != nil {
+	if _, _, err := startWorker(names.Spare, names.TaskQueue, spareFlags); err != nil {
 		return err
 	}
 	if err := step("waiting for "+names.Spare+" to poll", workerSessionsStepTimeout, func(ctx context.Context) error {
-		return awaitPollers(ctx, run, run.TaskQueue(), enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Spare)
+		return awaitPollers(ctx, run, names.TaskQueue, enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Spare)
 	}); err != nil {
 		return err
 	}
 	// The test reads both workers' instance keys from the log, since the killed worker is gone by then.
 	if err := step("waiting for heartbeats from both workers", workerSessionsStepTimeout, func(ctx context.Context) error {
-		return logInstanceKeys(ctx, run, run.TaskQueue(), names.Killed, names.Spare)
+		return logInstanceKeys(ctx, run, names.TaskQueue, names.Killed, names.Spare)
 	}); err != nil {
 		return err
 	}
@@ -209,7 +213,7 @@ func (e workerSessionsDrainExecutor) executeIteration(
 		return err
 	}
 	if err := step("killing "+names.Killed, workerSessionsStepTimeout, func(ctx context.Context) error {
-		return killWorker(ctx, run, run.TaskQueue(), names.Killed, awaitKilledExit)
+		return killWorker(ctx, run, names.TaskQueue, names.Killed, awaitKilledExit)
 	}); err != nil {
 		return err
 	}

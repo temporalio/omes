@@ -49,7 +49,7 @@ const (
 
 func init() {
 	loadgen.MustRegisterScenario(loadgen.Scenario{
-		Description: "Checks single-session workers end to end in a single iteration: a worker acquires one workflow, " +
+		Description: "Checks single-session workers end to end in each iteration: a worker acquires one workflow, " +
 			"never takes a second one, keeps the workflow across a graceful restart with the same stable identity, " +
 			"and keeps it across continue-as-new. Starts its own Python workers, so run it without a worker. " +
 			"Requires dynamic config frontend.enableSingleSessionWorkers=true and system.enableActivityEagerExecution=false " +
@@ -71,6 +71,8 @@ type workerSessionsExecutor struct{}
 
 // workerSessionNames are the names one iteration uses, shared with the test that checks its histories.
 type workerSessionNames struct {
+	// TaskQueue is the iteration's task queue; see workerSessionsTaskQueue.
+	TaskQueue string
 	// StableIdentity names the single-session worker's worker queue; both processes use it.
 	StableIdentity string
 	// FirstProcess and SecondProcess are the identities of the processes before and after the restart.
@@ -89,14 +91,16 @@ type workerSessionNames struct {
 func newWorkerSessionNames(run *loadgen.Run) workerSessionNames {
 	stableIdentity := fmt.Sprintf("%s-%d-S", run.RunID, run.Iteration)
 	bound := run.DefaultStartWorkflowOptions().ID
+	taskQueue := workerSessionsTaskQueue(run)
 	return workerSessionNames{
+		TaskQueue:      taskQueue,
 		StableIdentity: stableIdentity,
 		FirstProcess:   stableIdentity + "-proc-1",
 		SecondProcess:  stableIdentity + "-proc-2",
 		Bound:          bound,
 		Other:          bound + "-other",
 		Plain:          fmt.Sprintf("%s-%d-plain", run.RunID, run.Iteration),
-		PlainTaskQueue: run.TaskQueue() + "-plain",
+		PlainTaskQueue: taskQueue + "-plain",
 	}
 }
 
@@ -104,16 +108,15 @@ func (e workerSessionsExecutor) Run(ctx context.Context, info loadgen.ScenarioIn
 	return runWorkerSessionsScenario(ctx, info, e.executeIteration)
 }
 
-// runWorkerSessionsScenario runs the single iteration with the prepared Python worker, or builds one for it.
+// runWorkerSessionsScenario runs the iterations with the prepared Python worker, or builds one for it.
 func runWorkerSessionsScenario(
 	ctx context.Context,
 	info loadgen.ScenarioInfo,
 	executeIteration func(ctx context.Context, run *loadgen.Run, baseDir, dirName string) error,
 ) error {
-	// Iterations share the run's task queue, and a retry reuses the failed attempt's workflow IDs and worker
-	// identities, so neither can work.
-	if info.Configuration.Iterations != 1 || info.Configuration.MaxIterationAttempts > 1 {
-		return fmt.Errorf("%s runs exactly one iteration with one attempt: use --iterations 1", info.ScenarioName)
+	// A retry reuses the failed attempt's task queue and worker identities, so it cannot work.
+	if info.Configuration.MaxIterationAttempts > 1 {
+		return fmt.Errorf("%s runs each iteration with one attempt: use --max-iteration-attempts 1", info.ScenarioName)
 	}
 	sdkVersion, dirName := info.OptionString(PythonSDKVersionFlag), info.OptionString(PythonWorkerDirNameFlag)
 	if (sdkVersion == "") == (dirName == "") {
@@ -136,6 +139,12 @@ func runWorkerSessionsScenario(
 		},
 	}
 	return executor.Run(ctx, info)
+}
+
+// workerSessionsTaskQueue is the iteration's task queue: concurrent iterations sharing one would take each other's
+// workflow tasks.
+func workerSessionsTaskQueue(run *loadgen.Run) string {
+	return fmt.Sprintf("%s-%d", run.TaskQueue(), run.Iteration)
 }
 
 // buildPythonWorker builds the Python worker from sdkVersion in a new directory in baseDir and returns the directory's
@@ -170,11 +179,12 @@ func (e workerSessionsExecutor) executeIteration(
 		"worker-heartbeat-interval":      workerSessionsHeartbeatInterval.String(),
 	}
 
-	stopFirst, _, err := startWorker(names.FirstProcess, run.TaskQueue(), sessionWorkerFlags)
+	stopFirst, _, err := startWorker(names.FirstProcess, names.TaskQueue, sessionWorkerFlags)
 	if err != nil {
 		return err
 	}
 	options := run.DefaultStartWorkflowOptions()
+	options.TaskQueue = names.TaskQueue
 	var boundRun client.WorkflowRun
 	if err := step("acquisition by "+names.FirstProcess, workerSessionsStepTimeout, func(ctx context.Context) (err error) {
 		if boundRun, err = run.Client.ExecuteWorkflow(ctx, options, "kitchenSink", &kitchensink.WorkflowInput{}); err != nil {
@@ -226,7 +236,7 @@ func (e workerSessionsExecutor) executeIteration(
 	if err := step("waiting for workflow "+names.Other+" to be backlogged", workerSessionsStepTimeout, func(ctx context.Context) error {
 		return awaitTaskQueue(ctx, run.Client, &workflowservice.DescribeTaskQueueRequest{
 			Namespace:     run.Namespace,
-			TaskQueue:     &taskqueuepb.TaskQueue{Name: run.TaskQueue(), Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
+			TaskQueue:     &taskqueuepb.TaskQueue{Name: names.TaskQueue, Kind: enumspb.TASK_QUEUE_KIND_NORMAL},
 			TaskQueueType: enumspb.TASK_QUEUE_TYPE_WORKFLOW,
 			ReportStats:   true,
 		}, func(response *workflowservice.DescribeTaskQueueResponse) bool {
@@ -252,7 +262,7 @@ func (e workerSessionsExecutor) executeIteration(
 	}); err != nil {
 		return err
 	}
-	if _, _, err := startWorker(names.SecondProcess, run.TaskQueue(), sessionWorkerFlags); err != nil {
+	if _, _, err := startWorker(names.SecondProcess, names.TaskQueue, sessionWorkerFlags); err != nil {
 		return err
 	}
 	if err := step("session activity after restart", workerSessionsStepTimeout, func(ctx context.Context) error {
