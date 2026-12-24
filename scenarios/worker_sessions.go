@@ -89,7 +89,7 @@ type workerSessionNames struct {
 }
 
 func newWorkerSessionNames(run *loadgen.Run) workerSessionNames {
-	stableIdentity := fmt.Sprintf("%s-%d-S", run.RunID, run.Iteration)
+	stableIdentity := workerSessionsName(run, "S")
 	bound := run.DefaultStartWorkflowOptions().ID
 	taskQueue := workerSessionsTaskQueue(run)
 	return workerSessionNames{
@@ -99,7 +99,7 @@ func newWorkerSessionNames(run *loadgen.Run) workerSessionNames {
 		SecondProcess:  stableIdentity + "-proc-2",
 		Bound:          bound,
 		Other:          bound + "-other",
-		Plain:          fmt.Sprintf("%s-%d-plain", run.RunID, run.Iteration),
+		Plain:          workerSessionsName(run, "plain"),
 		PlainTaskQueue: taskQueue + "-plain",
 	}
 }
@@ -144,7 +144,14 @@ func runWorkerSessionsScenario(
 // workerSessionsTaskQueue is the iteration's task queue: concurrent iterations sharing one would take each other's
 // workflow tasks.
 func workerSessionsTaskQueue(run *loadgen.Run) string {
-	return fmt.Sprintf("%s-%d", run.TaskQueue(), run.Iteration)
+	return fmt.Sprintf("%s-%s-%d", run.TaskQueue(), run.ExecutionID, run.Iteration)
+}
+
+// workerSessionsName names a worker or deployment of the iteration. Like workflow IDs, it includes the execution ID:
+// a later execution with the same run ID (a restarted runner) reuses iteration numbers while the registry still lists
+// the earlier execution's dead workers.
+func workerSessionsName(run *loadgen.Run, suffix string) string {
+	return fmt.Sprintf("%s-%s-%d-%s", run.RunID, run.ExecutionID, run.Iteration, suffix)
 }
 
 // buildPythonWorker builds the Python worker from sdkVersion in a new directory in baseDir and returns the directory's

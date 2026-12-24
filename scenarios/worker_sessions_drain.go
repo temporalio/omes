@@ -78,8 +78,8 @@ func newWorkerSessionsDrainNames(run *loadgen.Run) workerSessionsDrainNames {
 	}
 	return workerSessionsDrainNames{
 		TaskQueue: workerSessionsTaskQueue(run),
-		Killed:    fmt.Sprintf("%s-%d-killed", run.RunID, run.Iteration),
-		Spare:     fmt.Sprintf("%s-%d-spare", run.RunID, run.Iteration),
+		Killed:    workerSessionsName(run, "killed"),
+		Spare:     workerSessionsName(run, "spare"),
 		Workflows: workflows,
 		Filler:    base + "-filler",
 	}

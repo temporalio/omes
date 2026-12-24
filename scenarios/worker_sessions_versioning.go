@@ -97,7 +97,7 @@ type workerSessionsVersioningNames struct {
 }
 
 func newWorkerSessionsVersioningNames(run *loadgen.Run, mode workerSessionsVersioningModeSteps) workerSessionsVersioningNames {
-	prefix := fmt.Sprintf("%s-%d-%s", run.RunID, run.Iteration, mode.name)
+	prefix := workerSessionsName(run, mode.name)
 	workflowPrefix := run.DefaultStartWorkflowOptions().ID + "-" + mode.name
 	workflows := make([]string, mode.workflows)
 	for i := range workflows {

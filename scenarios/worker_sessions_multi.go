@@ -78,8 +78,8 @@ func newWorkerSessionsMultiNames(run *loadgen.Run) workerSessionsMultiNames {
 	return workerSessionsMultiNames{
 		TaskQueue: workerSessionsTaskQueue(run),
 		Workers: [2]string{
-			fmt.Sprintf("%s-%d-1", run.RunID, run.Iteration),
-			fmt.Sprintf("%s-%d-2", run.RunID, run.Iteration),
+			workerSessionsName(run, "1"),
+			workerSessionsName(run, "2"),
 		},
 		Workflow: run.DefaultStartWorkflowOptions().ID,
 	}
