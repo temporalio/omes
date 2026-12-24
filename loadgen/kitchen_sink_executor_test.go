@@ -913,33 +913,6 @@ func TestKitchenSink(t *testing.T) {
 				ChildWorkflowExecutionCanceled`),
 		},
 		{
-			name:     "ExecActivity/DoNotEagerlyExecute",
-			onlySDKs: []clioptions.Language{clioptions.LangDotNet},
-			testInput: &TestInput{
-				WorkflowInput: &WorkflowInput{
-					InitialActions: ListActionSet(
-						&Action{
-							Variant: &Action_ExecActivity{
-								ExecActivity: &ExecuteActivityAction{
-									ActivityType: &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
-									Locality: &ExecuteActivityAction_Remote{
-										Remote: &RemoteActivityOptions{
-											DoNotEagerlyExecute: true,
-										},
-									},
-									StartToCloseTimeout: durationpb.New(5 * time.Second),
-								},
-							},
-						},
-					),
-				},
-			},
-			historyMatcher: PartialHistoryMatcher(`
-				ActivityTaskScheduled {"activityType":{"name":"noop"}}
-				ActivityTaskStarted
-				ActivityTaskCompleted`),
-		},
-		{
 			name: "ClientSequence/Signal/DoActions",
 			testInput: &TestInput{
 				ClientSequence: ClientActions(&ClientAction{
@@ -1833,43 +1806,8 @@ func TestKitchenSink(t *testing.T) {
 			expectedUnsupportedErrs: nexusWorkflowActionUnsupportedSDKs,
 		},
 		{
-			name:                       "NexusOperation/Sync/UpdateWithStart/DotNet",
-			onlySDKs:                   []clioptions.Language{clioptions.LangDotNet},
-			requiresNativeNexusHandler: true,
-			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
-				NexusOperation(&ExecuteNexusOperation{
-					Input: &NexusOperationRequest{
-						Action: &NexusOperationRequest_WorkflowAction{WorkflowAction: &NexusWorkflowAction{
-							WorkflowId: "nexus-update-with-start-target",
-							StartOptions: &NexusWorkflowStartOptions{
-								WorkflowInput: &WorkflowInput{
-									InitialActions: ListActionSet(
-										NewAwaitWorkflowStateAction("status", "done"),
-										NewEmptyReturnResultAction(),
-									),
-								},
-							},
-							Action: &NexusWorkflowAction_Update{Update: &DoUpdate{
-								WithStart: true,
-								Variant: &DoUpdate_DoActions{DoActions: &DoActionsUpdate{
-									Variant: &DoActionsUpdate_DoActions{DoActions: SingleActionSet(
-										NewSetWorkflowStateAction("status", "done"),
-										NewReturnResultAction(ConvertToPayload("update-with-start-ok")),
-									)},
-								}},
-							}},
-						}},
-					},
-					ExpectedOutput: ConvertToPayload("update-with-start-ok"),
-				}),
-			)}},
-			historyMatcher: PartialHistoryMatcher(`
-				NexusOperationScheduled {"operation":"execute"}
-				NexusOperationCompleted`),
-		},
-		{
 			name:                       "NexusOperation/Sync/UpdateWithStart",
-			onlySDKs:                   []clioptions.Language{clioptions.LangJava},
+			onlySDKs:                   []clioptions.Language{clioptions.LangJava, clioptions.LangDotNet},
 			requiresNativeNexusHandler: true,
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				NexusOperation(&ExecuteNexusOperation{

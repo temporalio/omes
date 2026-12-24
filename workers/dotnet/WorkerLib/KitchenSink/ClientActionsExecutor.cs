@@ -475,6 +475,7 @@ public class ClientActionsExecutor
                 });
             if (resp.Info is not { } info)
             {
+                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
                 continue;
             }
             if (matches(info))
