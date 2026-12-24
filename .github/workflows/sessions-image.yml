@@ -52,7 +52,7 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PAT }}
 
-      - name: Build and push to Docker Hub
+      - name: Build image
         run: |
           go run ./cmd/dev build-push-worker-image \
           --platform linux/arm64 \
@@ -61,9 +61,7 @@ jobs:
           --version checked-out-sdk/ \
           --image-tag "$IMAGE_TAG"
 
-      - name: Request internal mirror sync
-        # The image is already published; a failed request only delays the mirror.
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.DOCKER_IMAGE_SYNC_DISPATCH_TOKEN }}
-        run: gh workflow run sync.yaml -R temporalio/docker-image-sync -f image="docker.io/temporaliotest/omes:$IMAGE_TAG"
+      # A single-platform build only loads the image locally (build_helper.go uses
+      # --load), so push it explicitly.
+      - name: Push to Docker Hub
+        run: docker push "temporaliotest/omes:$IMAGE_TAG"
