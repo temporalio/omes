@@ -149,6 +149,23 @@ class HarnessWorkerTests(unittest.IsolatedAsyncioTestCase):
             timedelta(seconds=90),
         )
 
+    def test_auth_header_falls_back_to_env_var_with_tls(self) -> None:
+        parser = worker._build_parser()
+        with patch.dict(os.environ, {worker.AUTH_HEADER_ENV_VAR: "Bearer env"}):
+            for flags, want in [
+                (["--tls=true"], "Bearer env"),
+                (["--tls=true", "--auth-header="], "Bearer env"),
+                (["--tls=true", "--auth-header=Bearer flag"], "Bearer flag"),
+                ([], ""),
+            ]:
+                with self.subTest(flags=flags):
+                    args = parser.parse_args(flags)
+                    self.assertEqual(
+                        worker.resolve_auth_header(args.auth_header, args.tls), want
+                    )
+        with patch.dict(os.environ, clear=True):
+            self.assertEqual(worker.resolve_auth_header("", True), "")
+
     def test_parse_duration(self) -> None:
         self.assertEqual(worker._parse_duration("1s"), timedelta(seconds=1))
         self.assertEqual(worker._parse_duration("1.5s"), timedelta(seconds=1.5))

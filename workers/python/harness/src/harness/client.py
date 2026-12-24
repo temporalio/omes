@@ -17,6 +17,8 @@ from temporalio.runtime import (
 )
 from temporalio.service import TLSConfig
 
+AUTH_HEADER_ENV_VAR = "TEMPORAL_OMES_AUTH_HEADER"
+
 
 def _build_tls_config(
     *,
@@ -47,6 +49,15 @@ def _build_tls_config(
     if tls:
         return TLSConfig(domain=tls_server_name)
     return None
+
+
+def resolve_auth_header(auth_header: str, tls: bool) -> str:
+    # Like the Go client, an empty flag falls back to the env var, but only with
+    # TLS: the SDK turns TLS on for any API key, so an exported env var would
+    # otherwise break runs against a plaintext server.
+    if auth_header or not tls:
+        return auth_header
+    return os.environ.get(AUTH_HEADER_ENV_VAR, "")
 
 
 def _build_api_key(auth_header: str) -> str | None:

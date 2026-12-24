@@ -23,7 +23,12 @@ from temporalio.worker import (
     WorkerSessionConfig,
 )
 
-from harness.client import ClientFactory, build_client_config
+from harness.client import (
+    AUTH_HEADER_ENV_VAR,
+    ClientFactory,
+    build_client_config,
+    resolve_auth_header,
+)
 from harness.helpers import configure_logger
 from harness.profiles import (
     DEFAULT_POLLER_COUNT,
@@ -115,7 +120,7 @@ async def _run(
     config = build_client_config(
         server_address=args.server_address,
         namespace=args.namespace,
-        auth_header=args.auth_header,
+        auth_header=resolve_auth_header(args.auth_header, args.tls),
         tls=args.tls,
         tls_cert_path=args.tls_cert_path,
         tls_key_path=args.tls_key_path,
@@ -268,7 +273,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--tls-key-path", default="", help="Path to client private key")
     parser.add_argument("--prom-listen-address", help="Prometheus listen address")
-    parser.add_argument("--auth-header", default="", help="Authorization header value")
+    parser.add_argument(
+        "--auth-header",
+        default="",
+        help=f"Authorization header value (can also be set via {AUTH_HEADER_ENV_VAR} env var when --tls is on)",
+    )
     parser.add_argument("--build-id", default="", help="Build ID")
     parser.add_argument(
         "--deployment-name",
