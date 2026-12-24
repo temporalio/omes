@@ -1,6 +1,8 @@
-# TEMPORARY: drop before merging. Publishes an arm64 Python worker image built from the
-# unreleased sessions SDK (sdk-python#2190) so session scenarios can run on an AWS cell.
-# Runs on a native arm runner: compiling the SDK's Rust core under QEMU takes hours.
+# TEMPORARY: drop before merging. Publishes a multi-arch Python worker image built from the
+# unreleased sessions SDK (sdk-python#2190) so session scenarios can run on a cloud cell.
+# Mirrors rust-docker-images.yml: each arch builds on a native runner (the SDK's Rust core
+# takes hours under QEMU), then one job joins the digests into a multi-arch tag, which
+# docker-image-sync requires before it mirrors a tag.
 name: Sessions image
 
 on:
@@ -18,8 +20,13 @@ env:
   IMAGE_TAG: python-sessions-b3abb64
 
 jobs:
-  python-sessions-image:
-    runs-on: ubuntu-24.04-arm
+  build:
+    name: Build python sessions image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - name: Checkout omes repo
@@ -52,16 +59,53 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PAT }}
 
-      - name: Build image
+      - name: Build and push by digest
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           go run ./cmd/dev build-push-worker-image \
-          --platform linux/arm64 \
+          --platform "linux/$ARCH" \
           --repo-prefix temporaliotest \
           --language python \
           --version checked-out-sdk/ \
-          --image-tag "$IMAGE_TAG"
+          --push-by-digest --metadata-file "$RUNNER_TEMP/image.json"
+          jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' \
+            "$RUNNER_TEMP/image.json" > "$RUNNER_TEMP/digest-$ARCH"
 
-      # A single-platform build only loads the image locally (build_helper.go uses
-      # --load), so push it explicitly.
-      - name: Push to Docker Hub
-        run: docker push "temporaliotest/omes:$IMAGE_TAG"
+      - name: Upload digest
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: sessions-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digest-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish multi-arch tag
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: sessions-digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4
+
+      - name: Login to DockerHub
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PAT }}
+
+      - name: Join digests into the tag
+        run: |
+          cd "$RUNNER_TEMP/digests"
+          docker buildx imagetools create --tag "temporaliotest/omes:$IMAGE_TAG" \
+            "temporaliotest/omes@$(cat digest-amd64)" \
+            "temporaliotest/omes@$(cat digest-arm64)"
+          docker buildx imagetools inspect "temporaliotest/omes:$IMAGE_TAG"
