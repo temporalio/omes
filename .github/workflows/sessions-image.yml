@@ -68,6 +68,7 @@ jobs:
           --repo-prefix temporaliotest \
           --language python \
           --version checked-out-sdk/ \
+          --image-tag "$IMAGE_TAG" \
           --push-by-digest --metadata-file "$RUNNER_TEMP/image.json"
           jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' \
             "$RUNNER_TEMP/image.json" > "$RUNNER_TEMP/digest-$ARCH"
