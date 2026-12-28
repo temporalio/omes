@@ -179,6 +179,47 @@ func TestKitchenSink(t *testing.T) {
 				ActivityTaskCompleted`),
 		},
 		{
+			name:     "ExecActivity/DisableEager",
+			onlySDKs: []clioptions.Language{clioptions.LangPython},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+					StartToCloseTimeout: durationpb.New(5 * time.Second),
+					Locality: &ExecuteActivityAction_Remote{
+						Remote: &RemoteActivityOptions{DoNotEagerlyExecute: true},
+					},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled
+				ActivityTaskStarted
+				ActivityTaskCompleted`),
+		},
+		{
+			name:     "ExecActivity/FractionalTimeout",
+			onlySDKs: []clioptions.Language{clioptions.LangPython},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType: &ExecuteActivityAction_Timeout{
+						Timeout: &ExecuteActivityAction_TimeoutActivity{
+							FailAttempts:    1,
+							FailureDuration: durationpb.New(2900 * time.Millisecond),
+							SuccessDuration: durationpb.New(200 * time.Millisecond),
+						},
+					},
+					StartToCloseTimeout: durationpb.New(2400 * time.Millisecond),
+					RetryPolicy: &common.RetryPolicy{
+						InitialInterval: durationpb.New(100 * time.Millisecond),
+						MaximumAttempts: 2,
+					},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"timeout"}}
+				ActivityTaskStarted {"attempt":2}
+				ActivityTaskCompleted`),
+		},
+		{
 			name: "ExecActivity/GenericNoop",
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{
@@ -191,7 +232,7 @@ func TestKitchenSink(t *testing.T) {
 		},
 		{
 			name:     "ExecActivity/PriorityAndFairness",
-			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangJava},
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangJava, clioptions.LangPython},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
 					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
@@ -339,7 +380,7 @@ func TestKitchenSink(t *testing.T) {
 		},
 		{
 			name:     "ExecChildWorkflow/GeneratedOptions",
-			onlySDKs: []clioptions.Language{clioptions.LangGo},
+			onlySDKs: []clioptions.Language{clioptions.LangGo, clioptions.LangPython},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
 					WorkflowId:   "child-options",
@@ -625,7 +666,7 @@ func TestKitchenSink(t *testing.T) {
 		},
 		{
 			name:     "ExecActivity/Client/Concurrent/ExecutesActions",
-			onlySDKs: []clioptions.Language{clioptions.LangDotNet},
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangPython},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				ClientActivity(&ClientSequence{ActionSets: []*ClientActionSet{{
 					Concurrent: true,
@@ -650,7 +691,7 @@ func TestKitchenSink(t *testing.T) {
 		},
 		{
 			name:     "ContinueAsNew/WaitForSignalHandler",
-			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangJava},
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangJava, clioptions.LangPython},
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{},
 				ClientSequence: &ClientSequence{ActionSets: []*ClientActionSet{
