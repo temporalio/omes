@@ -45,7 +45,7 @@ var workerSessionsVersioningModes = []workerSessionsVersioningModeSteps{
 	{"au-mid-switch", 1, (*workerSessionsVersioningMode).autoUpgradeMidSwitch},
 	{"pinned", 1, (*workerSessionsVersioningMode).pinned},
 	{"upgrade-on-can", 1, (*workerSessionsVersioningMode).upgradeOnContinueAsNew},
-	{"ramping", 10, (*workerSessionsVersioningMode).ramping},
+	{"ramping", 20, (*workerSessionsVersioningMode).ramping},
 	{"unversioned-to-versioned", 1, (*workerSessionsVersioningMode).unversionedToVersioned},
 }
 
@@ -92,7 +92,7 @@ type workerSessionsVersioningNames struct {
 	V1 [2]string
 	V2 string
 	// Workflows are the mode's workflows. The first moves between the workers; au's second is pinned to v2, and ramping
-	// starts ten.
+	// starts twenty.
 	Workflows []string
 }
 
@@ -434,7 +434,8 @@ func (m *workerSessionsVersioningMode) ramping() error {
 			return err
 		}
 	}
-	// Each workflow's version follows from its ID, so all of them land on one version with probability 2^-9.
+	// Each workflow's version follows from its ID, so all of them land on one version with probability 2^-19: rare
+	// enough for a soak that runs this mode thousands of times a day.
 	if !slices.Contains(binders, m.names.V2) || !slices.ContainsFunc(binders, func(binder string) bool { return binder != m.names.V2 }) {
 		return fmt.Errorf("the ramp sent every workflow to one version: %v", binders)
 	}
