@@ -231,7 +231,7 @@ func TestKitchenSink(t *testing.T) {
 		},
 		{
 			name:     "ExecActivity/PriorityAndFairness",
-			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangJava, clioptions.LangPython, clioptions.LangTypeScript},
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangJava, clioptions.LangPython, clioptions.LangGo, clioptions.LangTypeScript},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
 					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
