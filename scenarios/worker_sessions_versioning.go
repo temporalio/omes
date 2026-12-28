@@ -522,22 +522,24 @@ func (m *workerSessionsVersioningMode) setRamping(buildID string, percentage flo
 func (m *workerSessionsVersioningMode) route(ctx context.Context, change func(client.WorkerDeploymentHandle) error) error {
 	handle := m.run.Client.WorkerDeploymentClient().GetHandle(m.names.Deployment)
 	if err := retryWhileNotReady(ctx, func() error { return change(handle) }); err != nil {
-		return err
+		return fmt.Errorf("setting routing: %w", err)
 	}
+	var state enumspb.RoutingConfigUpdateState
 	for {
 		response, err := m.run.Client.WorkflowService().DescribeWorkerDeployment(ctx, &workflowservice.DescribeWorkerDeploymentRequest{
 			Namespace:      m.run.Namespace,
 			DeploymentName: m.names.Deployment,
 		})
 		if err != nil {
-			return err
+			return fmt.Errorf("waiting for propagation (last state %v): %w", state, err)
 		}
-		if response.GetWorkerDeploymentInfo().GetRoutingConfigUpdateState() == enumspb.ROUTING_CONFIG_UPDATE_STATE_COMPLETED {
+		state = response.GetWorkerDeploymentInfo().GetRoutingConfigUpdateState()
+		if state == enumspb.ROUTING_CONFIG_UPDATE_STATE_COMPLETED {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("waiting for propagation (last state %v): %w", state, ctx.Err())
 		case <-time.After(workerSessionsPollInterval):
 		}
 	}
