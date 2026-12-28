@@ -204,17 +204,13 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       io.temporal.common.SearchAttributes currentSearchAttributes =
           Workflow.getTypedSearchAttributes();
 
-      if (currentSearchAttributes != null && currentSearchAttributes.size() > 0) {
-        // Explicitly preserve search attributes
-        ContinueAsNewOptions options =
-            ContinueAsNewOptions.newBuilder()
-                .setTypedSearchAttributes(currentSearchAttributes)
-                .build();
-        Workflow.continueAsNew(options, continueAsNew.getArgumentsList().get(0));
-      } else {
-        // No search attributes to preserve
-        Workflow.continueAsNew(continueAsNew.getArgumentsList().get(0));
-      }
+      ContinueAsNewOptions options =
+          currentSearchAttributes != null && currentSearchAttributes.size() > 0
+              ? ContinueAsNewOptions.newBuilder()
+                  .setTypedSearchAttributes(currentSearchAttributes)
+                  .build()
+              : null;
+      Workflow.continueAsNew(options, rawArgs(continueAsNew.getArgumentsList()));
     } else if (action.hasTimer()) {
       KitchenSink.TimerAction timer = action.getTimer();
       CancellationScope scope =
@@ -255,11 +251,22 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
       CancellationScope scope =
           Workflow.newCancellationScope(
               () -> {
-                Promise promise =
-                    Async.procedure(stub::signal, sendSignal.getSignalName(), sendSignal.getArg());
+                Promise<Void> promise =
+                    Async.procedure(
+                        stub::signal,
+                        sendSignal.getSignalName(),
+                        new RawValue(sendSignal.getArg()));
                 handlePromise(promise, sendSignal.getAwaitableChoice());
               });
       scope.run();
+    } else if (action.hasCancelWorkflow()) {
+      KitchenSink.CancelWorkflowAction cancel = action.getCancelWorkflow();
+      Workflow.newUntypedExternalWorkflowStub(
+              WorkflowExecution.newBuilder()
+                  .setWorkflowId(cancel.getWorkflowId())
+                  .setRunId(cancel.getRunId())
+                  .build())
+          .cancel();
     } else if (action.hasUpsertSearchAttributes()) {
       KitchenSink.UpsertSearchAttributesAction upsertSearchAttributes =
           action.getUpsertSearchAttributes();
@@ -341,7 +348,7 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
     }
   }
 
-  private void checkNexusOutput(KitchenSink.ExecuteNexusOperation operation, RawValue actual) {
+  static void checkNexusOutput(KitchenSink.ExecuteNexusOperation operation, RawValue actual) {
     if (!operation.hasExpectedOutput()) {
       return;
     }
@@ -354,7 +361,7 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
     }
   }
 
-  private boolean nexusPayloadsEqual(Payload expected, Payload actual) {
+  private static boolean nexusPayloadsEqual(Payload expected, Payload actual) {
     if (expected.equals(actual)) {
       return true;
     }
@@ -410,8 +417,8 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
 
               ChildWorkflowStub stub =
                   Workflow.newUntypedChildWorkflowStub(childWorkflowType, optionsBuilder.build());
-              Promise result =
-                  stub.executeAsync(RawValue.class, executeChildWorkflow.getInputList().get(0));
+              Promise<RawValue> result =
+                  stub.executeAsync(RawValue.class, rawArgs(executeChildWorkflow.getInputList()));
               boolean expectCancelled = false;
               switch (executeChildWorkflow.getAwaitableChoice().getConditionCase()) {
                 case ABANDON:
@@ -456,18 +463,6 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
 
     RetryOptions retryOptions = buildRetryOptions(executeActivity.getRetryPolicy());
 
-    Priority.Builder prio = Priority.newBuilder();
-    io.temporal.api.common.v1.Priority priority = executeActivity.getPriority();
-    if (priority.getPriorityKey() > 0) {
-      prio.setPriorityKey(priority.getPriorityKey());
-    }
-    if (!executeActivity.getFairnessKey().isEmpty()) {
-      throw new IllegalArgumentException("FairnessKey is not supported");
-    }
-    if (executeActivity.getFairnessWeight() > 0) {
-      throw new IllegalArgumentException("FairnessWeight is not supported");
-    }
-
     if (executeActivity.hasIsLocal()) {
       LocalActivityOptions.Builder builder =
           LocalActivityOptions.newBuilder()
@@ -505,7 +500,7 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
               .setVersioningIntent(getVersioningIntent(remoteOptions.getVersioningIntent()))
               .setCancellationType(getActivityCancellationType(remoteOptions.getCancellationType()))
               .setRetryOptions(retryOptions)
-              .setPriority(prio.build());
+              .setPriority(activityPriority(executeActivity));
 
       if (executeActivity.hasScheduleToCloseTimeout()) {
         builder.setScheduleToCloseTimeout(
@@ -528,6 +523,25 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
               });
       scope.run();
     }
+  }
+
+  static Object[] rawArgs(List<Payload> args) {
+    return args.stream().map(RawValue::new).toArray();
+  }
+
+  static Priority activityPriority(KitchenSink.ExecuteActivityAction activity) {
+    io.temporal.api.common.v1.Priority priority = activity.getPriority();
+    return Priority.newBuilder()
+        .setPriorityKey(priority.getPriorityKey())
+        .setFairnessKey(
+            activity.getFairnessKey().isEmpty()
+                ? priority.getFairnessKey()
+                : activity.getFairnessKey())
+        .setFairnessWeight(
+            activity.getFairnessWeight() == 0
+                ? priority.getFairnessWeight()
+                : activity.getFairnessWeight())
+        .build();
   }
 
   private void assertPayloadResult(

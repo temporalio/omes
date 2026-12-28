@@ -7,15 +7,9 @@ import java.util.Random;
 public class ActivitiesImpl implements Activities {
 
   private final WorkflowClient client;
-  private final boolean errOnUnimplemented;
 
   public ActivitiesImpl(WorkflowClient client) {
-    this(client, false);
-  }
-
-  public ActivitiesImpl(WorkflowClient client, boolean errOnUnimplemented) {
     this.client = client;
-    this.errOnUnimplemented = errOnUnimplemented;
   }
 
   @Override
@@ -40,7 +34,7 @@ public class ActivitiesImpl implements Activities {
     String workflowId = activityInfo.getWorkflowId();
     String taskQueue = activityInfo.getActivityTaskQueue();
     ClientActionExecutor executor =
-        new ClientActionExecutor(client, workflowId, taskQueue, errOnUnimplemented);
+        new ClientActionExecutor(client, workflowId, activityInfo.getRunId(), taskQueue);
     executor.executeClientSequence(clientActivity.getClientSequence());
   }
 

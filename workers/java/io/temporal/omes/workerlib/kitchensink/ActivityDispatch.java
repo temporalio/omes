@@ -1,8 +1,12 @@
 package io.temporal.omes.workerlib.kitchensink;
 
+import static io.temporal.omes.workerlib.kitchensink.KitchenSinkWorkflowImpl.toJavaDuration;
+
+import io.temporal.client.StartActivityOptions;
 import io.temporal.common.converter.RawValue;
 import io.temporal.failure.ApplicationFailure;
 import io.temporal.omes.KitchenSink;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -15,6 +19,34 @@ public final class ActivityDispatch {
   private ActivityDispatch(String type, List<Object> args) {
     this.type = type;
     this.args = args;
+  }
+
+  static StartActivityOptions.Builder standaloneOptions(
+      KitchenSink.ExecuteActivityAction activity, String id, String fallbackTaskQueue) {
+    StartActivityOptions.Builder options =
+        StartActivityOptions.newBuilder()
+            .setId(id)
+            .setTaskQueue(
+                activity.getTaskQueue().isEmpty() ? fallbackTaskQueue : activity.getTaskQueue())
+            .setPriority(KitchenSinkWorkflowImpl.activityPriority(activity));
+    if (activity.hasStartToCloseTimeout()) {
+      options.setStartToCloseTimeout(toJavaDuration(activity.getStartToCloseTimeout()));
+    } else if (!activity.hasScheduleToCloseTimeout()) {
+      options.setStartToCloseTimeout(Duration.ofSeconds(30));
+    }
+    if (activity.hasScheduleToCloseTimeout()) {
+      options.setScheduleToCloseTimeout(toJavaDuration(activity.getScheduleToCloseTimeout()));
+    }
+    if (activity.hasScheduleToStartTimeout()) {
+      options.setScheduleToStartTimeout(toJavaDuration(activity.getScheduleToStartTimeout()));
+    }
+    if (activity.hasHeartbeatTimeout()) {
+      options.setHeartbeatTimeout(toJavaDuration(activity.getHeartbeatTimeout()));
+    }
+    if (activity.hasRetryPolicy()) {
+      options.setRetryOptions(KitchenSinkWorkflowImpl.buildRetryOptions(activity.getRetryPolicy()));
+    }
+    return options;
   }
 
   static ActivityDispatch nameAndArgs(KitchenSink.ExecuteActivityAction act) {

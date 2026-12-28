@@ -1,21 +1,40 @@
 package io.temporal.omes.workerlib.kitchensink;
 
 import io.temporal.api.common.v1.WorkflowExecution;
+import io.temporal.api.enums.v1.ActivityExecutionStatus;
+import io.temporal.api.enums.v1.HistoryEventFilterType;
+import io.temporal.api.enums.v1.PendingActivityState;
 import io.temporal.api.enums.v1.WorkflowIdConflictPolicy;
+import io.temporal.api.history.v1.HistoryEvent;
 import io.temporal.api.workflowservice.v1.DescribeWorkflowExecutionRequest;
+import io.temporal.api.workflowservice.v1.GetWorkflowExecutionHistoryRequest;
+import io.temporal.api.workflowservice.v1.ResetActivityExecutionRequest;
 import io.temporal.client.ActivityClient;
 import io.temporal.client.ActivityClientOptions;
+import io.temporal.client.ActivityExecutionDescription;
+import io.temporal.client.ActivityOptionsUpdate;
+import io.temporal.client.NexusClient;
+import io.temporal.client.NexusClientOptions;
 import io.temporal.client.StartActivityOptions;
+import io.temporal.client.StartNexusOperationOptions;
+import io.temporal.client.UntypedActivityHandle;
 import io.temporal.client.UpdateOptions;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowStub;
 import io.temporal.client.WorkflowUpdateStage;
+import io.temporal.common.converter.RawValue;
 import io.temporal.failure.ApplicationFailure;
+import io.temporal.internal.common.WorkflowExecutionUtils;
 import io.temporal.omes.KitchenSink;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 public class ClientActionExecutor {
 
@@ -24,18 +43,14 @@ public class ClientActionExecutor {
   private final String workflowType = "kitchenSink";
   private final Object workflowInput = null;
   private final String taskQueue;
-  private final boolean errOnUnimplemented;
-
-  public ClientActionExecutor(WorkflowClient client, String workflowId, String taskQueue) {
-    this(client, workflowId, taskQueue, false);
-  }
+  private volatile String runId;
 
   public ClientActionExecutor(
-      WorkflowClient client, String workflowId, String taskQueue, boolean errOnUnimplemented) {
+      WorkflowClient client, String workflowId, String runId, String taskQueue) {
     this.client = client;
     this.workflowId = workflowId;
     this.taskQueue = taskQueue;
-    this.errOnUnimplemented = errOnUnimplemented;
+    this.runId = runId;
   }
 
   public void executeClientSequence(KitchenSink.ClientSequence clientSeq) {
@@ -45,6 +60,7 @@ public class ClientActionExecutor {
   }
 
   private void executeClientActionSet(KitchenSink.ClientActionSet actionSet) {
+    String currentRun = runId;
     if (actionSet.getConcurrent()) {
       List<CompletableFuture<Void>> actions = new ArrayList<>();
       for (KitchenSink.ClientAction action : actionSet.getActionsList()) {
@@ -57,16 +73,38 @@ public class ClientActionExecutor {
       }
     }
     if (actionSet.hasWaitAtEnd()) {
-      try {
-        Thread.sleep(KitchenSinkWorkflowImpl.toJavaDuration(actionSet.getWaitAtEnd()).toMillis());
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new RuntimeException(e);
-      }
+      sleep(KitchenSinkWorkflowImpl.toJavaDuration(actionSet.getWaitAtEnd()));
     }
     if (actionSet.getWaitForCurrentRunToFinishAtEnd()) {
-      throw ApplicationFailure.newNonRetryableFailure(
-          "wait_for_current_run_to_finish_at_end is not supported", "UnsupportedOperation");
+      waitForRunClose(currentRun);
+    }
+  }
+
+  private void waitForRunClose(String currentRun) {
+    WorkflowExecution execution =
+        WorkflowExecution.newBuilder().setWorkflowId(workflowId).setRunId(currentRun).build();
+    GetWorkflowExecutionHistoryRequest request =
+        GetWorkflowExecutionHistoryRequest.newBuilder()
+            .setNamespace(client.getOptions().getNamespace())
+            .setExecution(execution)
+            .setHistoryEventFilterType(HistoryEventFilterType.HISTORY_EVENT_FILTER_TYPE_CLOSE_EVENT)
+            .setWaitNewEvent(true)
+            .build();
+    while (true) {
+      var response =
+          client.getWorkflowServiceStubs().blockingStub().getWorkflowExecutionHistory(request);
+      if (response.getHistory().getEventsCount() == 0) {
+        request = request.toBuilder().setNextPageToken(response.getNextPageToken()).build();
+        continue;
+      }
+      HistoryEvent close = response.getHistory().getEvents(0);
+      if (close.hasWorkflowExecutionContinuedAsNewEventAttributes()) {
+        runId = close.getWorkflowExecutionContinuedAsNewEventAttributes().getNewExecutionRunId();
+      } else {
+        WorkflowExecutionUtils.getResultFromCloseEvent(
+            execution, Optional.of(workflowType), close, client.getOptions().getDataConverter());
+      }
+      return;
     }
   }
 
@@ -89,23 +127,43 @@ public class ClientActionExecutor {
     } else if (action.hasNestedActions()) {
       executeClientActionSet(action.getNestedActions());
     } else if (action.hasDoStandaloneNexusOperation()) {
-      if (errOnUnimplemented) {
-        throw ApplicationFailure.newNonRetryableFailure(
-            "DoStandaloneNexusOperation is not supported", "UnsupportedOperation");
-      }
-      // Skip standalone nexus operations when not erroring on unimplemented
-      System.out.println("Skipping standalone nexus operation (not implemented)");
+      executeStandaloneNexusOperation(action.getDoStandaloneNexusOperation());
     } else if (action.hasDoStandaloneActivity()) {
       executeStandaloneActivity(action.getDoStandaloneActivity());
     } else if (action.hasDoStandaloneActivityOperatorCommands()) {
-      if (errOnUnimplemented) {
-        throw ApplicationFailure.newNonRetryableFailure(
-            "DoStandaloneActivityOperatorCommands is not supported", "UnsupportedOperation");
-      }
-      System.out.println("Skipping standalone activity operator commands (not implemented)");
+      executeStandaloneActivityOperatorCommands(action.getDoStandaloneActivityOperatorCommands());
     } else {
       throw new IllegalArgumentException("Client action must have a recognized variant");
     }
+  }
+
+  private void executeStandaloneNexusOperation(KitchenSink.DoStandaloneNexusOperation action) {
+    if (!action.hasOperation()) {
+      throw new IllegalArgumentException("standalone Nexus operation requires operation");
+    }
+    KitchenSink.ExecuteNexusOperation operation = action.getOperation();
+    if (operation.hasAwaitableChoice() && !operation.getAwaitableChoice().hasWaitFinish()) {
+      throw new IllegalArgumentException("standalone Nexus operation only supports wait_finish");
+    }
+    NexusClient nexusClient =
+        NexusClient.newInstance(
+            client.getWorkflowServiceStubs(),
+            NexusClientOptions.newBuilder()
+                .setNamespace(client.getOptions().getNamespace())
+                .setDataConverter(client.getOptions().getDataConverter())
+                .build());
+    RawValue result =
+        nexusClient
+            .newUntypedNexusServiceClient(operation.getEndpoint(), "kitchen-sink")
+            .execute(
+                operation.getOperation(),
+                RawValue.class,
+                StartNexusOperationOptions.newBuilder()
+                    .setId("standalone-nexus-" + workflowId + "-" + UUID.randomUUID())
+                    .setScheduleToCloseTimeout(Duration.ofSeconds(90))
+                    .build(),
+                operation.getInput());
+    KitchenSinkWorkflowImpl.checkNexusOutput(operation, result);
   }
 
   private void executeSignalAction(KitchenSink.DoSignal signal) {
@@ -193,42 +251,144 @@ public class ClientActionExecutor {
     KitchenSink.ExecuteActivityAction act = sa.getActivity();
     ActivityDispatch dispatch = ActivityDispatch.nameAndArgs(act);
 
-    StartActivityOptions.Builder options =
-        StartActivityOptions.newBuilder()
-            .setId("standalone-" + workflowId + "-" + System.nanoTime())
-            .setTaskQueue(act.getTaskQueue())
-            .setStartToCloseTimeout(
-                KitchenSinkWorkflowImpl.toJavaDuration(act.getStartToCloseTimeout()))
-            .setRetryOptions(KitchenSinkWorkflowImpl.buildRetryOptions(act.getRetryPolicy()));
-    if (act.hasScheduleToCloseTimeout()) {
-      options.setScheduleToCloseTimeout(
-          KitchenSinkWorkflowImpl.toJavaDuration(act.getScheduleToCloseTimeout()));
-    }
-    if (act.hasScheduleToStartTimeout()) {
-      options.setScheduleToStartTimeout(
-          KitchenSinkWorkflowImpl.toJavaDuration(act.getScheduleToStartTimeout()));
-    }
-    if (act.hasHeartbeatTimeout()) {
-      options.setHeartbeatTimeout(
-          KitchenSinkWorkflowImpl.toJavaDuration(act.getHeartbeatTimeout()));
-    }
-
-    ActivityClient activityClient =
-        ActivityClient.newInstance(
-            client.getWorkflowServiceStubs(),
-            ActivityClientOptions.newBuilder()
-                .setNamespace(client.getOptions().getNamespace())
-                .build());
+    StartActivityOptions options =
+        ActivityDispatch.standaloneOptions(
+                act, "standalone-" + workflowId + "-" + UUID.randomUUID(), taskQueue)
+            .build();
     // Ask for byte[]: the payload activity returns raw bytes, and the raw converter
     // only deserializes into a byte array. The result-less execute overload asks for
     // java.lang.Void and fails on any activity that returns something. Activities
     // that return nothing send a null payload, which converts to null for any type.
     byte[] result =
-        activityClient.execute(
-            dispatch.type, byte[].class, options.build(), dispatch.args.toArray());
+        activityClient().execute(dispatch.type, byte[].class, options, dispatch.args.toArray());
     if (act.hasPayload()
         && (result == null || result.length != act.getPayload().getBytesToReturn())) {
       throw new AssertionError("standalone payload activity returned an unexpected length");
+    }
+  }
+
+  private ActivityClient activityClient() {
+    return ActivityClient.newInstance(
+        client.getWorkflowServiceStubs(),
+        ActivityClientOptions.newBuilder()
+            .setNamespace(client.getOptions().getNamespace())
+            .setDataConverter(client.getOptions().getDataConverter())
+            .build());
+  }
+
+  private void executeStandaloneActivityOperatorCommands(
+      KitchenSink.DoStandaloneActivityOperatorCommands command) {
+    if (!command.hasActivity()) {
+      throw new IllegalArgumentException(
+          "DoStandaloneActivityOperatorCommands.activity is required");
+    }
+    switch (command.getCommandType()) {
+      case COMMAND_TYPE_PAUSE:
+      case COMMAND_TYPE_RESET:
+      case COMMAND_TYPE_UPDATE:
+        break;
+      default:
+        throw new IllegalArgumentException(
+            "Unsupported activity operator command " + command.getCommandType());
+    }
+    KitchenSink.ExecuteActivityAction activity = command.getActivity();
+    ActivityDispatch dispatch = ActivityDispatch.nameAndArgs(activity);
+    String id = "standalone-activity-operator-" + UUID.randomUUID();
+    UntypedActivityHandle handle =
+        activityClient()
+            .start(
+                dispatch.type,
+                ActivityDispatch.standaloneOptions(activity, id, taskQueue).build(),
+                dispatch.args.toArray());
+    try {
+      ActivityExecutionDescription started =
+          waitForActivityState(handle, ClientActionExecutor::isStarted);
+      switch (command.getCommandType()) {
+        case COMMAND_TYPE_PAUSE:
+          handle.pause();
+          waitForActivityState(
+              handle,
+              state ->
+                  state.getStatus() == ActivityExecutionStatus.ACTIVITY_EXECUTION_STATUS_PAUSED
+                      && state.getRunState() == PendingActivityState.PENDING_ACTIVITY_STATE_PAUSED);
+          handle.unpause();
+          waitForActivityState(handle, ClientActionExecutor::isStarted);
+          break;
+        case COMMAND_TYPE_RESET:
+          Instant previousStarted = started.getLastStartedTime();
+          client
+              .getWorkflowServiceStubs()
+              .blockingStub()
+              .resetActivityExecution(
+                  ResetActivityExecutionRequest.newBuilder()
+                      .setNamespace(client.getOptions().getNamespace())
+                      .setActivityId(id)
+                      .setRunId(handle.getActivityRunId())
+                      .setIdentity(client.getOptions().getIdentity())
+                      .setResourceId("activity:" + id)
+                      .setRequestId(UUID.randomUUID().toString())
+                      .setResetHeartbeat(true)
+                      .build());
+          waitForActivityState(
+              handle,
+              state ->
+                  isStarted(state)
+                      && state.getAttempt() == 1
+                      && state.getLastStartedTime().isAfter(previousStarted));
+          break;
+        case COMMAND_TYPE_UPDATE:
+          Duration heartbeatTimeout = Duration.ofSeconds(4);
+          var options =
+              handle.updateOptions(ActivityOptionsUpdate.HEARTBEAT_TIMEOUT.set(heartbeatTimeout));
+          if (!heartbeatTimeout.equals(options.getHeartbeatTimeout())) {
+            throw new IllegalStateException(
+                "Unexpected updated activity heartbeat timeout: " + options.getHeartbeatTimeout());
+          }
+          break;
+        default:
+          throw new AssertionError(command.getCommandType());
+      }
+      handle.getResult(RawValue.class);
+    } catch (RuntimeException e) {
+      try {
+        handle.terminate("omes operator sequence failed");
+      } catch (RuntimeException cleanup) {
+        e.addSuppressed(cleanup);
+      }
+      throw e;
+    }
+  }
+
+  private static boolean isStarted(ActivityExecutionDescription state) {
+    return state.getStatus() == ActivityExecutionStatus.ACTIVITY_EXECUTION_STATUS_RUNNING
+        && state.getRunState() == PendingActivityState.PENDING_ACTIVITY_STATE_STARTED;
+  }
+
+  private static ActivityExecutionDescription waitForActivityState(
+      UntypedActivityHandle handle, Predicate<ActivityExecutionDescription> expected) {
+    long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    ActivityExecutionDescription state;
+    do {
+      state = handle.describe();
+      if (expected.test(state)) {
+        return state;
+      }
+      sleep(Duration.ofMillis(100));
+    } while (System.nanoTime() < deadline);
+    throw ApplicationFailure.newNonRetryableFailure(
+        "Standalone activity did not reach the expected state: "
+            + state.getStatus()
+            + "/"
+            + state.getRunState(),
+        "StandaloneActivityStateMismatch");
+  }
+
+  private static void sleep(Duration duration) {
+    try {
+      Thread.sleep(duration.toMillis());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new RuntimeException(e);
     }
   }
 
