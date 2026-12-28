@@ -25,7 +25,7 @@
   },
   "max_initial_actions": 10,
   "local_activities": false,
-  "enable_standalone_commands": false,
-  "enable_external_workflow_commands": false,
-  "enable_nexus_actions": false
+  "enable_standalone_commands": true,
+  "enable_external_workflow_commands": true,
+  "enable_nexus_actions": true
 }
