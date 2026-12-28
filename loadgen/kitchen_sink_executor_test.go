@@ -47,12 +47,10 @@ var (
 
 	standaloneNexusUnsupportedSDKs = map[clioptions.Language]string{
 		clioptions.LangTypeScript: "dostandalonenexusoperation is not supported",
-		clioptions.LangDotNet:     "dostandalonenexusoperation is not supported",
 	}
 
 	standaloneActivityOperatorCommandsUnsupportedSDKs = map[clioptions.Language]string{
 		clioptions.LangTypeScript: "dostandaloneactivityoperatorcommands is not supported",
-		clioptions.LangDotNet:     "dostandaloneactivityoperatorcommands is not supported",
 	}
 )
 
@@ -874,7 +872,6 @@ func TestKitchenSink(t *testing.T) {
 				ChildWorkflowExecutionCompleted`),
 			expectedUnsupportedErrs: map[clioptions.Language]string{
 				clioptions.LangTypeScript: "unrecognized action",
-				clioptions.LangDotNet:     "unrecognized action",
 			},
 		},
 		{
@@ -914,7 +911,7 @@ func TestKitchenSink(t *testing.T) {
 		},
 		{
 			name:     "CancelWorkflow/ExternalChild",
-			onlySDKs: []clioptions.Language{clioptions.LangRuby},
+			onlySDKs: []clioptions.Language{clioptions.LangRuby, clioptions.LangDotNet},
 			testInput: &TestInput{
 				WorkflowInput: &WorkflowInput{
 					InitialActions: ListActionSet(
@@ -1851,7 +1848,7 @@ func TestKitchenSink(t *testing.T) {
 		},
 		{
 			name:                       "NexusOperation/Sync/UpdateWithStart",
-			onlySDKs:                   []clioptions.Language{clioptions.LangJava},
+			onlySDKs:                   []clioptions.Language{clioptions.LangJava, clioptions.LangDotNet},
 			requiresNativeNexusHandler: true,
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				NexusOperation(&ExecuteNexusOperation{
