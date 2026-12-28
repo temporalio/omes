@@ -432,7 +432,16 @@ func launchActivity(ctx workflow.Context, ws *KSWorkflowState, act *kitchensink.
 	if err != nil {
 		return err
 	}
+	prio := act.GetPriority()
+	priority := temporal.Priority{
+		PriorityKey:    int(prio.GetPriorityKey()),
+		FairnessKey:    cmp.Or(act.GetFairnessKey(), prio.GetFairnessKey()),
+		FairnessWeight: cmp.Or(act.GetFairnessWeight(), prio.GetFairnessWeight()),
+	}
 	if act.GetIsLocal() != nil {
+		if priority.FairnessKey != "" || priority.FairnessWeight != 0 {
+			return fmt.Errorf("local activity fairness is not supported: Go SDK workflow.LocalActivityOptions has no Priority field")
+		}
 		opts := workflow.LocalActivityOptions{
 			ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
 			StartToCloseTimeout:    act.StartToCloseTimeout.AsDuration(),
@@ -444,30 +453,14 @@ func launchActivity(ctx workflow.Context, ws *KSWorkflowState, act *kitchensink.
 			return workflow.ExecuteLocalActivity(ctx, actType, args...)
 		}, act.GetAwaitableChoice())
 	} else {
-		waitForCancel := false
-		if remote := act.GetRemote(); remote != nil {
-			if remote.GetCancellationType() == kitchensink.ActivityCancellationType_WAIT_CANCELLATION_COMPLETED {
-				waitForCancel = true
-			}
-		}
-
-		var priority temporal.Priority
-		if prio := act.GetPriority(); prio != nil {
-			priority.PriorityKey = int(prio.PriorityKey)
-		}
-		if fk := act.GetFairnessKey(); fk != "" {
-			return fmt.Errorf("fairness key is not supported yet")
-		}
-		if fw := act.GetFairnessWeight(); fw > 0 {
-			return fmt.Errorf("fairness weight is not supported yet")
-		}
-
+		remote := act.GetRemote()
 		opts := workflow.ActivityOptions{
 			TaskQueue:              act.TaskQueue,
 			ScheduleToCloseTimeout: act.ScheduleToCloseTimeout.AsDuration(),
 			StartToCloseTimeout:    act.StartToCloseTimeout.AsDuration(),
 			ScheduleToStartTimeout: act.ScheduleToStartTimeout.AsDuration(),
-			WaitForCancellation:    waitForCancel,
+			WaitForCancellation:    remote.GetCancellationType() == kitchensink.ActivityCancellationType_WAIT_CANCELLATION_COMPLETED,
+			DisableEagerExecution:  remote.GetDoNotEagerlyExecute(),
 			HeartbeatTimeout:       act.HeartbeatTimeout.AsDuration(),
 			RetryPolicy:            kitchensink.ConvertFromPBRetryPolicy(act.GetRetryPolicy()),
 			Priority:               priority,
