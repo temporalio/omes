@@ -16,7 +16,7 @@ async def noop_activity():
 
 @activity.defn(name="delay")
 async def delay_activity(delay_for: Duration):
-    await asyncio.sleep(delay_for.ToSeconds())
+    await asyncio.sleep(delay_for.ToNanoseconds() / 1_000_000_000)
 
 
 @activity.defn(name="payload")
