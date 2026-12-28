@@ -4,6 +4,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from temporalio.client import Client
 from temporalio.runtime import (
@@ -35,7 +36,9 @@ def _build_tls_config(
             client_cert = cert_file.read()
         with open(tls_key_path, "rb") as key_file:
             client_key = key_file.read()
+        ca_file = Path(tls_cert_path).with_name("ca.crt")
         return TLSConfig(
+            server_root_ca_cert=ca_file.read_bytes() if ca_file.is_file() else None,
             client_cert=client_cert,
             client_private_key=client_key,
             domain=tls_server_name,
