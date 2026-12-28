@@ -157,8 +157,10 @@ public class KitchenSinkWorkflow
         }
     }
 
-    private static TimeSpan SignalWaitTimeout() => TimeSpan.FromSeconds(
-        Math.Max(1, (Workflow.Info.ExecutionTimeout ?? TimeSpan.FromSeconds(70)).TotalSeconds - 10));
+    private static TimeSpan SignalWaitTimeout() =>
+        Workflow.Info.ExecutionTimeout is { } timeout && timeout > TimeSpan.Zero
+            ? TimeSpan.FromSeconds(Math.Max(1, timeout.TotalSeconds - 10))
+            : TimeSpan.FromSeconds(60);
 
     private ApplicationFailureException MissingSignals() => new(
         $"missing signals: {string.Join(", ", expectedSignalIds.Order())}");
@@ -434,6 +436,37 @@ public class KitchenSinkWorkflow
                     afterStartedFn: _ => Workflow.WaitConditionAsync(() => started));
             }
         }
+        else if (action.SendSignal is { } sendSignal)
+        {
+            if (sendSignal.Headers.Count > 0)
+            {
+                throw new ApplicationFailureException(
+                    "External signal headers are not supported",
+                    "UnsupportedOperation", nonRetryable: true);
+            }
+            var handle = Workflow.GetExternalWorkflowHandle(
+                sendSignal.WorkflowId,
+                string.IsNullOrEmpty(sendSignal.RunId) ? null : sendSignal.RunId);
+            object[] args = sendSignal.Arg != null
+                ? new object[] { new RawValue(sendSignal.Arg) }
+                : Array.Empty<object>();
+            var options = new ExternalWorkflowSignalOptions
+            {
+                CancellationToken = tokenSrc.Token,
+            };
+            var signalTask = handle.SignalAsync(sendSignal.SignalName, args, options);
+            await HandleAwaitableChoiceAsync(
+                ToBool(signalTask),
+                tokenSrc,
+                sendSignal.AwaitableChoice);
+        }
+        else if (action.CancelWorkflow is { } cancelWorkflow)
+        {
+            var handle = Workflow.GetExternalWorkflowHandle(
+                cancelWorkflow.WorkflowId,
+                string.IsNullOrEmpty(cancelWorkflow.RunId) ? null : cancelWorkflow.RunId);
+            await handle.CancelAsync();
+        }
         else
         {
             throw new ApplicationFailureException("Unrecognized action");
@@ -442,11 +475,25 @@ public class KitchenSinkWorkflow
         return null;
     }
 
-    private static bool NexusPayloadsMatch(Payload expected, Payload actual)
+    internal static bool NexusPayloadsMatch(Payload expected, Payload actual)
     {
         if (expected.Equals(actual))
         {
             return true;
+        }
+        if (expected.Metadata.TryGetValue("messageType", out var expectedType) &&
+            actual.Metadata.TryGetValue("messageType", out var actualType) &&
+            expectedType.Equals(actualType))
+        {
+            var descriptor = KitchenSinkReflection.Descriptor.MessageTypes
+                .FirstOrDefault(m => m.FullName == expectedType.ToStringUtf8());
+            if (descriptor != null)
+            {
+                var converter = new DefaultPayloadConverter();
+                var expectedMsg = converter.ToValue(expected, descriptor.ClrType);
+                var actualMsg = converter.ToValue(actual, descriptor.ClrType);
+                return Equals(expectedMsg, actualMsg);
+            }
         }
         if (!expected.Metadata.TryGetValue("encoding", out var expectedEncoding) ||
             !actual.Metadata.TryGetValue("encoding", out var actualEncoding) ||
@@ -538,7 +585,9 @@ public class KitchenSinkWorkflow
                 ScheduleToCloseTimeout = eaa.ScheduleToCloseTimeout?.ToTimeSpan(),
                 ScheduleToStartTimeout = eaa.ScheduleToStartTimeout?.ToTimeSpan(),
                 StartToCloseTimeout = eaa.StartToCloseTimeout?.ToTimeSpan(),
+                HeartbeatTimeout = eaa.HeartbeatTimeout?.ToTimeSpan(),
                 CancellationToken = tokenSrc.Token,
+                DisableEagerActivityExecution = eaa.Remote?.DoNotEagerlyExecute ?? false,
                 Priority =
                     eaa.Priority != null ? PriorityFromProto(eaa) : null,
                 RetryPolicy =

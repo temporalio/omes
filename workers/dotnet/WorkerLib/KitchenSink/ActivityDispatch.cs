@@ -56,15 +56,22 @@ public static class ActivityDispatch
     public static Temporalio.Common.RetryPolicy RetryPolicyFromProto(
         Temporalio.Api.Common.V1.RetryPolicy proto)
     {
-        return new()
+        var policy = new Temporalio.Common.RetryPolicy
         {
-            InitialInterval = proto.InitialInterval.ToTimeSpan(),
-            BackoffCoefficient = (float)proto.BackoffCoefficient,
             MaximumInterval = proto.MaximumInterval?.ToTimeSpan(),
             MaximumAttempts = proto.MaximumAttempts,
             NonRetryableErrorTypes = proto.NonRetryableErrorTypes.Count == 0
                 ? null
                 : proto.NonRetryableErrorTypes
         };
+        if (proto.InitialInterval != null)
+        {
+            policy.InitialInterval = proto.InitialInterval.ToTimeSpan();
+        }
+        if (proto.BackoffCoefficient != 0)
+        {
+            policy.BackoffCoefficient = (float)proto.BackoffCoefficient;
+        }
+        return policy;
     }
 }
