@@ -37,6 +37,9 @@ from protos.kitchen_sink_pb2 import (
     WorkflowState,
 )
 
+with workflow.unsafe.imports_passed_through():
+    from workflow_commands import remote_activity_eager_option
+
 KITCHEN_SINK_SERVICE_NAME = "kitchen-sink"
 
 
@@ -352,40 +355,41 @@ def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
             # TODO: cancel type can be in local
         )
     else:
-        if execute_activity.remote.do_not_eagerly_execute:
-            raise exceptions.ApplicationError(
-                "do_not_eagerly_execute is unsupported", non_retryable=True
-            )
         priority = Priority(
             priority_key=execute_activity.priority.priority_key or None,
             fairness_key=execute_activity.fairness_key or None,
             fairness_weight=execute_activity.fairness_weight or None,
         )
-        activity_task = workflow.start_activity(
-            activity=act_type,
-            args=args,
-            task_queue=execute_activity.task_queue,
-            schedule_to_close_timeout=timeout_or_none(
-                execute_activity, "schedule_to_close_timeout"
-            ),
-            start_to_close_timeout=timeout_or_none(
-                execute_activity, "start_to_close_timeout"
-            ),
-            schedule_to_start_timeout=timeout_or_none(
-                execute_activity, "schedule_to_start_timeout"
-            ),
-            heartbeat_timeout=timeout_or_none(execute_activity, "heartbeat_timeout"),
-            retry_policy=retry_policy_or_none(execute_activity),
-            cancellation_type=convert_act_cancel_type(
-                execute_activity.remote.cancellation_type
-            ),
-            priority=priority,
-            versioning_intent=workflow.VersioningIntent(
-                execute_activity.remote.versioning_intent
+        with remote_activity_eager_option(
+            execute_activity.remote.do_not_eagerly_execute
+        ):
+            activity_task = workflow.start_activity(
+                activity=act_type,
+                args=args,
+                task_queue=execute_activity.task_queue,
+                schedule_to_close_timeout=timeout_or_none(
+                    execute_activity, "schedule_to_close_timeout"
+                ),
+                start_to_close_timeout=timeout_or_none(
+                    execute_activity, "start_to_close_timeout"
+                ),
+                schedule_to_start_timeout=timeout_or_none(
+                    execute_activity, "schedule_to_start_timeout"
+                ),
+                heartbeat_timeout=timeout_or_none(
+                    execute_activity, "heartbeat_timeout"
+                ),
+                retry_policy=retry_policy_or_none(execute_activity),
+                cancellation_type=convert_act_cancel_type(
+                    execute_activity.remote.cancellation_type
+                ),
+                priority=priority,
+                versioning_intent=workflow.VersioningIntent(
+                    execute_activity.remote.versioning_intent
+                )
+                if execute_activity.remote.versioning_intent
+                else None,
             )
-            if execute_activity.remote.versioning_intent
-            else None,
-        )
 
     return activity_task
 

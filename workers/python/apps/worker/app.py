@@ -15,6 +15,7 @@ from activities import (
 from harness import App, WorkerContext, default_client_factory
 from kitchen_sink import KitchenSinkWorkflow
 from nexus_service import KitchenSinkNexusServiceHandler
+from workflow_commands import KitchenSinkActivityInterceptor
 
 
 def build_worker(client: Client, context: WorkerContext) -> Worker:
@@ -37,6 +38,7 @@ def build_worker(client: Client, context: WorkerContext) -> Worker:
             ),
         ],
         nexus_service_handlers=[KitchenSinkNexusServiceHandler()],
+        interceptors=[KitchenSinkActivityInterceptor()],
         **context.worker_kwargs,
     )
 
