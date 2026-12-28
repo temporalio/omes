@@ -52,14 +52,16 @@ WAIT_CANCELLATION_COMPLETED: ActivityCancellationType
 ABANDON: ActivityCancellationType
 
 class TestInput(_message.Message):
-    __slots__ = ("workflow_input", "client_sequence", "with_start_action")
+    __slots__ = ("workflow_input", "client_sequence", "with_start_action", "expect_workflow_canceled")
     WORKFLOW_INPUT_FIELD_NUMBER: _ClassVar[int]
     CLIENT_SEQUENCE_FIELD_NUMBER: _ClassVar[int]
     WITH_START_ACTION_FIELD_NUMBER: _ClassVar[int]
+    EXPECT_WORKFLOW_CANCELED_FIELD_NUMBER: _ClassVar[int]
     workflow_input: WorkflowInput
     client_sequence: ClientSequence
     with_start_action: WithStartClientAction
-    def __init__(self, workflow_input: _Optional[_Union[WorkflowInput, _Mapping]] = ..., client_sequence: _Optional[_Union[ClientSequence, _Mapping]] = ..., with_start_action: _Optional[_Union[WithStartClientAction, _Mapping]] = ...) -> None: ...
+    expect_workflow_canceled: bool
+    def __init__(self, workflow_input: _Optional[_Union[WorkflowInput, _Mapping]] = ..., client_sequence: _Optional[_Union[ClientSequence, _Mapping]] = ..., with_start_action: _Optional[_Union[WithStartClientAction, _Mapping]] = ..., expect_workflow_canceled: bool = ...) -> None: ...
 
 class ClientSequence(_message.Message):
     __slots__ = ("action_sets",)
@@ -88,7 +90,7 @@ class WithStartClientAction(_message.Message):
     def __init__(self, do_signal: _Optional[_Union[DoSignal, _Mapping]] = ..., do_update: _Optional[_Union[DoUpdate, _Mapping]] = ...) -> None: ...
 
 class ClientAction(_message.Message):
-    __slots__ = ("do_signal", "do_query", "do_update", "nested_actions", "do_describe", "do_standalone_nexus_operation", "do_standalone_activity", "do_standalone_activity_operator_commands")
+    __slots__ = ("do_signal", "do_query", "do_update", "nested_actions", "do_describe", "do_standalone_nexus_operation", "do_standalone_activity", "do_standalone_activity_operator_commands", "do_cancel")
     DO_SIGNAL_FIELD_NUMBER: _ClassVar[int]
     DO_QUERY_FIELD_NUMBER: _ClassVar[int]
     DO_UPDATE_FIELD_NUMBER: _ClassVar[int]
@@ -97,6 +99,7 @@ class ClientAction(_message.Message):
     DO_STANDALONE_NEXUS_OPERATION_FIELD_NUMBER: _ClassVar[int]
     DO_STANDALONE_ACTIVITY_FIELD_NUMBER: _ClassVar[int]
     DO_STANDALONE_ACTIVITY_OPERATOR_COMMANDS_FIELD_NUMBER: _ClassVar[int]
+    DO_CANCEL_FIELD_NUMBER: _ClassVar[int]
     do_signal: DoSignal
     do_query: DoQuery
     do_update: DoUpdate
@@ -105,7 +108,14 @@ class ClientAction(_message.Message):
     do_standalone_nexus_operation: DoStandaloneNexusOperation
     do_standalone_activity: DoStandaloneActivity
     do_standalone_activity_operator_commands: DoStandaloneActivityOperatorCommands
-    def __init__(self, do_signal: _Optional[_Union[DoSignal, _Mapping]] = ..., do_query: _Optional[_Union[DoQuery, _Mapping]] = ..., do_update: _Optional[_Union[DoUpdate, _Mapping]] = ..., nested_actions: _Optional[_Union[ClientActionSet, _Mapping]] = ..., do_describe: _Optional[_Union[DoDescribe, _Mapping]] = ..., do_standalone_nexus_operation: _Optional[_Union[DoStandaloneNexusOperation, _Mapping]] = ..., do_standalone_activity: _Optional[_Union[DoStandaloneActivity, _Mapping]] = ..., do_standalone_activity_operator_commands: _Optional[_Union[DoStandaloneActivityOperatorCommands, _Mapping]] = ...) -> None: ...
+    do_cancel: DoCancel
+    def __init__(self, do_signal: _Optional[_Union[DoSignal, _Mapping]] = ..., do_query: _Optional[_Union[DoQuery, _Mapping]] = ..., do_update: _Optional[_Union[DoUpdate, _Mapping]] = ..., nested_actions: _Optional[_Union[ClientActionSet, _Mapping]] = ..., do_describe: _Optional[_Union[DoDescribe, _Mapping]] = ..., do_standalone_nexus_operation: _Optional[_Union[DoStandaloneNexusOperation, _Mapping]] = ..., do_standalone_activity: _Optional[_Union[DoStandaloneActivity, _Mapping]] = ..., do_standalone_activity_operator_commands: _Optional[_Union[DoStandaloneActivityOperatorCommands, _Mapping]] = ..., do_cancel: _Optional[_Union[DoCancel, _Mapping]] = ...) -> None: ...
+
+class DoCancel(_message.Message):
+    __slots__ = ("reason",)
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    reason: str
+    def __init__(self, reason: _Optional[str] = ...) -> None: ...
 
 class DoStandaloneNexusOperation(_message.Message):
     __slots__ = ("operation",)
@@ -214,16 +224,26 @@ class WorkflowState(_message.Message):
     def __init__(self, kvs: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class WorkflowInput(_message.Message):
-    __slots__ = ("initial_actions", "expected_signal_count", "expected_signal_ids", "received_signal_ids")
+    __slots__ = ("initial_actions", "expected_signal_count", "expected_signal_ids", "received_signal_ids", "on_cancel")
     INITIAL_ACTIONS_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_SIGNAL_COUNT_FIELD_NUMBER: _ClassVar[int]
     EXPECTED_SIGNAL_IDS_FIELD_NUMBER: _ClassVar[int]
     RECEIVED_SIGNAL_IDS_FIELD_NUMBER: _ClassVar[int]
+    ON_CANCEL_FIELD_NUMBER: _ClassVar[int]
     initial_actions: _containers.RepeatedCompositeFieldContainer[ActionSet]
     expected_signal_count: int
     expected_signal_ids: _containers.RepeatedScalarFieldContainer[int]
     received_signal_ids: _containers.RepeatedScalarFieldContainer[int]
-    def __init__(self, initial_actions: _Optional[_Iterable[_Union[ActionSet, _Mapping]]] = ..., expected_signal_count: _Optional[int] = ..., expected_signal_ids: _Optional[_Iterable[int]] = ..., received_signal_ids: _Optional[_Iterable[int]] = ...) -> None: ...
+    on_cancel: WorkflowCancelBehavior
+    def __init__(self, initial_actions: _Optional[_Iterable[_Union[ActionSet, _Mapping]]] = ..., expected_signal_count: _Optional[int] = ..., expected_signal_ids: _Optional[_Iterable[int]] = ..., received_signal_ids: _Optional[_Iterable[int]] = ..., on_cancel: _Optional[_Union[WorkflowCancelBehavior, _Mapping]] = ...) -> None: ...
+
+class WorkflowCancelBehavior(_message.Message):
+    __slots__ = ("cleanup_actions", "swallow_cancel")
+    CLEANUP_ACTIONS_FIELD_NUMBER: _ClassVar[int]
+    SWALLOW_CANCEL_FIELD_NUMBER: _ClassVar[int]
+    cleanup_actions: ActionSet
+    swallow_cancel: bool
+    def __init__(self, cleanup_actions: _Optional[_Union[ActionSet, _Mapping]] = ..., swallow_cancel: bool = ...) -> None: ...
 
 class ActionSet(_message.Message):
     __slots__ = ("actions", "concurrent")

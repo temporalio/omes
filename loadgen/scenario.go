@@ -580,7 +580,13 @@ func (r *Run) ExecuteKitchenSinkWorkflow(ctx context.Context, options *KitchenSi
 		}()
 	}
 
+	expectCanceled := options.Params.GetExpectWorkflowCanceled()
 	executeErr := executor.Handle.Get(cancelCtx, nil)
+	if expectCanceled && isWorkflowCanceledError(executeErr) {
+		executeErr = nil
+	} else if expectCanceled && executeErr == nil {
+		executeErr = fmt.Errorf("expected kitchen sink workflow to complete as canceled, but it completed normally")
+	}
 	if executeErr != nil {
 		cancel()
 	}
@@ -599,6 +605,20 @@ func (r *Run) ExecuteKitchenSinkWorkflow(ctx context.Context, options *KitchenSi
 		}
 	}
 	return errors.Join(clientActionsErr, executeErr)
+}
+
+// isWorkflowCanceledError returns true only when err represents cancellation of the
+// workflow execution itself (a direct *temporal.CanceledError or a *temporal.WorkflowExecutionError
+// directly wrapping *temporal.CanceledError), not a failed workflow whose cause wraps a canceled
+// child workflow or activity.
+func isWorkflowCanceledError(err error) bool {
+	var wfErr *temporal.WorkflowExecutionError
+	if errors.As(err, &wfErr) {
+		_, ok := wfErr.Unwrap().(*temporal.CanceledError)
+		return ok
+	}
+	_, ok := err.(*temporal.CanceledError)
+	return ok
 }
 
 // ExecuteAnyWorkflow wraps calls to the client executing workflows to include some logging,

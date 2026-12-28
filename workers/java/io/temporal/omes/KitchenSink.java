@@ -678,37 +678,30 @@ public final class KitchenSink {
     io.temporal.omes.KitchenSink.ClientSequenceOrBuilder getClientSequenceOrBuilder();
 
     /**
-     * <pre>
-     * Technically worker options should be known as well. We don't have any common format for that
-     * and creating one feels overkill to start with. Requiring the harness to print the config at
-     * startup seems good enough for now.
-     * </pre>
-     *
      * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
      * @return Whether the withStartAction field is set.
      */
     boolean hasWithStartAction();
     /**
-     * <pre>
-     * Technically worker options should be known as well. We don't have any common format for that
-     * and creating one feels overkill to start with. Requiring the harness to print the config at
-     * startup seems good enough for now.
-     * </pre>
-     *
      * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
      * @return The withStartAction.
      */
     io.temporal.omes.KitchenSink.WithStartClientAction getWithStartAction();
     /**
-     * <pre>
-     * Technically worker options should be known as well. We don't have any common format for that
-     * and creating one feels overkill to start with. Requiring the harness to print the config at
-     * startup seems good enough for now.
-     * </pre>
-     *
      * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
      */
     io.temporal.omes.KitchenSink.WithStartClientActionOrBuilder getWithStartActionOrBuilder();
+
+    /**
+     * <pre>
+     * If true, the load generator expects the top-level workflow execution to complete as canceled
+     * (COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION / WorkflowExecutionCanceled).
+     * </pre>
+     *
+     * <code>bool expect_workflow_canceled = 4;</code>
+     * @return The expectWorkflowCanceled.
+     */
+    boolean getExpectWorkflowCanceled();
   }
   /**
    * <pre>
@@ -806,12 +799,6 @@ public final class KitchenSink {
     public static final int WITH_START_ACTION_FIELD_NUMBER = 3;
     private io.temporal.omes.KitchenSink.WithStartClientAction withStartAction_;
     /**
-     * <pre>
-     * Technically worker options should be known as well. We don't have any common format for that
-     * and creating one feels overkill to start with. Requiring the harness to print the config at
-     * startup seems good enough for now.
-     * </pre>
-     *
      * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
      * @return Whether the withStartAction field is set.
      */
@@ -820,12 +807,6 @@ public final class KitchenSink {
       return ((bitField0_ & 0x00000004) != 0);
     }
     /**
-     * <pre>
-     * Technically worker options should be known as well. We don't have any common format for that
-     * and creating one feels overkill to start with. Requiring the harness to print the config at
-     * startup seems good enough for now.
-     * </pre>
-     *
      * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
      * @return The withStartAction.
      */
@@ -834,17 +815,27 @@ public final class KitchenSink {
       return withStartAction_ == null ? io.temporal.omes.KitchenSink.WithStartClientAction.getDefaultInstance() : withStartAction_;
     }
     /**
-     * <pre>
-     * Technically worker options should be known as well. We don't have any common format for that
-     * and creating one feels overkill to start with. Requiring the harness to print the config at
-     * startup seems good enough for now.
-     * </pre>
-     *
      * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
      */
     @java.lang.Override
     public io.temporal.omes.KitchenSink.WithStartClientActionOrBuilder getWithStartActionOrBuilder() {
       return withStartAction_ == null ? io.temporal.omes.KitchenSink.WithStartClientAction.getDefaultInstance() : withStartAction_;
+    }
+
+    public static final int EXPECT_WORKFLOW_CANCELED_FIELD_NUMBER = 4;
+    private boolean expectWorkflowCanceled_ = false;
+    /**
+     * <pre>
+     * If true, the load generator expects the top-level workflow execution to complete as canceled
+     * (COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION / WorkflowExecutionCanceled).
+     * </pre>
+     *
+     * <code>bool expect_workflow_canceled = 4;</code>
+     * @return The expectWorkflowCanceled.
+     */
+    @java.lang.Override
+    public boolean getExpectWorkflowCanceled() {
+      return expectWorkflowCanceled_;
     }
 
     private byte memoizedIsInitialized = -1;
@@ -870,6 +861,9 @@ public final class KitchenSink {
       if (((bitField0_ & 0x00000004) != 0)) {
         output.writeMessage(3, getWithStartAction());
       }
+      if (expectWorkflowCanceled_ != false) {
+        output.writeBool(4, expectWorkflowCanceled_);
+      }
       getUnknownFields().writeTo(output);
     }
 
@@ -890,6 +884,10 @@ public final class KitchenSink {
       if (((bitField0_ & 0x00000004) != 0)) {
         size += com.google.protobuf.CodedOutputStream
           .computeMessageSize(3, getWithStartAction());
+      }
+      if (expectWorkflowCanceled_ != false) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeBoolSize(4, expectWorkflowCanceled_);
       }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
@@ -921,6 +919,8 @@ public final class KitchenSink {
         if (!getWithStartAction()
             .equals(other.getWithStartAction())) return false;
       }
+      if (getExpectWorkflowCanceled()
+          != other.getExpectWorkflowCanceled()) return false;
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -944,6 +944,9 @@ public final class KitchenSink {
         hash = (37 * hash) + WITH_START_ACTION_FIELD_NUMBER;
         hash = (53 * hash) + getWithStartAction().hashCode();
       }
+      hash = (37 * hash) + EXPECT_WORKFLOW_CANCELED_FIELD_NUMBER;
+      hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+          getExpectWorkflowCanceled());
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
       return hash;
@@ -1103,6 +1106,7 @@ public final class KitchenSink {
           withStartActionBuilder_.dispose();
           withStartActionBuilder_ = null;
         }
+        expectWorkflowCanceled_ = false;
         return this;
       }
 
@@ -1154,6 +1158,9 @@ public final class KitchenSink {
               ? withStartAction_
               : withStartActionBuilder_.build();
           to_bitField0_ |= 0x00000004;
+        }
+        if (((from_bitField0_ & 0x00000008) != 0)) {
+          result.expectWorkflowCanceled_ = expectWorkflowCanceled_;
         }
         result.bitField0_ |= to_bitField0_;
       }
@@ -1211,6 +1218,9 @@ public final class KitchenSink {
         if (other.hasWithStartAction()) {
           mergeWithStartAction(other.getWithStartAction());
         }
+        if (other.getExpectWorkflowCanceled() != false) {
+          setExpectWorkflowCanceled(other.getExpectWorkflowCanceled());
+        }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
         return this;
@@ -1258,6 +1268,11 @@ public final class KitchenSink {
                 bitField0_ |= 0x00000004;
                 break;
               } // case 26
+              case 32: {
+                expectWorkflowCanceled_ = input.readBool();
+                bitField0_ |= 0x00000008;
+                break;
+              } // case 32
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -1521,12 +1536,6 @@ public final class KitchenSink {
       private com.google.protobuf.SingleFieldBuilderV3<
           io.temporal.omes.KitchenSink.WithStartClientAction, io.temporal.omes.KitchenSink.WithStartClientAction.Builder, io.temporal.omes.KitchenSink.WithStartClientActionOrBuilder> withStartActionBuilder_;
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        * @return Whether the withStartAction field is set.
        */
@@ -1534,12 +1543,6 @@ public final class KitchenSink {
         return ((bitField0_ & 0x00000004) != 0);
       }
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        * @return The withStartAction.
        */
@@ -1551,12 +1554,6 @@ public final class KitchenSink {
         }
       }
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        */
       public Builder setWithStartAction(io.temporal.omes.KitchenSink.WithStartClientAction value) {
@@ -1573,12 +1570,6 @@ public final class KitchenSink {
         return this;
       }
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        */
       public Builder setWithStartAction(
@@ -1593,12 +1584,6 @@ public final class KitchenSink {
         return this;
       }
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        */
       public Builder mergeWithStartAction(io.temporal.omes.KitchenSink.WithStartClientAction value) {
@@ -1620,12 +1605,6 @@ public final class KitchenSink {
         return this;
       }
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        */
       public Builder clearWithStartAction() {
@@ -1639,12 +1618,6 @@ public final class KitchenSink {
         return this;
       }
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        */
       public io.temporal.omes.KitchenSink.WithStartClientAction.Builder getWithStartActionBuilder() {
@@ -1653,12 +1626,6 @@ public final class KitchenSink {
         return getWithStartActionFieldBuilder().getBuilder();
       }
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        */
       public io.temporal.omes.KitchenSink.WithStartClientActionOrBuilder getWithStartActionOrBuilder() {
@@ -1670,12 +1637,6 @@ public final class KitchenSink {
         }
       }
       /**
-       * <pre>
-       * Technically worker options should be known as well. We don't have any common format for that
-       * and creating one feels overkill to start with. Requiring the harness to print the config at
-       * startup seems good enough for now.
-       * </pre>
-       *
        * <code>.temporal.omes.kitchen_sink.WithStartClientAction with_start_action = 3;</code>
        */
       private com.google.protobuf.SingleFieldBuilderV3<
@@ -1690,6 +1651,53 @@ public final class KitchenSink {
           withStartAction_ = null;
         }
         return withStartActionBuilder_;
+      }
+
+      private boolean expectWorkflowCanceled_ ;
+      /**
+       * <pre>
+       * If true, the load generator expects the top-level workflow execution to complete as canceled
+       * (COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION / WorkflowExecutionCanceled).
+       * </pre>
+       *
+       * <code>bool expect_workflow_canceled = 4;</code>
+       * @return The expectWorkflowCanceled.
+       */
+      @java.lang.Override
+      public boolean getExpectWorkflowCanceled() {
+        return expectWorkflowCanceled_;
+      }
+      /**
+       * <pre>
+       * If true, the load generator expects the top-level workflow execution to complete as canceled
+       * (COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION / WorkflowExecutionCanceled).
+       * </pre>
+       *
+       * <code>bool expect_workflow_canceled = 4;</code>
+       * @param value The expectWorkflowCanceled to set.
+       * @return This builder for chaining.
+       */
+      public Builder setExpectWorkflowCanceled(boolean value) {
+
+        expectWorkflowCanceled_ = value;
+        bitField0_ |= 0x00000008;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * If true, the load generator expects the top-level workflow execution to complete as canceled
+       * (COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION / WorkflowExecutionCanceled).
+       * </pre>
+       *
+       * <code>bool expect_workflow_canceled = 4;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearExpectWorkflowCanceled() {
+        bitField0_ = (bitField0_ & ~0x00000008);
+        expectWorkflowCanceled_ = false;
+        onChanged();
+        return this;
       }
       @java.lang.Override
       public final Builder setUnknownFields(
@@ -4841,6 +4849,21 @@ public final class KitchenSink {
      */
     io.temporal.omes.KitchenSink.DoStandaloneActivityOperatorCommandsOrBuilder getDoStandaloneActivityOperatorCommandsOrBuilder();
 
+    /**
+     * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+     * @return Whether the doCancel field is set.
+     */
+    boolean hasDoCancel();
+    /**
+     * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+     * @return The doCancel.
+     */
+    io.temporal.omes.KitchenSink.DoCancel getDoCancel();
+    /**
+     * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+     */
+    io.temporal.omes.KitchenSink.DoCancelOrBuilder getDoCancelOrBuilder();
+
     io.temporal.omes.KitchenSink.ClientAction.VariantCase getVariantCase();
   }
   /**
@@ -4892,6 +4915,7 @@ public final class KitchenSink {
       DO_STANDALONE_NEXUS_OPERATION(6),
       DO_STANDALONE_ACTIVITY(7),
       DO_STANDALONE_ACTIVITY_OPERATOR_COMMANDS(8),
+      DO_CANCEL(9),
       VARIANT_NOT_SET(0);
       private final int value;
       private VariantCase(int value) {
@@ -4917,6 +4941,7 @@ public final class KitchenSink {
           case 6: return DO_STANDALONE_NEXUS_OPERATION;
           case 7: return DO_STANDALONE_ACTIVITY;
           case 8: return DO_STANDALONE_ACTIVITY_OPERATOR_COMMANDS;
+          case 9: return DO_CANCEL;
           case 0: return VARIANT_NOT_SET;
           default: return null;
         }
@@ -5180,6 +5205,37 @@ public final class KitchenSink {
       return io.temporal.omes.KitchenSink.DoStandaloneActivityOperatorCommands.getDefaultInstance();
     }
 
+    public static final int DO_CANCEL_FIELD_NUMBER = 9;
+    /**
+     * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+     * @return Whether the doCancel field is set.
+     */
+    @java.lang.Override
+    public boolean hasDoCancel() {
+      return variantCase_ == 9;
+    }
+    /**
+     * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+     * @return The doCancel.
+     */
+    @java.lang.Override
+    public io.temporal.omes.KitchenSink.DoCancel getDoCancel() {
+      if (variantCase_ == 9) {
+         return (io.temporal.omes.KitchenSink.DoCancel) variant_;
+      }
+      return io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance();
+    }
+    /**
+     * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+     */
+    @java.lang.Override
+    public io.temporal.omes.KitchenSink.DoCancelOrBuilder getDoCancelOrBuilder() {
+      if (variantCase_ == 9) {
+         return (io.temporal.omes.KitchenSink.DoCancel) variant_;
+      }
+      return io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance();
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -5217,6 +5273,9 @@ public final class KitchenSink {
       }
       if (variantCase_ == 8) {
         output.writeMessage(8, (io.temporal.omes.KitchenSink.DoStandaloneActivityOperatorCommands) variant_);
+      }
+      if (variantCase_ == 9) {
+        output.writeMessage(9, (io.temporal.omes.KitchenSink.DoCancel) variant_);
       }
       getUnknownFields().writeTo(output);
     }
@@ -5258,6 +5317,10 @@ public final class KitchenSink {
       if (variantCase_ == 8) {
         size += com.google.protobuf.CodedOutputStream
           .computeMessageSize(8, (io.temporal.omes.KitchenSink.DoStandaloneActivityOperatorCommands) variant_);
+      }
+      if (variantCase_ == 9) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(9, (io.temporal.omes.KitchenSink.DoCancel) variant_);
       }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
@@ -5308,6 +5371,10 @@ public final class KitchenSink {
           if (!getDoStandaloneActivityOperatorCommands()
               .equals(other.getDoStandaloneActivityOperatorCommands())) return false;
           break;
+        case 9:
+          if (!getDoCancel()
+              .equals(other.getDoCancel())) return false;
+          break;
         case 0:
         default:
       }
@@ -5354,6 +5421,10 @@ public final class KitchenSink {
         case 8:
           hash = (37 * hash) + DO_STANDALONE_ACTIVITY_OPERATOR_COMMANDS_FIELD_NUMBER;
           hash = (53 * hash) + getDoStandaloneActivityOperatorCommands().hashCode();
+          break;
+        case 9:
+          hash = (37 * hash) + DO_CANCEL_FIELD_NUMBER;
+          hash = (53 * hash) + getDoCancel().hashCode();
           break;
         case 0:
         default:
@@ -5513,6 +5584,9 @@ public final class KitchenSink {
         if (doStandaloneActivityOperatorCommandsBuilder_ != null) {
           doStandaloneActivityOperatorCommandsBuilder_.clear();
         }
+        if (doCancelBuilder_ != null) {
+          doCancelBuilder_.clear();
+        }
         variantCase_ = 0;
         variant_ = null;
         return this;
@@ -5585,6 +5659,10 @@ public final class KitchenSink {
         if (variantCase_ == 8 &&
             doStandaloneActivityOperatorCommandsBuilder_ != null) {
           result.variant_ = doStandaloneActivityOperatorCommandsBuilder_.build();
+        }
+        if (variantCase_ == 9 &&
+            doCancelBuilder_ != null) {
+          result.variant_ = doCancelBuilder_.build();
         }
       }
 
@@ -5663,6 +5741,10 @@ public final class KitchenSink {
           }
           case DO_STANDALONE_ACTIVITY_OPERATOR_COMMANDS: {
             mergeDoStandaloneActivityOperatorCommands(other.getDoStandaloneActivityOperatorCommands());
+            break;
+          }
+          case DO_CANCEL: {
+            mergeDoCancel(other.getDoCancel());
             break;
           }
           case VARIANT_NOT_SET: {
@@ -5751,6 +5833,13 @@ public final class KitchenSink {
                 variantCase_ = 8;
                 break;
               } // case 66
+              case 74: {
+                input.readMessage(
+                    getDoCancelFieldBuilder().getBuilder(),
+                    extensionRegistry);
+                variantCase_ = 9;
+                break;
+              } // case 74
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -6918,6 +7007,148 @@ public final class KitchenSink {
         onChanged();
         return doStandaloneActivityOperatorCommandsBuilder_;
       }
+
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.temporal.omes.KitchenSink.DoCancel, io.temporal.omes.KitchenSink.DoCancel.Builder, io.temporal.omes.KitchenSink.DoCancelOrBuilder> doCancelBuilder_;
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       * @return Whether the doCancel field is set.
+       */
+      @java.lang.Override
+      public boolean hasDoCancel() {
+        return variantCase_ == 9;
+      }
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       * @return The doCancel.
+       */
+      @java.lang.Override
+      public io.temporal.omes.KitchenSink.DoCancel getDoCancel() {
+        if (doCancelBuilder_ == null) {
+          if (variantCase_ == 9) {
+            return (io.temporal.omes.KitchenSink.DoCancel) variant_;
+          }
+          return io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance();
+        } else {
+          if (variantCase_ == 9) {
+            return doCancelBuilder_.getMessage();
+          }
+          return io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance();
+        }
+      }
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       */
+      public Builder setDoCancel(io.temporal.omes.KitchenSink.DoCancel value) {
+        if (doCancelBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          variant_ = value;
+          onChanged();
+        } else {
+          doCancelBuilder_.setMessage(value);
+        }
+        variantCase_ = 9;
+        return this;
+      }
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       */
+      public Builder setDoCancel(
+          io.temporal.omes.KitchenSink.DoCancel.Builder builderForValue) {
+        if (doCancelBuilder_ == null) {
+          variant_ = builderForValue.build();
+          onChanged();
+        } else {
+          doCancelBuilder_.setMessage(builderForValue.build());
+        }
+        variantCase_ = 9;
+        return this;
+      }
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       */
+      public Builder mergeDoCancel(io.temporal.omes.KitchenSink.DoCancel value) {
+        if (doCancelBuilder_ == null) {
+          if (variantCase_ == 9 &&
+              variant_ != io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance()) {
+            variant_ = io.temporal.omes.KitchenSink.DoCancel.newBuilder((io.temporal.omes.KitchenSink.DoCancel) variant_)
+                .mergeFrom(value).buildPartial();
+          } else {
+            variant_ = value;
+          }
+          onChanged();
+        } else {
+          if (variantCase_ == 9) {
+            doCancelBuilder_.mergeFrom(value);
+          } else {
+            doCancelBuilder_.setMessage(value);
+          }
+        }
+        variantCase_ = 9;
+        return this;
+      }
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       */
+      public Builder clearDoCancel() {
+        if (doCancelBuilder_ == null) {
+          if (variantCase_ == 9) {
+            variantCase_ = 0;
+            variant_ = null;
+            onChanged();
+          }
+        } else {
+          if (variantCase_ == 9) {
+            variantCase_ = 0;
+            variant_ = null;
+          }
+          doCancelBuilder_.clear();
+        }
+        return this;
+      }
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       */
+      public io.temporal.omes.KitchenSink.DoCancel.Builder getDoCancelBuilder() {
+        return getDoCancelFieldBuilder().getBuilder();
+      }
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       */
+      @java.lang.Override
+      public io.temporal.omes.KitchenSink.DoCancelOrBuilder getDoCancelOrBuilder() {
+        if ((variantCase_ == 9) && (doCancelBuilder_ != null)) {
+          return doCancelBuilder_.getMessageOrBuilder();
+        } else {
+          if (variantCase_ == 9) {
+            return (io.temporal.omes.KitchenSink.DoCancel) variant_;
+          }
+          return io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance();
+        }
+      }
+      /**
+       * <code>.temporal.omes.kitchen_sink.DoCancel do_cancel = 9;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.temporal.omes.KitchenSink.DoCancel, io.temporal.omes.KitchenSink.DoCancel.Builder, io.temporal.omes.KitchenSink.DoCancelOrBuilder> 
+          getDoCancelFieldBuilder() {
+        if (doCancelBuilder_ == null) {
+          if (!(variantCase_ == 9)) {
+            variant_ = io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance();
+          }
+          doCancelBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              io.temporal.omes.KitchenSink.DoCancel, io.temporal.omes.KitchenSink.DoCancel.Builder, io.temporal.omes.KitchenSink.DoCancelOrBuilder>(
+                  (io.temporal.omes.KitchenSink.DoCancel) variant_,
+                  getParentForChildren(),
+                  isClean());
+          variant_ = null;
+        }
+        variantCase_ = 9;
+        onChanged();
+        return doCancelBuilder_;
+      }
       @java.lang.Override
       public final Builder setUnknownFields(
           final com.google.protobuf.UnknownFieldSet unknownFields) {
@@ -6977,6 +7208,602 @@ public final class KitchenSink {
 
     @java.lang.Override
     public io.temporal.omes.KitchenSink.ClientAction getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
+  public interface DoCancelOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:temporal.omes.kitchen_sink.DoCancel)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <pre>
+     * Optional cancellation reason.
+     * </pre>
+     *
+     * <code>string reason = 1;</code>
+     * @return The reason.
+     */
+    java.lang.String getReason();
+    /**
+     * <pre>
+     * Optional cancellation reason.
+     * </pre>
+     *
+     * <code>string reason = 1;</code>
+     * @return The bytes for reason.
+     */
+    com.google.protobuf.ByteString
+        getReasonBytes();
+  }
+  /**
+   * <pre>
+   * Request cancellation of the kitchen sink workflow execution.
+   * </pre>
+   *
+   * Protobuf type {@code temporal.omes.kitchen_sink.DoCancel}
+   */
+  public static final class DoCancel extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:temporal.omes.kitchen_sink.DoCancel)
+      DoCancelOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use DoCancel.newBuilder() to construct.
+    private DoCancel(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private DoCancel() {
+      reason_ = "";
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new DoCancel();
+    }
+
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_DoCancel_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_DoCancel_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              io.temporal.omes.KitchenSink.DoCancel.class, io.temporal.omes.KitchenSink.DoCancel.Builder.class);
+    }
+
+    public static final int REASON_FIELD_NUMBER = 1;
+    @SuppressWarnings("serial")
+    private volatile java.lang.Object reason_ = "";
+    /**
+     * <pre>
+     * Optional cancellation reason.
+     * </pre>
+     *
+     * <code>string reason = 1;</code>
+     * @return The reason.
+     */
+    @java.lang.Override
+    public java.lang.String getReason() {
+      java.lang.Object ref = reason_;
+      if (ref instanceof java.lang.String) {
+        return (java.lang.String) ref;
+      } else {
+        com.google.protobuf.ByteString bs = 
+            (com.google.protobuf.ByteString) ref;
+        java.lang.String s = bs.toStringUtf8();
+        reason_ = s;
+        return s;
+      }
+    }
+    /**
+     * <pre>
+     * Optional cancellation reason.
+     * </pre>
+     *
+     * <code>string reason = 1;</code>
+     * @return The bytes for reason.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getReasonBytes() {
+      java.lang.Object ref = reason_;
+      if (ref instanceof java.lang.String) {
+        com.google.protobuf.ByteString b = 
+            com.google.protobuf.ByteString.copyFromUtf8(
+                (java.lang.String) ref);
+        reason_ = b;
+        return b;
+      } else {
+        return (com.google.protobuf.ByteString) ref;
+      }
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(reason_)) {
+        com.google.protobuf.GeneratedMessageV3.writeString(output, 1, reason_);
+      }
+      getUnknownFields().writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(reason_)) {
+        size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, reason_);
+      }
+      size += getUnknownFields().getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof io.temporal.omes.KitchenSink.DoCancel)) {
+        return super.equals(obj);
+      }
+      io.temporal.omes.KitchenSink.DoCancel other = (io.temporal.omes.KitchenSink.DoCancel) obj;
+
+      if (!getReason()
+          .equals(other.getReason())) return false;
+      if (!getUnknownFields().equals(other.getUnknownFields())) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      hash = (37 * hash) + REASON_FIELD_NUMBER;
+      hash = (53 * hash) + getReason().hashCode();
+      hash = (29 * hash) + getUnknownFields().hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    public static io.temporal.omes.KitchenSink.DoCancel parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+
+    public static io.temporal.omes.KitchenSink.DoCancel parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static io.temporal.omes.KitchenSink.DoCancel parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(io.temporal.omes.KitchenSink.DoCancel prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * <pre>
+     * Request cancellation of the kitchen sink workflow execution.
+     * </pre>
+     *
+     * Protobuf type {@code temporal.omes.kitchen_sink.DoCancel}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:temporal.omes.kitchen_sink.DoCancel)
+        io.temporal.omes.KitchenSink.DoCancelOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_DoCancel_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_DoCancel_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                io.temporal.omes.KitchenSink.DoCancel.class, io.temporal.omes.KitchenSink.DoCancel.Builder.class);
+      }
+
+      // Construct using io.temporal.omes.KitchenSink.DoCancel.newBuilder()
+      private Builder() {
+
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        bitField0_ = 0;
+        reason_ = "";
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_DoCancel_descriptor;
+      }
+
+      @java.lang.Override
+      public io.temporal.omes.KitchenSink.DoCancel getDefaultInstanceForType() {
+        return io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public io.temporal.omes.KitchenSink.DoCancel build() {
+        io.temporal.omes.KitchenSink.DoCancel result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public io.temporal.omes.KitchenSink.DoCancel buildPartial() {
+        io.temporal.omes.KitchenSink.DoCancel result = new io.temporal.omes.KitchenSink.DoCancel(this);
+        if (bitField0_ != 0) { buildPartial0(result); }
+        onBuilt();
+        return result;
+      }
+
+      private void buildPartial0(io.temporal.omes.KitchenSink.DoCancel result) {
+        int from_bitField0_ = bitField0_;
+        if (((from_bitField0_ & 0x00000001) != 0)) {
+          result.reason_ = reason_;
+        }
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof io.temporal.omes.KitchenSink.DoCancel) {
+          return mergeFrom((io.temporal.omes.KitchenSink.DoCancel)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(io.temporal.omes.KitchenSink.DoCancel other) {
+        if (other == io.temporal.omes.KitchenSink.DoCancel.getDefaultInstance()) return this;
+        if (!other.getReason().isEmpty()) {
+          reason_ = other.reason_;
+          bitField0_ |= 0x00000001;
+          onChanged();
+        }
+        this.mergeUnknownFields(other.getUnknownFields());
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        if (extensionRegistry == null) {
+          throw new java.lang.NullPointerException();
+        }
+        try {
+          boolean done = false;
+          while (!done) {
+            int tag = input.readTag();
+            switch (tag) {
+              case 0:
+                done = true;
+                break;
+              case 10: {
+                reason_ = input.readStringRequireUtf8();
+                bitField0_ |= 0x00000001;
+                break;
+              } // case 10
+              default: {
+                if (!super.parseUnknownField(input, extensionRegistry, tag)) {
+                  done = true; // was an endgroup tag
+                }
+                break;
+              } // default:
+            } // switch (tag)
+          } // while (!done)
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.unwrapIOException();
+        } finally {
+          onChanged();
+        } // finally
+        return this;
+      }
+      private int bitField0_;
+
+      private java.lang.Object reason_ = "";
+      /**
+       * <pre>
+       * Optional cancellation reason.
+       * </pre>
+       *
+       * <code>string reason = 1;</code>
+       * @return The reason.
+       */
+      public java.lang.String getReason() {
+        java.lang.Object ref = reason_;
+        if (!(ref instanceof java.lang.String)) {
+          com.google.protobuf.ByteString bs =
+              (com.google.protobuf.ByteString) ref;
+          java.lang.String s = bs.toStringUtf8();
+          reason_ = s;
+          return s;
+        } else {
+          return (java.lang.String) ref;
+        }
+      }
+      /**
+       * <pre>
+       * Optional cancellation reason.
+       * </pre>
+       *
+       * <code>string reason = 1;</code>
+       * @return The bytes for reason.
+       */
+      public com.google.protobuf.ByteString
+          getReasonBytes() {
+        java.lang.Object ref = reason_;
+        if (ref instanceof String) {
+          com.google.protobuf.ByteString b = 
+              com.google.protobuf.ByteString.copyFromUtf8(
+                  (java.lang.String) ref);
+          reason_ = b;
+          return b;
+        } else {
+          return (com.google.protobuf.ByteString) ref;
+        }
+      }
+      /**
+       * <pre>
+       * Optional cancellation reason.
+       * </pre>
+       *
+       * <code>string reason = 1;</code>
+       * @param value The reason to set.
+       * @return This builder for chaining.
+       */
+      public Builder setReason(
+          java.lang.String value) {
+        if (value == null) { throw new NullPointerException(); }
+        reason_ = value;
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Optional cancellation reason.
+       * </pre>
+       *
+       * <code>string reason = 1;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearReason() {
+        reason_ = getDefaultInstance().getReason();
+        bitField0_ = (bitField0_ & ~0x00000001);
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Optional cancellation reason.
+       * </pre>
+       *
+       * <code>string reason = 1;</code>
+       * @param value The bytes for reason to set.
+       * @return This builder for chaining.
+       */
+      public Builder setReasonBytes(
+          com.google.protobuf.ByteString value) {
+        if (value == null) { throw new NullPointerException(); }
+        checkByteStringIsUtf8(value);
+        reason_ = value;
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:temporal.omes.kitchen_sink.DoCancel)
+    }
+
+    // @@protoc_insertion_point(class_scope:temporal.omes.kitchen_sink.DoCancel)
+    private static final io.temporal.omes.KitchenSink.DoCancel DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new io.temporal.omes.KitchenSink.DoCancel();
+    }
+
+    public static io.temporal.omes.KitchenSink.DoCancel getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    private static final com.google.protobuf.Parser<DoCancel>
+        PARSER = new com.google.protobuf.AbstractParser<DoCancel>() {
+      @java.lang.Override
+      public DoCancel parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        Builder builder = newBuilder();
+        try {
+          builder.mergeFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.setUnfinishedMessage(builder.buildPartial());
+        } catch (com.google.protobuf.UninitializedMessageException e) {
+          throw e.asInvalidProtocolBufferException().setUnfinishedMessage(builder.buildPartial());
+        } catch (java.io.IOException e) {
+          throw new com.google.protobuf.InvalidProtocolBufferException(e)
+              .setUnfinishedMessage(builder.buildPartial());
+        }
+        return builder.buildPartial();
+      }
+    };
+
+    public static com.google.protobuf.Parser<DoCancel> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<DoCancel> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public io.temporal.omes.KitchenSink.DoCancel getDefaultInstanceForType() {
       return DEFAULT_INSTANCE;
     }
 
@@ -17225,6 +18052,36 @@ java.lang.String defaultValue) {
      * @return The receivedSignalIds at the given index.
      */
     int getReceivedSignalIds(int index);
+
+    /**
+     * <pre>
+     * Controls how this workflow handles a workflow execution cancellation request.
+     * When unset, the workflow follows the SDK's default cancellation behavior.
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+     * @return Whether the onCancel field is set.
+     */
+    boolean hasOnCancel();
+    /**
+     * <pre>
+     * Controls how this workflow handles a workflow execution cancellation request.
+     * When unset, the workflow follows the SDK's default cancellation behavior.
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+     * @return The onCancel.
+     */
+    io.temporal.omes.KitchenSink.WorkflowCancelBehavior getOnCancel();
+    /**
+     * <pre>
+     * Controls how this workflow handles a workflow execution cancellation request.
+     * When unset, the workflow follows the SDK's default cancellation behavior.
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+     */
+    io.temporal.omes.KitchenSink.WorkflowCancelBehaviorOrBuilder getOnCancelOrBuilder();
   }
   /**
    * Protobuf type {@code temporal.omes.kitchen_sink.WorkflowInput}
@@ -17264,6 +18121,7 @@ java.lang.String defaultValue) {
               io.temporal.omes.KitchenSink.WorkflowInput.class, io.temporal.omes.KitchenSink.WorkflowInput.Builder.class);
     }
 
+    private int bitField0_;
     public static final int INITIAL_ACTIONS_FIELD_NUMBER = 1;
     @SuppressWarnings("serial")
     private java.util.List<io.temporal.omes.KitchenSink.ActionSet> initialActions_;
@@ -17392,6 +18250,47 @@ java.lang.String defaultValue) {
     }
     private int receivedSignalIdsMemoizedSerializedSize = -1;
 
+    public static final int ON_CANCEL_FIELD_NUMBER = 5;
+    private io.temporal.omes.KitchenSink.WorkflowCancelBehavior onCancel_;
+    /**
+     * <pre>
+     * Controls how this workflow handles a workflow execution cancellation request.
+     * When unset, the workflow follows the SDK's default cancellation behavior.
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+     * @return Whether the onCancel field is set.
+     */
+    @java.lang.Override
+    public boolean hasOnCancel() {
+      return ((bitField0_ & 0x00000001) != 0);
+    }
+    /**
+     * <pre>
+     * Controls how this workflow handles a workflow execution cancellation request.
+     * When unset, the workflow follows the SDK's default cancellation behavior.
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+     * @return The onCancel.
+     */
+    @java.lang.Override
+    public io.temporal.omes.KitchenSink.WorkflowCancelBehavior getOnCancel() {
+      return onCancel_ == null ? io.temporal.omes.KitchenSink.WorkflowCancelBehavior.getDefaultInstance() : onCancel_;
+    }
+    /**
+     * <pre>
+     * Controls how this workflow handles a workflow execution cancellation request.
+     * When unset, the workflow follows the SDK's default cancellation behavior.
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+     */
+    @java.lang.Override
+    public io.temporal.omes.KitchenSink.WorkflowCancelBehaviorOrBuilder getOnCancelOrBuilder() {
+      return onCancel_ == null ? io.temporal.omes.KitchenSink.WorkflowCancelBehavior.getDefaultInstance() : onCancel_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -17426,6 +18325,9 @@ java.lang.String defaultValue) {
       }
       for (int i = 0; i < receivedSignalIds_.size(); i++) {
         output.writeInt32NoTag(receivedSignalIds_.getInt(i));
+      }
+      if (((bitField0_ & 0x00000001) != 0)) {
+        output.writeMessage(5, getOnCancel());
       }
       getUnknownFields().writeTo(output);
     }
@@ -17472,6 +18374,10 @@ java.lang.String defaultValue) {
         }
         receivedSignalIdsMemoizedSerializedSize = dataSize;
       }
+      if (((bitField0_ & 0x00000001) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(5, getOnCancel());
+      }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
       return size;
@@ -17495,6 +18401,11 @@ java.lang.String defaultValue) {
           .equals(other.getExpectedSignalIdsList())) return false;
       if (!getReceivedSignalIdsList()
           .equals(other.getReceivedSignalIdsList())) return false;
+      if (hasOnCancel() != other.hasOnCancel()) return false;
+      if (hasOnCancel()) {
+        if (!getOnCancel()
+            .equals(other.getOnCancel())) return false;
+      }
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -17519,6 +18430,10 @@ java.lang.String defaultValue) {
       if (getReceivedSignalIdsCount() > 0) {
         hash = (37 * hash) + RECEIVED_SIGNAL_IDS_FIELD_NUMBER;
         hash = (53 * hash) + getReceivedSignalIdsList().hashCode();
+      }
+      if (hasOnCancel()) {
+        hash = (37 * hash) + ON_CANCEL_FIELD_NUMBER;
+        hash = (53 * hash) + getOnCancel().hashCode();
       }
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
@@ -17639,13 +18554,20 @@ java.lang.String defaultValue) {
 
       // Construct using io.temporal.omes.KitchenSink.WorkflowInput.newBuilder()
       private Builder() {
-
+        maybeForceBuilderInitialization();
       }
 
       private Builder(
           com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
         super(parent);
-
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+          getInitialActionsFieldBuilder();
+          getOnCancelFieldBuilder();
+        }
       }
       @java.lang.Override
       public Builder clear() {
@@ -17661,6 +18583,11 @@ java.lang.String defaultValue) {
         expectedSignalCount_ = 0;
         expectedSignalIds_ = emptyIntList();
         receivedSignalIds_ = emptyIntList();
+        onCancel_ = null;
+        if (onCancelBuilder_ != null) {
+          onCancelBuilder_.dispose();
+          onCancelBuilder_ = null;
+        }
         return this;
       }
 
@@ -17718,6 +18645,14 @@ java.lang.String defaultValue) {
           receivedSignalIds_.makeImmutable();
           result.receivedSignalIds_ = receivedSignalIds_;
         }
+        int to_bitField0_ = 0;
+        if (((from_bitField0_ & 0x00000010) != 0)) {
+          result.onCancel_ = onCancelBuilder_ == null
+              ? onCancel_
+              : onCancelBuilder_.build();
+          to_bitField0_ |= 0x00000001;
+        }
+        result.bitField0_ |= to_bitField0_;
       }
 
       @java.lang.Override
@@ -17815,6 +18750,9 @@ java.lang.String defaultValue) {
           }
           onChanged();
         }
+        if (other.hasOnCancel()) {
+          mergeOnCancel(other.getOnCancel());
+        }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
         return this;
@@ -17891,6 +18829,13 @@ java.lang.String defaultValue) {
                 input.popLimit(limit);
                 break;
               } // case 34
+              case 42: {
+                input.readMessage(
+                    getOnCancelFieldBuilder().getBuilder(),
+                    extensionRegistry);
+                bitField0_ |= 0x00000010;
+                break;
+              } // case 42
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -18387,6 +19332,172 @@ java.lang.String defaultValue) {
         onChanged();
         return this;
       }
+
+      private io.temporal.omes.KitchenSink.WorkflowCancelBehavior onCancel_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.temporal.omes.KitchenSink.WorkflowCancelBehavior, io.temporal.omes.KitchenSink.WorkflowCancelBehavior.Builder, io.temporal.omes.KitchenSink.WorkflowCancelBehaviorOrBuilder> onCancelBuilder_;
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       * @return Whether the onCancel field is set.
+       */
+      public boolean hasOnCancel() {
+        return ((bitField0_ & 0x00000010) != 0);
+      }
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       * @return The onCancel.
+       */
+      public io.temporal.omes.KitchenSink.WorkflowCancelBehavior getOnCancel() {
+        if (onCancelBuilder_ == null) {
+          return onCancel_ == null ? io.temporal.omes.KitchenSink.WorkflowCancelBehavior.getDefaultInstance() : onCancel_;
+        } else {
+          return onCancelBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       */
+      public Builder setOnCancel(io.temporal.omes.KitchenSink.WorkflowCancelBehavior value) {
+        if (onCancelBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          onCancel_ = value;
+        } else {
+          onCancelBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000010;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       */
+      public Builder setOnCancel(
+          io.temporal.omes.KitchenSink.WorkflowCancelBehavior.Builder builderForValue) {
+        if (onCancelBuilder_ == null) {
+          onCancel_ = builderForValue.build();
+        } else {
+          onCancelBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000010;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       */
+      public Builder mergeOnCancel(io.temporal.omes.KitchenSink.WorkflowCancelBehavior value) {
+        if (onCancelBuilder_ == null) {
+          if (((bitField0_ & 0x00000010) != 0) &&
+            onCancel_ != null &&
+            onCancel_ != io.temporal.omes.KitchenSink.WorkflowCancelBehavior.getDefaultInstance()) {
+            getOnCancelBuilder().mergeFrom(value);
+          } else {
+            onCancel_ = value;
+          }
+        } else {
+          onCancelBuilder_.mergeFrom(value);
+        }
+        if (onCancel_ != null) {
+          bitField0_ |= 0x00000010;
+          onChanged();
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       */
+      public Builder clearOnCancel() {
+        bitField0_ = (bitField0_ & ~0x00000010);
+        onCancel_ = null;
+        if (onCancelBuilder_ != null) {
+          onCancelBuilder_.dispose();
+          onCancelBuilder_ = null;
+        }
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       */
+      public io.temporal.omes.KitchenSink.WorkflowCancelBehavior.Builder getOnCancelBuilder() {
+        bitField0_ |= 0x00000010;
+        onChanged();
+        return getOnCancelFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       */
+      public io.temporal.omes.KitchenSink.WorkflowCancelBehaviorOrBuilder getOnCancelOrBuilder() {
+        if (onCancelBuilder_ != null) {
+          return onCancelBuilder_.getMessageOrBuilder();
+        } else {
+          return onCancel_ == null ?
+              io.temporal.omes.KitchenSink.WorkflowCancelBehavior.getDefaultInstance() : onCancel_;
+        }
+      }
+      /**
+       * <pre>
+       * Controls how this workflow handles a workflow execution cancellation request.
+       * When unset, the workflow follows the SDK's default cancellation behavior.
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.WorkflowCancelBehavior on_cancel = 5;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.temporal.omes.KitchenSink.WorkflowCancelBehavior, io.temporal.omes.KitchenSink.WorkflowCancelBehavior.Builder, io.temporal.omes.KitchenSink.WorkflowCancelBehaviorOrBuilder> 
+          getOnCancelFieldBuilder() {
+        if (onCancelBuilder_ == null) {
+          onCancelBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              io.temporal.omes.KitchenSink.WorkflowCancelBehavior, io.temporal.omes.KitchenSink.WorkflowCancelBehavior.Builder, io.temporal.omes.KitchenSink.WorkflowCancelBehaviorOrBuilder>(
+                  getOnCancel(),
+                  getParentForChildren(),
+                  isClean());
+          onCancel_ = null;
+        }
+        return onCancelBuilder_;
+      }
       @java.lang.Override
       public final Builder setUnknownFields(
           final com.google.protobuf.UnknownFieldSet unknownFields) {
@@ -18446,6 +19557,804 @@ java.lang.String defaultValue) {
 
     @java.lang.Override
     public io.temporal.omes.KitchenSink.WorkflowInput getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
+  public interface WorkflowCancelBehaviorOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:temporal.omes.kitchen_sink.WorkflowCancelBehavior)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <pre>
+     * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+     * requested (for example, a cleanup timer or activity).
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+     * @return Whether the cleanupActions field is set.
+     */
+    boolean hasCleanupActions();
+    /**
+     * <pre>
+     * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+     * requested (for example, a cleanup timer or activity).
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+     * @return The cleanupActions.
+     */
+    io.temporal.omes.KitchenSink.ActionSet getCleanupActions();
+    /**
+     * <pre>
+     * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+     * requested (for example, a cleanup timer or activity).
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+     */
+    io.temporal.omes.KitchenSink.ActionSetOrBuilder getCleanupActionsOrBuilder();
+
+    /**
+     * <pre>
+     * If true, after running any cleanup_actions, swallow the cancellation and complete normally
+     * (using any ReturnResultAction/ReturnErrorAction from cleanup_actions, or an empty result
+     * otherwise) instead of completing the workflow execution as canceled.
+     * </pre>
+     *
+     * <code>bool swallow_cancel = 2;</code>
+     * @return The swallowCancel.
+     */
+    boolean getSwallowCancel();
+  }
+  /**
+   * <pre>
+   * Controls how the kitchen sink workflow handles workflow execution cancellation.
+   * </pre>
+   *
+   * Protobuf type {@code temporal.omes.kitchen_sink.WorkflowCancelBehavior}
+   */
+  public static final class WorkflowCancelBehavior extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:temporal.omes.kitchen_sink.WorkflowCancelBehavior)
+      WorkflowCancelBehaviorOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use WorkflowCancelBehavior.newBuilder() to construct.
+    private WorkflowCancelBehavior(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private WorkflowCancelBehavior() {
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new WorkflowCancelBehavior();
+    }
+
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              io.temporal.omes.KitchenSink.WorkflowCancelBehavior.class, io.temporal.omes.KitchenSink.WorkflowCancelBehavior.Builder.class);
+    }
+
+    private int bitField0_;
+    public static final int CLEANUP_ACTIONS_FIELD_NUMBER = 1;
+    private io.temporal.omes.KitchenSink.ActionSet cleanupActions_;
+    /**
+     * <pre>
+     * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+     * requested (for example, a cleanup timer or activity).
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+     * @return Whether the cleanupActions field is set.
+     */
+    @java.lang.Override
+    public boolean hasCleanupActions() {
+      return ((bitField0_ & 0x00000001) != 0);
+    }
+    /**
+     * <pre>
+     * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+     * requested (for example, a cleanup timer or activity).
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+     * @return The cleanupActions.
+     */
+    @java.lang.Override
+    public io.temporal.omes.KitchenSink.ActionSet getCleanupActions() {
+      return cleanupActions_ == null ? io.temporal.omes.KitchenSink.ActionSet.getDefaultInstance() : cleanupActions_;
+    }
+    /**
+     * <pre>
+     * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+     * requested (for example, a cleanup timer or activity).
+     * </pre>
+     *
+     * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+     */
+    @java.lang.Override
+    public io.temporal.omes.KitchenSink.ActionSetOrBuilder getCleanupActionsOrBuilder() {
+      return cleanupActions_ == null ? io.temporal.omes.KitchenSink.ActionSet.getDefaultInstance() : cleanupActions_;
+    }
+
+    public static final int SWALLOW_CANCEL_FIELD_NUMBER = 2;
+    private boolean swallowCancel_ = false;
+    /**
+     * <pre>
+     * If true, after running any cleanup_actions, swallow the cancellation and complete normally
+     * (using any ReturnResultAction/ReturnErrorAction from cleanup_actions, or an empty result
+     * otherwise) instead of completing the workflow execution as canceled.
+     * </pre>
+     *
+     * <code>bool swallow_cancel = 2;</code>
+     * @return The swallowCancel.
+     */
+    @java.lang.Override
+    public boolean getSwallowCancel() {
+      return swallowCancel_;
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      if (((bitField0_ & 0x00000001) != 0)) {
+        output.writeMessage(1, getCleanupActions());
+      }
+      if (swallowCancel_ != false) {
+        output.writeBool(2, swallowCancel_);
+      }
+      getUnknownFields().writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      if (((bitField0_ & 0x00000001) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(1, getCleanupActions());
+      }
+      if (swallowCancel_ != false) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeBoolSize(2, swallowCancel_);
+      }
+      size += getUnknownFields().getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof io.temporal.omes.KitchenSink.WorkflowCancelBehavior)) {
+        return super.equals(obj);
+      }
+      io.temporal.omes.KitchenSink.WorkflowCancelBehavior other = (io.temporal.omes.KitchenSink.WorkflowCancelBehavior) obj;
+
+      if (hasCleanupActions() != other.hasCleanupActions()) return false;
+      if (hasCleanupActions()) {
+        if (!getCleanupActions()
+            .equals(other.getCleanupActions())) return false;
+      }
+      if (getSwallowCancel()
+          != other.getSwallowCancel()) return false;
+      if (!getUnknownFields().equals(other.getUnknownFields())) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      if (hasCleanupActions()) {
+        hash = (37 * hash) + CLEANUP_ACTIONS_FIELD_NUMBER;
+        hash = (53 * hash) + getCleanupActions().hashCode();
+      }
+      hash = (37 * hash) + SWALLOW_CANCEL_FIELD_NUMBER;
+      hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
+          getSwallowCancel());
+      hash = (29 * hash) + getUnknownFields().hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(io.temporal.omes.KitchenSink.WorkflowCancelBehavior prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * <pre>
+     * Controls how the kitchen sink workflow handles workflow execution cancellation.
+     * </pre>
+     *
+     * Protobuf type {@code temporal.omes.kitchen_sink.WorkflowCancelBehavior}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:temporal.omes.kitchen_sink.WorkflowCancelBehavior)
+        io.temporal.omes.KitchenSink.WorkflowCancelBehaviorOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                io.temporal.omes.KitchenSink.WorkflowCancelBehavior.class, io.temporal.omes.KitchenSink.WorkflowCancelBehavior.Builder.class);
+      }
+
+      // Construct using io.temporal.omes.KitchenSink.WorkflowCancelBehavior.newBuilder()
+      private Builder() {
+        maybeForceBuilderInitialization();
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+          getCleanupActionsFieldBuilder();
+        }
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        bitField0_ = 0;
+        cleanupActions_ = null;
+        if (cleanupActionsBuilder_ != null) {
+          cleanupActionsBuilder_.dispose();
+          cleanupActionsBuilder_ = null;
+        }
+        swallowCancel_ = false;
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return io.temporal.omes.KitchenSink.internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_descriptor;
+      }
+
+      @java.lang.Override
+      public io.temporal.omes.KitchenSink.WorkflowCancelBehavior getDefaultInstanceForType() {
+        return io.temporal.omes.KitchenSink.WorkflowCancelBehavior.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public io.temporal.omes.KitchenSink.WorkflowCancelBehavior build() {
+        io.temporal.omes.KitchenSink.WorkflowCancelBehavior result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public io.temporal.omes.KitchenSink.WorkflowCancelBehavior buildPartial() {
+        io.temporal.omes.KitchenSink.WorkflowCancelBehavior result = new io.temporal.omes.KitchenSink.WorkflowCancelBehavior(this);
+        if (bitField0_ != 0) { buildPartial0(result); }
+        onBuilt();
+        return result;
+      }
+
+      private void buildPartial0(io.temporal.omes.KitchenSink.WorkflowCancelBehavior result) {
+        int from_bitField0_ = bitField0_;
+        int to_bitField0_ = 0;
+        if (((from_bitField0_ & 0x00000001) != 0)) {
+          result.cleanupActions_ = cleanupActionsBuilder_ == null
+              ? cleanupActions_
+              : cleanupActionsBuilder_.build();
+          to_bitField0_ |= 0x00000001;
+        }
+        if (((from_bitField0_ & 0x00000002) != 0)) {
+          result.swallowCancel_ = swallowCancel_;
+        }
+        result.bitField0_ |= to_bitField0_;
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof io.temporal.omes.KitchenSink.WorkflowCancelBehavior) {
+          return mergeFrom((io.temporal.omes.KitchenSink.WorkflowCancelBehavior)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(io.temporal.omes.KitchenSink.WorkflowCancelBehavior other) {
+        if (other == io.temporal.omes.KitchenSink.WorkflowCancelBehavior.getDefaultInstance()) return this;
+        if (other.hasCleanupActions()) {
+          mergeCleanupActions(other.getCleanupActions());
+        }
+        if (other.getSwallowCancel() != false) {
+          setSwallowCancel(other.getSwallowCancel());
+        }
+        this.mergeUnknownFields(other.getUnknownFields());
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        if (extensionRegistry == null) {
+          throw new java.lang.NullPointerException();
+        }
+        try {
+          boolean done = false;
+          while (!done) {
+            int tag = input.readTag();
+            switch (tag) {
+              case 0:
+                done = true;
+                break;
+              case 10: {
+                input.readMessage(
+                    getCleanupActionsFieldBuilder().getBuilder(),
+                    extensionRegistry);
+                bitField0_ |= 0x00000001;
+                break;
+              } // case 10
+              case 16: {
+                swallowCancel_ = input.readBool();
+                bitField0_ |= 0x00000002;
+                break;
+              } // case 16
+              default: {
+                if (!super.parseUnknownField(input, extensionRegistry, tag)) {
+                  done = true; // was an endgroup tag
+                }
+                break;
+              } // default:
+            } // switch (tag)
+          } // while (!done)
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.unwrapIOException();
+        } finally {
+          onChanged();
+        } // finally
+        return this;
+      }
+      private int bitField0_;
+
+      private io.temporal.omes.KitchenSink.ActionSet cleanupActions_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.temporal.omes.KitchenSink.ActionSet, io.temporal.omes.KitchenSink.ActionSet.Builder, io.temporal.omes.KitchenSink.ActionSetOrBuilder> cleanupActionsBuilder_;
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       * @return Whether the cleanupActions field is set.
+       */
+      public boolean hasCleanupActions() {
+        return ((bitField0_ & 0x00000001) != 0);
+      }
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       * @return The cleanupActions.
+       */
+      public io.temporal.omes.KitchenSink.ActionSet getCleanupActions() {
+        if (cleanupActionsBuilder_ == null) {
+          return cleanupActions_ == null ? io.temporal.omes.KitchenSink.ActionSet.getDefaultInstance() : cleanupActions_;
+        } else {
+          return cleanupActionsBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       */
+      public Builder setCleanupActions(io.temporal.omes.KitchenSink.ActionSet value) {
+        if (cleanupActionsBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          cleanupActions_ = value;
+        } else {
+          cleanupActionsBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       */
+      public Builder setCleanupActions(
+          io.temporal.omes.KitchenSink.ActionSet.Builder builderForValue) {
+        if (cleanupActionsBuilder_ == null) {
+          cleanupActions_ = builderForValue.build();
+        } else {
+          cleanupActionsBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       */
+      public Builder mergeCleanupActions(io.temporal.omes.KitchenSink.ActionSet value) {
+        if (cleanupActionsBuilder_ == null) {
+          if (((bitField0_ & 0x00000001) != 0) &&
+            cleanupActions_ != null &&
+            cleanupActions_ != io.temporal.omes.KitchenSink.ActionSet.getDefaultInstance()) {
+            getCleanupActionsBuilder().mergeFrom(value);
+          } else {
+            cleanupActions_ = value;
+          }
+        } else {
+          cleanupActionsBuilder_.mergeFrom(value);
+        }
+        if (cleanupActions_ != null) {
+          bitField0_ |= 0x00000001;
+          onChanged();
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       */
+      public Builder clearCleanupActions() {
+        bitField0_ = (bitField0_ & ~0x00000001);
+        cleanupActions_ = null;
+        if (cleanupActionsBuilder_ != null) {
+          cleanupActionsBuilder_.dispose();
+          cleanupActionsBuilder_ = null;
+        }
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       */
+      public io.temporal.omes.KitchenSink.ActionSet.Builder getCleanupActionsBuilder() {
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return getCleanupActionsFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       */
+      public io.temporal.omes.KitchenSink.ActionSetOrBuilder getCleanupActionsOrBuilder() {
+        if (cleanupActionsBuilder_ != null) {
+          return cleanupActionsBuilder_.getMessageOrBuilder();
+        } else {
+          return cleanupActions_ == null ?
+              io.temporal.omes.KitchenSink.ActionSet.getDefaultInstance() : cleanupActions_;
+        }
+      }
+      /**
+       * <pre>
+       * Actions to run in a detached / non-cancellable cleanup scope after workflow cancellation is
+       * requested (for example, a cleanup timer or activity).
+       * </pre>
+       *
+       * <code>.temporal.omes.kitchen_sink.ActionSet cleanup_actions = 1;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.temporal.omes.KitchenSink.ActionSet, io.temporal.omes.KitchenSink.ActionSet.Builder, io.temporal.omes.KitchenSink.ActionSetOrBuilder> 
+          getCleanupActionsFieldBuilder() {
+        if (cleanupActionsBuilder_ == null) {
+          cleanupActionsBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              io.temporal.omes.KitchenSink.ActionSet, io.temporal.omes.KitchenSink.ActionSet.Builder, io.temporal.omes.KitchenSink.ActionSetOrBuilder>(
+                  getCleanupActions(),
+                  getParentForChildren(),
+                  isClean());
+          cleanupActions_ = null;
+        }
+        return cleanupActionsBuilder_;
+      }
+
+      private boolean swallowCancel_ ;
+      /**
+       * <pre>
+       * If true, after running any cleanup_actions, swallow the cancellation and complete normally
+       * (using any ReturnResultAction/ReturnErrorAction from cleanup_actions, or an empty result
+       * otherwise) instead of completing the workflow execution as canceled.
+       * </pre>
+       *
+       * <code>bool swallow_cancel = 2;</code>
+       * @return The swallowCancel.
+       */
+      @java.lang.Override
+      public boolean getSwallowCancel() {
+        return swallowCancel_;
+      }
+      /**
+       * <pre>
+       * If true, after running any cleanup_actions, swallow the cancellation and complete normally
+       * (using any ReturnResultAction/ReturnErrorAction from cleanup_actions, or an empty result
+       * otherwise) instead of completing the workflow execution as canceled.
+       * </pre>
+       *
+       * <code>bool swallow_cancel = 2;</code>
+       * @param value The swallowCancel to set.
+       * @return This builder for chaining.
+       */
+      public Builder setSwallowCancel(boolean value) {
+
+        swallowCancel_ = value;
+        bitField0_ |= 0x00000002;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * If true, after running any cleanup_actions, swallow the cancellation and complete normally
+       * (using any ReturnResultAction/ReturnErrorAction from cleanup_actions, or an empty result
+       * otherwise) instead of completing the workflow execution as canceled.
+       * </pre>
+       *
+       * <code>bool swallow_cancel = 2;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearSwallowCancel() {
+        bitField0_ = (bitField0_ & ~0x00000002);
+        swallowCancel_ = false;
+        onChanged();
+        return this;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:temporal.omes.kitchen_sink.WorkflowCancelBehavior)
+    }
+
+    // @@protoc_insertion_point(class_scope:temporal.omes.kitchen_sink.WorkflowCancelBehavior)
+    private static final io.temporal.omes.KitchenSink.WorkflowCancelBehavior DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new io.temporal.omes.KitchenSink.WorkflowCancelBehavior();
+    }
+
+    public static io.temporal.omes.KitchenSink.WorkflowCancelBehavior getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    private static final com.google.protobuf.Parser<WorkflowCancelBehavior>
+        PARSER = new com.google.protobuf.AbstractParser<WorkflowCancelBehavior>() {
+      @java.lang.Override
+      public WorkflowCancelBehavior parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        Builder builder = newBuilder();
+        try {
+          builder.mergeFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.setUnfinishedMessage(builder.buildPartial());
+        } catch (com.google.protobuf.UninitializedMessageException e) {
+          throw e.asInvalidProtocolBufferException().setUnfinishedMessage(builder.buildPartial());
+        } catch (java.io.IOException e) {
+          throw new com.google.protobuf.InvalidProtocolBufferException(e)
+              .setUnfinishedMessage(builder.buildPartial());
+        }
+        return builder.buildPartial();
+      }
+    };
+
+    public static com.google.protobuf.Parser<WorkflowCancelBehavior> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<WorkflowCancelBehavior> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public io.temporal.omes.KitchenSink.WorkflowCancelBehavior getDefaultInstanceForType() {
       return DEFAULT_INSTANCE;
     }
 
@@ -60149,6 +62058,11 @@ io.temporal.api.common.v1.Payload defaultValue) {
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_temporal_omes_kitchen_sink_ClientAction_fieldAccessorTable;
   private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_temporal_omes_kitchen_sink_DoCancel_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_temporal_omes_kitchen_sink_DoCancel_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
     internal_static_temporal_omes_kitchen_sink_DoStandaloneNexusOperation_descriptor;
   private static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
@@ -60213,6 +62127,11 @@ io.temporal.api.common.v1.Payload defaultValue) {
   private static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_temporal_omes_kitchen_sink_WorkflowInput_fieldAccessorTable;
+  private static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_descriptor;
+  private static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_fieldAccessorTable;
   private static final com.google.protobuf.Descriptors.Descriptor
     internal_static_temporal_omes_kitchen_sink_ActionSet_descriptor;
   private static final 
@@ -60412,314 +62331,321 @@ io.temporal.api.common.v1.Payload defaultValue) {
       "\032\033google/protobuf/empty.proto\032$temporal/" +
       "api/common/v1/message.proto\032%temporal/ap" +
       "i/failure/v1/message.proto\032$temporal/api" +
-      "/enums/v1/workflow.proto\"\341\001\n\tTestInput\022A" +
+      "/enums/v1/workflow.proto\"\203\002\n\tTestInput\022A" +
       "\n\016workflow_input\030\001 \001(\0132).temporal.omes.k" +
       "itchen_sink.WorkflowInput\022C\n\017client_sequ" +
       "ence\030\002 \001(\0132*.temporal.omes.kitchen_sink." +
       "ClientSequence\022L\n\021with_start_action\030\003 \001(" +
       "\01321.temporal.omes.kitchen_sink.WithStart" +
-      "ClientAction\"R\n\016ClientSequence\022@\n\013action" +
-      "_sets\030\001 \003(\0132+.temporal.omes.kitchen_sink" +
-      ".ClientActionSet\"\277\001\n\017ClientActionSet\0229\n\007" +
-      "actions\030\001 \003(\0132(.temporal.omes.kitchen_si" +
-      "nk.ClientAction\022\022\n\nconcurrent\030\002 \001(\010\022.\n\013w" +
-      "ait_at_end\030\003 \001(\0132\031.google.protobuf.Durat" +
-      "ion\022-\n%wait_for_current_run_to_finish_at" +
-      "_end\030\004 \001(\010\"\230\001\n\025WithStartClientAction\0229\n\t" +
-      "do_signal\030\001 \001(\0132$.temporal.omes.kitchen_" +
-      "sink.DoSignalH\000\0229\n\tdo_update\030\002 \001(\0132$.tem" +
-      "poral.omes.kitchen_sink.DoUpdateH\000B\t\n\007va" +
-      "riant\"\371\004\n\014ClientAction\0229\n\tdo_signal\030\001 \001(" +
-      "\0132$.temporal.omes.kitchen_sink.DoSignalH" +
-      "\000\0227\n\010do_query\030\002 \001(\0132#.temporal.omes.kitc" +
-      "hen_sink.DoQueryH\000\0229\n\tdo_update\030\003 \001(\0132$." +
-      "temporal.omes.kitchen_sink.DoUpdateH\000\022E\n" +
-      "\016nested_actions\030\004 \001(\0132+.temporal.omes.ki" +
-      "tchen_sink.ClientActionSetH\000\022=\n\013do_descr" +
-      "ibe\030\005 \001(\0132&.temporal.omes.kitchen_sink.D" +
-      "oDescribeH\000\022_\n\035do_standalone_nexus_opera" +
-      "tion\030\006 \001(\01326.temporal.omes.kitchen_sink." +
-      "DoStandaloneNexusOperationH\000\022R\n\026do_stand" +
-      "alone_activity\030\007 \001(\01320.temporal.omes.kit" +
-      "chen_sink.DoStandaloneActivityH\000\022t\n(do_s" +
-      "tandalone_activity_operator_commands\030\010 \001" +
-      "(\0132@.temporal.omes.kitchen_sink.DoStanda" +
-      "loneActivityOperatorCommandsH\000B\t\n\007varian" +
-      "t\"b\n\032DoStandaloneNexusOperation\022D\n\topera" +
-      "tion\030\001 \001(\01321.temporal.omes.kitchen_sink." +
-      "ExecuteNexusOperation\"[\n\024DoStandaloneAct" +
-      "ivity\022C\n\010activity\030\001 \001(\01321.temporal.omes." +
-      "kitchen_sink.ExecuteActivityAction\"\305\002\n$D" +
-      "oStandaloneActivityOperatorCommands\022C\n\010a" +
-      "ctivity\030\001 \001(\01321.temporal.omes.kitchen_si" +
-      "nk.ExecuteActivityAction\022b\n\014command_type" +
-      "\030\002 \001(\0162L.temporal.omes.kitchen_sink.DoSt" +
-      "andaloneActivityOperatorCommands.Command" +
-      "Type\"t\n\013CommandType\022\034\n\030COMMAND_TYPE_UNSP" +
-      "ECIFIED\020\000\022\026\n\022COMMAND_TYPE_PAUSE\020\001\022\026\n\022COM" +
-      "MAND_TYPE_RESET\020\002\022\027\n\023COMMAND_TYPE_UPDATE" +
-      "\020\003\"\361\002\n\010DoSignal\022Q\n\021do_signal_actions\030\001 \001" +
-      "(\01324.temporal.omes.kitchen_sink.DoSignal" +
-      ".DoSignalActionsH\000\022?\n\006custom\030\002 \001(\0132-.tem" +
-      "poral.omes.kitchen_sink.HandlerInvocatio" +
-      "nH\000\022\022\n\nwith_start\030\003 \001(\010\032\261\001\n\017DoSignalActi" +
-      "ons\022;\n\ndo_actions\030\001 \001(\0132%.temporal.omes." +
-      "kitchen_sink.ActionSetH\000\022C\n\022do_actions_i" +
-      "n_main\030\002 \001(\0132%.temporal.omes.kitchen_sin" +
-      "k.ActionSetH\000\022\021\n\tsignal_id\030\003 \001(\005B\t\n\007vari" +
-      "antB\t\n\007variant\"\014\n\nDoDescribe\"\251\001\n\007DoQuery" +
-      "\0228\n\014report_state\030\001 \001(\0132 .temporal.api.co" +
-      "mmon.v1.PayloadsH\000\022?\n\006custom\030\002 \001(\0132-.tem" +
-      "poral.omes.kitchen_sink.HandlerInvocatio" +
-      "nH\000\022\030\n\020failure_expected\030\n \001(\010B\t\n\007variant" +
-      "\"\332\001\n\010DoUpdate\022A\n\ndo_actions\030\001 \001(\0132+.temp" +
-      "oral.omes.kitchen_sink.DoActionsUpdateH\000" +
-      "\022?\n\006custom\030\002 \001(\0132-.temporal.omes.kitchen" +
-      "_sink.HandlerInvocationH\000\022\022\n\nwith_start\030" +
-      "\003 \001(\010\022\021\n\tupdate_id\030\004 \001(\t\022\030\n\020failure_expe" +
-      "cted\030\n \001(\010B\t\n\007variant\"\206\001\n\017DoActionsUpdat" +
-      "e\022;\n\ndo_actions\030\001 \001(\0132%.temporal.omes.ki" +
-      "tchen_sink.ActionSetH\000\022+\n\treject_me\030\002 \001(" +
-      "\0132\026.google.protobuf.EmptyH\000B\t\n\007variant\"P" +
-      "\n\021HandlerInvocation\022\014\n\004name\030\001 \001(\t\022-\n\004arg" +
-      "s\030\002 \003(\0132\037.temporal.api.common.v1.Payload" +
-      "\"|\n\rWorkflowState\022?\n\003kvs\030\001 \003(\01322.tempora" +
-      "l.omes.kitchen_sink.WorkflowState.KvsEnt" +
-      "ry\032*\n\010KvsEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 \001" +
-      "(\t:\0028\001\"\250\001\n\rWorkflowInput\022>\n\017initial_acti" +
-      "ons\030\001 \003(\0132%.temporal.omes.kitchen_sink.A" +
-      "ctionSet\022\035\n\025expected_signal_count\030\002 \001(\005\022" +
-      "\033\n\023expected_signal_ids\030\003 \003(\005\022\033\n\023received" +
-      "_signal_ids\030\004 \003(\005\"T\n\tActionSet\0223\n\007action" +
-      "s\030\001 \003(\0132\".temporal.omes.kitchen_sink.Act" +
-      "ion\022\022\n\nconcurrent\030\002 \001(\010\"\314\t\n\006Action\0228\n\005ti" +
-      "mer\030\001 \001(\0132\'.temporal.omes.kitchen_sink.T" +
-      "imerActionH\000\022J\n\rexec_activity\030\002 \001(\01321.te" +
-      "mporal.omes.kitchen_sink.ExecuteActivity" +
-      "ActionH\000\022U\n\023exec_child_workflow\030\003 \001(\01326." +
-      "temporal.omes.kitchen_sink.ExecuteChildW" +
-      "orkflowActionH\000\022N\n\024await_workflow_state\030" +
-      "\004 \001(\0132..temporal.omes.kitchen_sink.Await" +
-      "WorkflowStateH\000\022C\n\013send_signal\030\005 \001(\0132,.t" +
-      "emporal.omes.kitchen_sink.SendSignalActi" +
-      "onH\000\022K\n\017cancel_workflow\030\006 \001(\01320.temporal" +
-      ".omes.kitchen_sink.CancelWorkflowActionH" +
-      "\000\022L\n\020set_patch_marker\030\007 \001(\01320.temporal.o" +
-      "mes.kitchen_sink.SetPatchMarkerActionH\000\022" +
-      "\\\n\030upsert_search_attributes\030\010 \001(\01328.temp" +
-      "oral.omes.kitchen_sink.UpsertSearchAttri" +
-      "butesActionH\000\022C\n\013upsert_memo\030\t \001(\0132,.tem" +
-      "poral.omes.kitchen_sink.UpsertMemoAction" +
-      "H\000\022G\n\022set_workflow_state\030\n \001(\0132).tempora" +
-      "l.omes.kitchen_sink.WorkflowStateH\000\022G\n\rr" +
-      "eturn_result\030\013 \001(\0132..temporal.omes.kitch" +
-      "en_sink.ReturnResultActionH\000\022E\n\014return_e" +
-      "rror\030\014 \001(\0132-.temporal.omes.kitchen_sink." +
-      "ReturnErrorActionH\000\022J\n\017continue_as_new\030\r" +
-      " \001(\0132/.temporal.omes.kitchen_sink.Contin" +
-      "ueAsNewActionH\000\022B\n\021nested_action_set\030\016 \001" +
-      "(\0132%.temporal.omes.kitchen_sink.ActionSe" +
-      "tH\000\022L\n\017nexus_operation\030\017 \001(\01321.temporal." +
-      "omes.kitchen_sink.ExecuteNexusOperationH" +
-      "\000\022P\n\025await_pending_actions\030\021 \001(\0132/.tempo" +
-      "ral.omes.kitchen_sink.AwaitPendingAction" +
-      "sH\000B\t\n\007variant\"\323\002\n\017AwaitableChoice\022-\n\013wa" +
-      "it_finish\030\001 \001(\0132\026.google.protobuf.EmptyH" +
-      "\000\022)\n\007abandon\030\002 \001(\0132\026.google.protobuf.Emp" +
-      "tyH\000\0227\n\025cancel_before_started\030\003 \001(\0132\026.go" +
-      "ogle.protobuf.EmptyH\000\0226\n\024cancel_after_st" +
-      "arted\030\004 \001(\0132\026.google.protobuf.EmptyH\000\0228\n" +
-      "\026cancel_after_completed\030\005 \001(\0132\026.google.p" +
-      "rotobuf.EmptyH\000\022.\n\014wait_started\030\006 \001(\0132\026." +
-      "google.protobuf.EmptyH\000B\013\n\tcondition\"j\n\013" +
-      "TimerAction\022\024\n\014milliseconds\030\001 \001(\004\022E\n\020awa" +
-      "itable_choice\030\002 \001(\0132+.temporal.omes.kitc" +
-      "hen_sink.AwaitableChoice\"\241\022\n\025ExecuteActi" +
-      "vityAction\022T\n\007generic\030\001 \001(\0132A.temporal.o" +
-      "mes.kitchen_sink.ExecuteActivityAction.G" +
-      "enericActivityH\000\022*\n\005delay\030\002 \001(\0132\031.google" +
-      ".protobuf.DurationH\000\022&\n\004noop\030\003 \001(\0132\026.goo" +
-      "gle.protobuf.EmptyH\000\022X\n\tresources\030\016 \001(\0132" +
-      "C.temporal.omes.kitchen_sink.ExecuteActi" +
-      "vityAction.ResourcesActivityH\000\022T\n\007payloa" +
-      "d\030\022 \001(\0132A.temporal.omes.kitchen_sink.Exe" +
-      "cuteActivityAction.PayloadActivityH\000\022R\n\006" +
-      "client\030\023 \001(\0132@.temporal.omes.kitchen_sin" +
-      "k.ExecuteActivityAction.ClientActivityH\000" +
-      "\022c\n\017retryable_error\030\024 \001(\0132H.temporal.ome" +
-      "s.kitchen_sink.ExecuteActivityAction.Ret" +
-      "ryableErrorActivityH\000\022T\n\007timeout\030\025 \001(\0132A" +
+      "ClientAction\022 \n\030expect_workflow_canceled" +
+      "\030\004 \001(\010\"R\n\016ClientSequence\022@\n\013action_sets\030" +
+      "\001 \003(\0132+.temporal.omes.kitchen_sink.Clien" +
+      "tActionSet\"\277\001\n\017ClientActionSet\0229\n\007action" +
+      "s\030\001 \003(\0132(.temporal.omes.kitchen_sink.Cli" +
+      "entAction\022\022\n\nconcurrent\030\002 \001(\010\022.\n\013wait_at" +
+      "_end\030\003 \001(\0132\031.google.protobuf.Duration\022-\n" +
+      "%wait_for_current_run_to_finish_at_end\030\004" +
+      " \001(\010\"\230\001\n\025WithStartClientAction\0229\n\tdo_sig" +
+      "nal\030\001 \001(\0132$.temporal.omes.kitchen_sink.D" +
+      "oSignalH\000\0229\n\tdo_update\030\002 \001(\0132$.temporal." +
+      "omes.kitchen_sink.DoUpdateH\000B\t\n\007variant\"" +
+      "\264\005\n\014ClientAction\0229\n\tdo_signal\030\001 \001(\0132$.te" +
+      "mporal.omes.kitchen_sink.DoSignalH\000\0227\n\010d" +
+      "o_query\030\002 \001(\0132#.temporal.omes.kitchen_si" +
+      "nk.DoQueryH\000\0229\n\tdo_update\030\003 \001(\0132$.tempor" +
+      "al.omes.kitchen_sink.DoUpdateH\000\022E\n\016neste" +
+      "d_actions\030\004 \001(\0132+.temporal.omes.kitchen_" +
+      "sink.ClientActionSetH\000\022=\n\013do_describe\030\005 " +
+      "\001(\0132&.temporal.omes.kitchen_sink.DoDescr" +
+      "ibeH\000\022_\n\035do_standalone_nexus_operation\030\006" +
+      " \001(\01326.temporal.omes.kitchen_sink.DoStan" +
+      "daloneNexusOperationH\000\022R\n\026do_standalone_" +
+      "activity\030\007 \001(\01320.temporal.omes.kitchen_s" +
+      "ink.DoStandaloneActivityH\000\022t\n(do_standal" +
+      "one_activity_operator_commands\030\010 \001(\0132@.t" +
+      "emporal.omes.kitchen_sink.DoStandaloneAc" +
+      "tivityOperatorCommandsH\000\0229\n\tdo_cancel\030\t " +
+      "\001(\0132$.temporal.omes.kitchen_sink.DoCance" +
+      "lH\000B\t\n\007variant\"\032\n\010DoCancel\022\016\n\006reason\030\001 \001" +
+      "(\t\"b\n\032DoStandaloneNexusOperation\022D\n\toper" +
+      "ation\030\001 \001(\01321.temporal.omes.kitchen_sink" +
+      ".ExecuteNexusOperation\"[\n\024DoStandaloneAc" +
+      "tivity\022C\n\010activity\030\001 \001(\01321.temporal.omes" +
+      ".kitchen_sink.ExecuteActivityAction\"\305\002\n$" +
+      "DoStandaloneActivityOperatorCommands\022C\n\010" +
+      "activity\030\001 \001(\01321.temporal.omes.kitchen_s" +
+      "ink.ExecuteActivityAction\022b\n\014command_typ" +
+      "e\030\002 \001(\0162L.temporal.omes.kitchen_sink.DoS" +
+      "tandaloneActivityOperatorCommands.Comman" +
+      "dType\"t\n\013CommandType\022\034\n\030COMMAND_TYPE_UNS" +
+      "PECIFIED\020\000\022\026\n\022COMMAND_TYPE_PAUSE\020\001\022\026\n\022CO" +
+      "MMAND_TYPE_RESET\020\002\022\027\n\023COMMAND_TYPE_UPDAT" +
+      "E\020\003\"\361\002\n\010DoSignal\022Q\n\021do_signal_actions\030\001 " +
+      "\001(\01324.temporal.omes.kitchen_sink.DoSigna" +
+      "l.DoSignalActionsH\000\022?\n\006custom\030\002 \001(\0132-.te" +
+      "mporal.omes.kitchen_sink.HandlerInvocati" +
+      "onH\000\022\022\n\nwith_start\030\003 \001(\010\032\261\001\n\017DoSignalAct" +
+      "ions\022;\n\ndo_actions\030\001 \001(\0132%.temporal.omes" +
+      ".kitchen_sink.ActionSetH\000\022C\n\022do_actions_" +
+      "in_main\030\002 \001(\0132%.temporal.omes.kitchen_si" +
+      "nk.ActionSetH\000\022\021\n\tsignal_id\030\003 \001(\005B\t\n\007var" +
+      "iantB\t\n\007variant\"\014\n\nDoDescribe\"\251\001\n\007DoQuer" +
+      "y\0228\n\014report_state\030\001 \001(\0132 .temporal.api.c" +
+      "ommon.v1.PayloadsH\000\022?\n\006custom\030\002 \001(\0132-.te" +
+      "mporal.omes.kitchen_sink.HandlerInvocati" +
+      "onH\000\022\030\n\020failure_expected\030\n \001(\010B\t\n\007varian" +
+      "t\"\332\001\n\010DoUpdate\022A\n\ndo_actions\030\001 \001(\0132+.tem" +
+      "poral.omes.kitchen_sink.DoActionsUpdateH" +
+      "\000\022?\n\006custom\030\002 \001(\0132-.temporal.omes.kitche" +
+      "n_sink.HandlerInvocationH\000\022\022\n\nwith_start" +
+      "\030\003 \001(\010\022\021\n\tupdate_id\030\004 \001(\t\022\030\n\020failure_exp" +
+      "ected\030\n \001(\010B\t\n\007variant\"\206\001\n\017DoActionsUpda" +
+      "te\022;\n\ndo_actions\030\001 \001(\0132%.temporal.omes.k" +
+      "itchen_sink.ActionSetH\000\022+\n\treject_me\030\002 \001" +
+      "(\0132\026.google.protobuf.EmptyH\000B\t\n\007variant\"" +
+      "P\n\021HandlerInvocation\022\014\n\004name\030\001 \001(\t\022-\n\004ar" +
+      "gs\030\002 \003(\0132\037.temporal.api.common.v1.Payloa" +
+      "d\"|\n\rWorkflowState\022?\n\003kvs\030\001 \003(\01322.tempor" +
+      "al.omes.kitchen_sink.WorkflowState.KvsEn" +
+      "try\032*\n\010KvsEntry\022\013\n\003key\030\001 \001(\t\022\r\n\005value\030\002 " +
+      "\001(\t:\0028\001\"\357\001\n\rWorkflowInput\022>\n\017initial_act" +
+      "ions\030\001 \003(\0132%.temporal.omes.kitchen_sink." +
+      "ActionSet\022\035\n\025expected_signal_count\030\002 \001(\005" +
+      "\022\033\n\023expected_signal_ids\030\003 \003(\005\022\033\n\023receive" +
+      "d_signal_ids\030\004 \003(\005\022E\n\ton_cancel\030\005 \001(\01322." +
+      "temporal.omes.kitchen_sink.WorkflowCance" +
+      "lBehavior\"p\n\026WorkflowCancelBehavior\022>\n\017c" +
+      "leanup_actions\030\001 \001(\0132%.temporal.omes.kit" +
+      "chen_sink.ActionSet\022\026\n\016swallow_cancel\030\002 " +
+      "\001(\010\"T\n\tActionSet\0223\n\007actions\030\001 \003(\0132\".temp" +
+      "oral.omes.kitchen_sink.Action\022\022\n\nconcurr" +
+      "ent\030\002 \001(\010\"\314\t\n\006Action\0228\n\005timer\030\001 \001(\0132\'.te" +
+      "mporal.omes.kitchen_sink.TimerActionH\000\022J" +
+      "\n\rexec_activity\030\002 \001(\01321.temporal.omes.ki" +
+      "tchen_sink.ExecuteActivityActionH\000\022U\n\023ex" +
+      "ec_child_workflow\030\003 \001(\01326.temporal.omes." +
+      "kitchen_sink.ExecuteChildWorkflowActionH" +
+      "\000\022N\n\024await_workflow_state\030\004 \001(\0132..tempor" +
+      "al.omes.kitchen_sink.AwaitWorkflowStateH" +
+      "\000\022C\n\013send_signal\030\005 \001(\0132,.temporal.omes.k" +
+      "itchen_sink.SendSignalActionH\000\022K\n\017cancel" +
+      "_workflow\030\006 \001(\01320.temporal.omes.kitchen_" +
+      "sink.CancelWorkflowActionH\000\022L\n\020set_patch" +
+      "_marker\030\007 \001(\01320.temporal.omes.kitchen_si" +
+      "nk.SetPatchMarkerActionH\000\022\\\n\030upsert_sear" +
+      "ch_attributes\030\010 \001(\01328.temporal.omes.kitc" +
+      "hen_sink.UpsertSearchAttributesActionH\000\022" +
+      "C\n\013upsert_memo\030\t \001(\0132,.temporal.omes.kit" +
+      "chen_sink.UpsertMemoActionH\000\022G\n\022set_work" +
+      "flow_state\030\n \001(\0132).temporal.omes.kitchen" +
+      "_sink.WorkflowStateH\000\022G\n\rreturn_result\030\013" +
+      " \001(\0132..temporal.omes.kitchen_sink.Return" +
+      "ResultActionH\000\022E\n\014return_error\030\014 \001(\0132-.t" +
+      "emporal.omes.kitchen_sink.ReturnErrorAct" +
+      "ionH\000\022J\n\017continue_as_new\030\r \001(\0132/.tempora" +
+      "l.omes.kitchen_sink.ContinueAsNewActionH" +
+      "\000\022B\n\021nested_action_set\030\016 \001(\0132%.temporal." +
+      "omes.kitchen_sink.ActionSetH\000\022L\n\017nexus_o" +
+      "peration\030\017 \001(\01321.temporal.omes.kitchen_s" +
+      "ink.ExecuteNexusOperationH\000\022P\n\025await_pen" +
+      "ding_actions\030\021 \001(\0132/.temporal.omes.kitch" +
+      "en_sink.AwaitPendingActionsH\000B\t\n\007variant" +
+      "\"\323\002\n\017AwaitableChoice\022-\n\013wait_finish\030\001 \001(" +
+      "\0132\026.google.protobuf.EmptyH\000\022)\n\007abandon\030\002" +
+      " \001(\0132\026.google.protobuf.EmptyH\000\0227\n\025cancel" +
+      "_before_started\030\003 \001(\0132\026.google.protobuf." +
+      "EmptyH\000\0226\n\024cancel_after_started\030\004 \001(\0132\026." +
+      "google.protobuf.EmptyH\000\0228\n\026cancel_after_" +
+      "completed\030\005 \001(\0132\026.google.protobuf.EmptyH" +
+      "\000\022.\n\014wait_started\030\006 \001(\0132\026.google.protobu" +
+      "f.EmptyH\000B\013\n\tcondition\"j\n\013TimerAction\022\024\n" +
+      "\014milliseconds\030\001 \001(\004\022E\n\020awaitable_choice\030" +
+      "\002 \001(\0132+.temporal.omes.kitchen_sink.Await" +
+      "ableChoice\"\241\022\n\025ExecuteActivityAction\022T\n\007" +
+      "generic\030\001 \001(\0132A.temporal.omes.kitchen_si" +
+      "nk.ExecuteActivityAction.GenericActivity" +
+      "H\000\022*\n\005delay\030\002 \001(\0132\031.google.protobuf.Dura" +
+      "tionH\000\022&\n\004noop\030\003 \001(\0132\026.google.protobuf.E" +
+      "mptyH\000\022X\n\tresources\030\016 \001(\0132C.temporal.ome" +
+      "s.kitchen_sink.ExecuteActivityAction.Res" +
+      "ourcesActivityH\000\022T\n\007payload\030\022 \001(\0132A.temp" +
+      "oral.omes.kitchen_sink.ExecuteActivityAc" +
+      "tion.PayloadActivityH\000\022R\n\006client\030\023 \001(\0132@" +
       ".temporal.omes.kitchen_sink.ExecuteActiv" +
-      "ityAction.TimeoutActivityH\000\022_\n\theartbeat" +
-      "\030\026 \001(\0132J.temporal.omes.kitchen_sink.Exec" +
-      "uteActivityAction.HeartbeatTimeoutActivi" +
-      "tyH\000\022\022\n\ntask_queue\030\004 \001(\t\022O\n\007headers\030\005 \003(" +
-      "\0132>.temporal.omes.kitchen_sink.ExecuteAc" +
-      "tivityAction.HeadersEntry\022<\n\031schedule_to" +
-      "_close_timeout\030\006 \001(\0132\031.google.protobuf.D" +
-      "uration\022<\n\031schedule_to_start_timeout\030\007 \001" +
-      "(\0132\031.google.protobuf.Duration\0229\n\026start_t" +
-      "o_close_timeout\030\010 \001(\0132\031.google.protobuf." +
-      "Duration\0224\n\021heartbeat_timeout\030\t \001(\0132\031.go" +
-      "ogle.protobuf.Duration\0229\n\014retry_policy\030\n" +
-      " \001(\0132#.temporal.api.common.v1.RetryPolic" +
-      "y\022*\n\010is_local\030\013 \001(\0132\026.google.protobuf.Em" +
-      "ptyH\001\022C\n\006remote\030\014 \001(\01321.temporal.omes.ki" +
-      "tchen_sink.RemoteActivityOptionsH\001\022E\n\020aw" +
-      "aitable_choice\030\r \001(\0132+.temporal.omes.kit" +
-      "chen_sink.AwaitableChoice\0222\n\010priority\030\017 " +
-      "\001(\0132 .temporal.api.common.v1.Priority\022\024\n" +
-      "\014fairness_key\030\020 \001(\t\022\027\n\017fairness_weight\030\021" +
-      " \001(\002\032S\n\017GenericActivity\022\014\n\004type\030\001 \001(\t\0222\n" +
-      "\targuments\030\002 \003(\0132\037.temporal.api.common.v" +
-      "1.Payload\032\232\001\n\021ResourcesActivity\022*\n\007run_f" +
-      "or\030\001 \001(\0132\031.google.protobuf.Duration\022\031\n\021b" +
-      "ytes_to_allocate\030\002 \001(\004\022$\n\034cpu_yield_ever" +
-      "y_n_iterations\030\003 \001(\r\022\030\n\020cpu_yield_for_ms" +
-      "\030\004 \001(\r\032D\n\017PayloadActivity\022\030\n\020bytes_to_re" +
-      "ceive\030\001 \001(\005\022\027\n\017bytes_to_return\030\002 \001(\005\032U\n\016" +
-      "ClientActivity\022C\n\017client_sequence\030\001 \001(\0132" +
-      "*.temporal.omes.kitchen_sink.ClientSeque" +
-      "nce\032/\n\026RetryableErrorActivity\022\025\n\rfail_at" +
-      "tempts\030\001 \001(\005\032\222\001\n\017TimeoutActivity\022\025\n\rfail" +
-      "_attempts\030\001 \001(\005\0223\n\020success_duration\030\002 \001(" +
-      "\0132\031.google.protobuf.Duration\0223\n\020failure_" +
-      "duration\030\003 \001(\0132\031.google.protobuf.Duratio" +
-      "n\032\322\001\n\030HeartbeatTimeoutActivity\022\025\n\rfail_a" +
-      "ttempts\030\001 \001(\005\0223\n\020success_duration\030\002 \001(\0132" +
-      "\031.google.protobuf.Duration\0223\n\020failure_du" +
-      "ration\030\003 \001(\0132\031.google.protobuf.Duration\022" +
-      "5\n\022heartbeat_interval\030\004 \001(\0132\031.google.pro" +
-      "tobuf.Duration\032O\n\014HeadersEntry\022\013\n\003key\030\001 " +
-      "\001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api.common" +
-      ".v1.Payload:\0028\001B\017\n\ractivity_typeB\n\n\010loca" +
-      "lity\"\255\n\n\032ExecuteChildWorkflowAction\022\021\n\tn" +
-      "amespace\030\002 \001(\t\022\023\n\013workflow_id\030\003 \001(\t\022\025\n\rw" +
-      "orkflow_type\030\004 \001(\t\022\022\n\ntask_queue\030\005 \001(\t\022." +
-      "\n\005input\030\006 \003(\0132\037.temporal.api.common.v1.P" +
-      "ayload\022=\n\032workflow_execution_timeout\030\007 \001" +
-      "(\0132\031.google.protobuf.Duration\0227\n\024workflo" +
-      "w_run_timeout\030\010 \001(\0132\031.google.protobuf.Du" +
-      "ration\0228\n\025workflow_task_timeout\030\t \001(\0132\031." +
-      "google.protobuf.Duration\022J\n\023parent_close" +
-      "_policy\030\n \001(\0162-.temporal.omes.kitchen_si" +
-      "nk.ParentClosePolicy\022N\n\030workflow_id_reus" +
-      "e_policy\030\014 \001(\0162,.temporal.api.enums.v1.W" +
-      "orkflowIdReusePolicy\0229\n\014retry_policy\030\r \001" +
-      "(\0132#.temporal.api.common.v1.RetryPolicy\022" +
-      "\025\n\rcron_schedule\030\016 \001(\t\022T\n\007headers\030\017 \003(\0132" +
-      "C.temporal.omes.kitchen_sink.ExecuteChil" +
-      "dWorkflowAction.HeadersEntry\022N\n\004memo\030\020 \003" +
-      "(\0132@.temporal.omes.kitchen_sink.ExecuteC" +
-      "hildWorkflowAction.MemoEntry\022g\n\021search_a" +
-      "ttributes\030\021 \003(\0132L.temporal.omes.kitchen_" +
-      "sink.ExecuteChildWorkflowAction.SearchAt" +
-      "tributesEntry\022T\n\021cancellation_type\030\022 \001(\016" +
-      "29.temporal.omes.kitchen_sink.ChildWorkf" +
-      "lowCancellationType\022G\n\021versioning_intent" +
-      "\030\023 \001(\0162,.temporal.omes.kitchen_sink.Vers" +
-      "ioningIntent\022E\n\020awaitable_choice\030\024 \001(\0132+" +
-      ".temporal.omes.kitchen_sink.AwaitableCho" +
-      "ice\032O\n\014HeadersEntry\022\013\n\003key\030\001 \001(\t\022.\n\005valu" +
-      "e\030\002 \001(\0132\037.temporal.api.common.v1.Payload" +
-      ":\0028\001\032L\n\tMemoEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030" +
-      "\002 \001(\0132\037.temporal.api.common.v1.Payload:\002" +
-      "8\001\032X\n\025SearchAttributesEntry\022\013\n\003key\030\001 \001(\t" +
+      "ityAction.ClientActivityH\000\022c\n\017retryable_" +
+      "error\030\024 \001(\0132H.temporal.omes.kitchen_sink" +
+      ".ExecuteActivityAction.RetryableErrorAct" +
+      "ivityH\000\022T\n\007timeout\030\025 \001(\0132A.temporal.omes" +
+      ".kitchen_sink.ExecuteActivityAction.Time" +
+      "outActivityH\000\022_\n\theartbeat\030\026 \001(\0132J.tempo" +
+      "ral.omes.kitchen_sink.ExecuteActivityAct" +
+      "ion.HeartbeatTimeoutActivityH\000\022\022\n\ntask_q" +
+      "ueue\030\004 \001(\t\022O\n\007headers\030\005 \003(\0132>.temporal.o" +
+      "mes.kitchen_sink.ExecuteActivityAction.H" +
+      "eadersEntry\022<\n\031schedule_to_close_timeout" +
+      "\030\006 \001(\0132\031.google.protobuf.Duration\022<\n\031sch" +
+      "edule_to_start_timeout\030\007 \001(\0132\031.google.pr" +
+      "otobuf.Duration\0229\n\026start_to_close_timeou" +
+      "t\030\010 \001(\0132\031.google.protobuf.Duration\0224\n\021he" +
+      "artbeat_timeout\030\t \001(\0132\031.google.protobuf." +
+      "Duration\0229\n\014retry_policy\030\n \001(\0132#.tempora" +
+      "l.api.common.v1.RetryPolicy\022*\n\010is_local\030" +
+      "\013 \001(\0132\026.google.protobuf.EmptyH\001\022C\n\006remot" +
+      "e\030\014 \001(\01321.temporal.omes.kitchen_sink.Rem" +
+      "oteActivityOptionsH\001\022E\n\020awaitable_choice" +
+      "\030\r \001(\0132+.temporal.omes.kitchen_sink.Awai" +
+      "tableChoice\0222\n\010priority\030\017 \001(\0132 .temporal" +
+      ".api.common.v1.Priority\022\024\n\014fairness_key\030" +
+      "\020 \001(\t\022\027\n\017fairness_weight\030\021 \001(\002\032S\n\017Generi" +
+      "cActivity\022\014\n\004type\030\001 \001(\t\0222\n\targuments\030\002 \003" +
+      "(\0132\037.temporal.api.common.v1.Payload\032\232\001\n\021" +
+      "ResourcesActivity\022*\n\007run_for\030\001 \001(\0132\031.goo" +
+      "gle.protobuf.Duration\022\031\n\021bytes_to_alloca" +
+      "te\030\002 \001(\004\022$\n\034cpu_yield_every_n_iterations" +
+      "\030\003 \001(\r\022\030\n\020cpu_yield_for_ms\030\004 \001(\r\032D\n\017Payl" +
+      "oadActivity\022\030\n\020bytes_to_receive\030\001 \001(\005\022\027\n" +
+      "\017bytes_to_return\030\002 \001(\005\032U\n\016ClientActivity" +
+      "\022C\n\017client_sequence\030\001 \001(\0132*.temporal.ome" +
+      "s.kitchen_sink.ClientSequence\032/\n\026Retryab" +
+      "leErrorActivity\022\025\n\rfail_attempts\030\001 \001(\005\032\222" +
+      "\001\n\017TimeoutActivity\022\025\n\rfail_attempts\030\001 \001(" +
+      "\005\0223\n\020success_duration\030\002 \001(\0132\031.google.pro" +
+      "tobuf.Duration\0223\n\020failure_duration\030\003 \001(\013" +
+      "2\031.google.protobuf.Duration\032\322\001\n\030Heartbea" +
+      "tTimeoutActivity\022\025\n\rfail_attempts\030\001 \001(\005\022" +
+      "3\n\020success_duration\030\002 \001(\0132\031.google.proto" +
+      "buf.Duration\0223\n\020failure_duration\030\003 \001(\0132\031" +
+      ".google.protobuf.Duration\0225\n\022heartbeat_i" +
+      "nterval\030\004 \001(\0132\031.google.protobuf.Duration" +
+      "\032O\n\014HeadersEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002" +
+      " \001(\0132\037.temporal.api.common.v1.Payload:\0028" +
+      "\001B\017\n\ractivity_typeB\n\n\010locality\"\255\n\n\032Execu" +
+      "teChildWorkflowAction\022\021\n\tnamespace\030\002 \001(\t" +
+      "\022\023\n\013workflow_id\030\003 \001(\t\022\025\n\rworkflow_type\030\004" +
+      " \001(\t\022\022\n\ntask_queue\030\005 \001(\t\022.\n\005input\030\006 \003(\0132" +
+      "\037.temporal.api.common.v1.Payload\022=\n\032work" +
+      "flow_execution_timeout\030\007 \001(\0132\031.google.pr" +
+      "otobuf.Duration\0227\n\024workflow_run_timeout\030" +
+      "\010 \001(\0132\031.google.protobuf.Duration\0228\n\025work" +
+      "flow_task_timeout\030\t \001(\0132\031.google.protobu" +
+      "f.Duration\022J\n\023parent_close_policy\030\n \001(\0162" +
+      "-.temporal.omes.kitchen_sink.ParentClose" +
+      "Policy\022N\n\030workflow_id_reuse_policy\030\014 \001(\016" +
+      "2,.temporal.api.enums.v1.WorkflowIdReuse" +
+      "Policy\0229\n\014retry_policy\030\r \001(\0132#.temporal." +
+      "api.common.v1.RetryPolicy\022\025\n\rcron_schedu" +
+      "le\030\016 \001(\t\022T\n\007headers\030\017 \003(\0132C.temporal.ome" +
+      "s.kitchen_sink.ExecuteChildWorkflowActio" +
+      "n.HeadersEntry\022N\n\004memo\030\020 \003(\0132@.temporal." +
+      "omes.kitchen_sink.ExecuteChildWorkflowAc" +
+      "tion.MemoEntry\022g\n\021search_attributes\030\021 \003(" +
+      "\0132L.temporal.omes.kitchen_sink.ExecuteCh" +
+      "ildWorkflowAction.SearchAttributesEntry\022" +
+      "T\n\021cancellation_type\030\022 \001(\01629.temporal.om" +
+      "es.kitchen_sink.ChildWorkflowCancellatio" +
+      "nType\022G\n\021versioning_intent\030\023 \001(\0162,.tempo" +
+      "ral.omes.kitchen_sink.VersioningIntent\022E" +
+      "\n\020awaitable_choice\030\024 \001(\0132+.temporal.omes" +
+      ".kitchen_sink.AwaitableChoice\032O\n\014Headers" +
+      "Entry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temp" +
+      "oral.api.common.v1.Payload:\0028\001\032L\n\tMemoEn" +
+      "try\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.tempor" +
+      "al.api.common.v1.Payload:\0028\001\032X\n\025SearchAt" +
+      "tributesEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(" +
+      "\0132\037.temporal.api.common.v1.Payload:\0028\001\"0" +
+      "\n\022AwaitWorkflowState\022\013\n\003key\030\001 \001(\t\022\r\n\005val" +
+      "ue\030\002 \001(\t\"\336\002\n\020SendSignalAction\022\023\n\013workflo" +
+      "w_id\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t\022\023\n\013signal_nam" +
+      "e\030\003 \001(\t\022,\n\003arg\030\004 \001(\0132\037.temporal.api.comm" +
+      "on.v1.Payload\022J\n\007headers\030\005 \003(\01329.tempora" +
+      "l.omes.kitchen_sink.SendSignalAction.Hea" +
+      "dersEntry\022E\n\020awaitable_choice\030\006 \001(\0132+.te" +
+      "mporal.omes.kitchen_sink.AwaitableChoice" +
+      "\032O\n\014HeadersEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002" +
+      " \001(\0132\037.temporal.api.common.v1.Payload:\0028" +
+      "\001\";\n\024CancelWorkflowAction\022\023\n\013workflow_id" +
+      "\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t\"v\n\024SetPatchMarker" +
+      "Action\022\020\n\010patch_id\030\001 \001(\t\022\022\n\ndeprecated\030\002" +
+      " \001(\010\0228\n\014inner_action\030\003 \001(\0132\".temporal.om" +
+      "es.kitchen_sink.Action\"\343\001\n\034UpsertSearchA" +
+      "ttributesAction\022i\n\021search_attributes\030\001 \003" +
+      "(\0132N.temporal.omes.kitchen_sink.UpsertSe" +
+      "archAttributesAction.SearchAttributesEnt" +
+      "ry\032X\n\025SearchAttributesEntry\022\013\n\003key\030\001 \001(\t" +
       "\022.\n\005value\030\002 \001(\0132\037.temporal.api.common.v1" +
-      ".Payload:\0028\001\"0\n\022AwaitWorkflowState\022\013\n\003ke" +
-      "y\030\001 \001(\t\022\r\n\005value\030\002 \001(\t\"\336\002\n\020SendSignalAct" +
-      "ion\022\023\n\013workflow_id\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t" +
-      "\022\023\n\013signal_name\030\003 \001(\t\022,\n\003arg\030\004 \001(\0132\037.tem" +
-      "poral.api.common.v1.Payload\022J\n\007headers\030\005" +
-      " \003(\01329.temporal.omes.kitchen_sink.SendSi" +
-      "gnalAction.HeadersEntry\022E\n\020awaitable_cho" +
-      "ice\030\006 \001(\0132+.temporal.omes.kitchen_sink.A" +
-      "waitableChoice\032O\n\014HeadersEntry\022\013\n\003key\030\001 " +
-      "\001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api.common" +
-      ".v1.Payload:\0028\001\";\n\024CancelWorkflowAction\022" +
-      "\023\n\013workflow_id\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t\"v\n\024" +
-      "SetPatchMarkerAction\022\020\n\010patch_id\030\001 \001(\t\022\022" +
-      "\n\ndeprecated\030\002 \001(\010\0228\n\014inner_action\030\003 \001(\013" +
-      "2\".temporal.omes.kitchen_sink.Action\"\343\001\n" +
-      "\034UpsertSearchAttributesAction\022i\n\021search_" +
-      "attributes\030\001 \003(\0132N.temporal.omes.kitchen" +
-      "_sink.UpsertSearchAttributesAction.Searc" +
-      "hAttributesEntry\032X\n\025SearchAttributesEntr" +
-      "y\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal" +
-      ".api.common.v1.Payload:\0028\001\"G\n\020UpsertMemo" +
-      "Action\0223\n\rupserted_memo\030\001 \001(\0132\034.temporal" +
-      ".api.common.v1.Memo\"J\n\022ReturnResultActio" +
-      "n\0224\n\013return_this\030\001 \001(\0132\037.temporal.api.co" +
-      "mmon.v1.Payload\"F\n\021ReturnErrorAction\0221\n\007" +
-      "failure\030\001 \001(\0132 .temporal.api.failure.v1." +
-      "Failure\"\336\006\n\023ContinueAsNewAction\022\025\n\rworkf" +
-      "low_type\030\001 \001(\t\022\022\n\ntask_queue\030\002 \001(\t\0222\n\tar" +
-      "guments\030\003 \003(\0132\037.temporal.api.common.v1.P" +
-      "ayload\0227\n\024workflow_run_timeout\030\004 \001(\0132\031.g" +
-      "oogle.protobuf.Duration\0228\n\025workflow_task" +
-      "_timeout\030\005 \001(\0132\031.google.protobuf.Duratio" +
-      "n\022G\n\004memo\030\006 \003(\01329.temporal.omes.kitchen_" +
-      "sink.ContinueAsNewAction.MemoEntry\022M\n\007he" +
-      "aders\030\007 \003(\0132<.temporal.omes.kitchen_sink" +
-      ".ContinueAsNewAction.HeadersEntry\022`\n\021sea" +
-      "rch_attributes\030\010 \003(\0132E.temporal.omes.kit" +
-      "chen_sink.ContinueAsNewAction.SearchAttr" +
-      "ibutesEntry\0229\n\014retry_policy\030\t \001(\0132#.temp" +
-      "oral.api.common.v1.RetryPolicy\022G\n\021versio" +
-      "ning_intent\030\n \001(\0162,.temporal.omes.kitche" +
-      "n_sink.VersioningIntent\032L\n\tMemoEntry\022\013\n\003" +
-      "key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api." +
-      "common.v1.Payload:\0028\001\032O\n\014HeadersEntry\022\013\n" +
-      "\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api" +
-      ".common.v1.Payload:\0028\001\032X\n\025SearchAttribut" +
-      "esEntry\022\013\n\003key\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.te" +
-      "mporal.api.common.v1.Payload:\0028\001\"\321\001\n\025Rem" +
-      "oteActivityOptions\022O\n\021cancellation_type\030" +
-      "\001 \001(\01624.temporal.omes.kitchen_sink.Activ" +
-      "ityCancellationType\022\036\n\026do_not_eagerly_ex" +
-      "ecute\030\002 \001(\010\022G\n\021versioning_intent\030\003 \001(\0162," +
-      ".temporal.omes.kitchen_sink.VersioningIn" +
-      "tent\"\377\001\n\025ExecuteNexusOperation\022\020\n\010endpoi" +
-      "nt\030\001 \001(\t\022\021\n\toperation\030\002 \001(\t\022@\n\005input\030\003 \001" +
-      "(\01321.temporal.omes.kitchen_sink.NexusOpe" +
-      "rationRequest\022E\n\020awaitable_choice\030\005 \001(\0132" +
-      "+.temporal.omes.kitchen_sink.AwaitableCh" +
-      "oice\0228\n\017expected_output\030\006 \001(\0132\037.temporal" +
-      ".api.common.v1.Payload\"\312\001\n\025NexusOperatio" +
-      "nRequest\022\016\n\004echo\030\001 \001(\tH\000\022J\n\017workflow_act" +
-      "ion\030\002 \001(\0132/.temporal.omes.kitchen_sink.N" +
-      "exusWorkflowActionH\000\022K\n\016start_activity\030\003" +
-      " \001(\01321.temporal.omes.kitchen_sink.Execut" +
-      "eActivityActionH\000B\010\n\006action\"\341\002\n\023NexusWor" +
-      "kflowAction\022\023\n\013workflow_id\030\001 \001(\t\022\016\n\006run_" +
-      "id\030\002 \001(\t\022L\n\rstart_options\030\003 \001(\01325.tempor" +
-      "al.omes.kitchen_sink.NexusWorkflowStartO" +
-      "ptions\022\'\n\005start\030\004 \001(\0132\026.google.protobuf." +
-      "EmptyH\000\0226\n\006signal\030\005 \001(\0132$.temporal.omes." +
-      "kitchen_sink.DoSignalH\000\0226\n\006update\030\006 \001(\0132" +
-      "$.temporal.omes.kitchen_sink.DoUpdateH\000\022" +
-      "4\n\005query\030\007 \001(\0132#.temporal.omes.kitchen_s" +
-      "ink.DoQueryH\000B\010\n\006action\"\310\001\n\031NexusWorkflo" +
-      "wStartOptions\022\022\n\ntask_queue\030\001 \001(\t\022T\n\033wor" +
-      "kflow_id_conflict_policy\030\002 \001(\0162/.tempora" +
-      "l.api.enums.v1.WorkflowIdConflictPolicy\022" +
-      "A\n\016workflow_input\030\003 \001(\0132).temporal.omes." +
-      "kitchen_sink.WorkflowInput\"\025\n\023AwaitPendi" +
-      "ngActions*\244\001\n\021ParentClosePolicy\022#\n\037PAREN" +
-      "T_CLOSE_POLICY_UNSPECIFIED\020\000\022!\n\035PARENT_C" +
-      "LOSE_POLICY_TERMINATE\020\001\022\037\n\033PARENT_CLOSE_" +
-      "POLICY_ABANDON\020\002\022&\n\"PARENT_CLOSE_POLICY_" +
-      "REQUEST_CANCEL\020\003*@\n\020VersioningIntent\022\017\n\013" +
-      "UNSPECIFIED\020\000\022\016\n\nCOMPATIBLE\020\001\022\013\n\007DEFAULT" +
-      "\020\002*\242\001\n\035ChildWorkflowCancellationType\022\024\n\020" +
-      "CHILD_WF_ABANDON\020\000\022\027\n\023CHILD_WF_TRY_CANCE" +
-      "L\020\001\022(\n$CHILD_WF_WAIT_CANCELLATION_COMPLE" +
-      "TED\020\002\022(\n$CHILD_WF_WAIT_CANCELLATION_REQU" +
-      "ESTED\020\003*X\n\030ActivityCancellationType\022\016\n\nT" +
-      "RY_CANCEL\020\000\022\037\n\033WAIT_CANCELLATION_COMPLET" +
-      "ED\020\001\022\013\n\007ABANDON\020\002BB\n\020io.temporal.omesZ.g" +
-      "ithub.com/temporalio/omes/loadgen/kitche" +
-      "nsinkb\006proto3"
+      ".Payload:\0028\001\"G\n\020UpsertMemoAction\0223\n\rupse" +
+      "rted_memo\030\001 \001(\0132\034.temporal.api.common.v1" +
+      ".Memo\"J\n\022ReturnResultAction\0224\n\013return_th" +
+      "is\030\001 \001(\0132\037.temporal.api.common.v1.Payloa" +
+      "d\"F\n\021ReturnErrorAction\0221\n\007failure\030\001 \001(\0132" +
+      " .temporal.api.failure.v1.Failure\"\336\006\n\023Co" +
+      "ntinueAsNewAction\022\025\n\rworkflow_type\030\001 \001(\t" +
+      "\022\022\n\ntask_queue\030\002 \001(\t\0222\n\targuments\030\003 \003(\0132" +
+      "\037.temporal.api.common.v1.Payload\0227\n\024work" +
+      "flow_run_timeout\030\004 \001(\0132\031.google.protobuf" +
+      ".Duration\0228\n\025workflow_task_timeout\030\005 \001(\013" +
+      "2\031.google.protobuf.Duration\022G\n\004memo\030\006 \003(" +
+      "\01329.temporal.omes.kitchen_sink.ContinueA" +
+      "sNewAction.MemoEntry\022M\n\007headers\030\007 \003(\0132<." +
+      "temporal.omes.kitchen_sink.ContinueAsNew" +
+      "Action.HeadersEntry\022`\n\021search_attributes" +
+      "\030\010 \003(\0132E.temporal.omes.kitchen_sink.Cont" +
+      "inueAsNewAction.SearchAttributesEntry\0229\n" +
+      "\014retry_policy\030\t \001(\0132#.temporal.api.commo" +
+      "n.v1.RetryPolicy\022G\n\021versioning_intent\030\n " +
+      "\001(\0162,.temporal.omes.kitchen_sink.Version" +
+      "ingIntent\032L\n\tMemoEntry\022\013\n\003key\030\001 \001(\t\022.\n\005v" +
+      "alue\030\002 \001(\0132\037.temporal.api.common.v1.Payl" +
+      "oad:\0028\001\032O\n\014HeadersEntry\022\013\n\003key\030\001 \001(\t\022.\n\005" +
+      "value\030\002 \001(\0132\037.temporal.api.common.v1.Pay" +
+      "load:\0028\001\032X\n\025SearchAttributesEntry\022\013\n\003key" +
+      "\030\001 \001(\t\022.\n\005value\030\002 \001(\0132\037.temporal.api.com" +
+      "mon.v1.Payload:\0028\001\"\321\001\n\025RemoteActivityOpt" +
+      "ions\022O\n\021cancellation_type\030\001 \001(\01624.tempor" +
+      "al.omes.kitchen_sink.ActivityCancellatio" +
+      "nType\022\036\n\026do_not_eagerly_execute\030\002 \001(\010\022G\n" +
+      "\021versioning_intent\030\003 \001(\0162,.temporal.omes" +
+      ".kitchen_sink.VersioningIntent\"\377\001\n\025Execu" +
+      "teNexusOperation\022\020\n\010endpoint\030\001 \001(\t\022\021\n\top" +
+      "eration\030\002 \001(\t\022@\n\005input\030\003 \001(\01321.temporal." +
+      "omes.kitchen_sink.NexusOperationRequest\022" +
+      "E\n\020awaitable_choice\030\005 \001(\0132+.temporal.ome" +
+      "s.kitchen_sink.AwaitableChoice\0228\n\017expect" +
+      "ed_output\030\006 \001(\0132\037.temporal.api.common.v1" +
+      ".Payload\"\312\001\n\025NexusOperationRequest\022\016\n\004ec" +
+      "ho\030\001 \001(\tH\000\022J\n\017workflow_action\030\002 \001(\0132/.te" +
+      "mporal.omes.kitchen_sink.NexusWorkflowAc" +
+      "tionH\000\022K\n\016start_activity\030\003 \001(\01321.tempora" +
+      "l.omes.kitchen_sink.ExecuteActivityActio" +
+      "nH\000B\010\n\006action\"\341\002\n\023NexusWorkflowAction\022\023\n" +
+      "\013workflow_id\030\001 \001(\t\022\016\n\006run_id\030\002 \001(\t\022L\n\rst" +
+      "art_options\030\003 \001(\01325.temporal.omes.kitche" +
+      "n_sink.NexusWorkflowStartOptions\022\'\n\005star" +
+      "t\030\004 \001(\0132\026.google.protobuf.EmptyH\000\0226\n\006sig" +
+      "nal\030\005 \001(\0132$.temporal.omes.kitchen_sink.D" +
+      "oSignalH\000\0226\n\006update\030\006 \001(\0132$.temporal.ome" +
+      "s.kitchen_sink.DoUpdateH\000\0224\n\005query\030\007 \001(\013" +
+      "2#.temporal.omes.kitchen_sink.DoQueryH\000B" +
+      "\010\n\006action\"\310\001\n\031NexusWorkflowStartOptions\022" +
+      "\022\n\ntask_queue\030\001 \001(\t\022T\n\033workflow_id_confl" +
+      "ict_policy\030\002 \001(\0162/.temporal.api.enums.v1" +
+      ".WorkflowIdConflictPolicy\022A\n\016workflow_in" +
+      "put\030\003 \001(\0132).temporal.omes.kitchen_sink.W" +
+      "orkflowInput\"\025\n\023AwaitPendingActions*\244\001\n\021" +
+      "ParentClosePolicy\022#\n\037PARENT_CLOSE_POLICY" +
+      "_UNSPECIFIED\020\000\022!\n\035PARENT_CLOSE_POLICY_TE" +
+      "RMINATE\020\001\022\037\n\033PARENT_CLOSE_POLICY_ABANDON" +
+      "\020\002\022&\n\"PARENT_CLOSE_POLICY_REQUEST_CANCEL" +
+      "\020\003*@\n\020VersioningIntent\022\017\n\013UNSPECIFIED\020\000\022" +
+      "\016\n\nCOMPATIBLE\020\001\022\013\n\007DEFAULT\020\002*\242\001\n\035ChildWo" +
+      "rkflowCancellationType\022\024\n\020CHILD_WF_ABAND" +
+      "ON\020\000\022\027\n\023CHILD_WF_TRY_CANCEL\020\001\022(\n$CHILD_W" +
+      "F_WAIT_CANCELLATION_COMPLETED\020\002\022(\n$CHILD" +
+      "_WF_WAIT_CANCELLATION_REQUESTED\020\003*X\n\030Act" +
+      "ivityCancellationType\022\016\n\nTRY_CANCEL\020\000\022\037\n" +
+      "\033WAIT_CANCELLATION_COMPLETED\020\001\022\013\n\007ABANDO" +
+      "N\020\002BB\n\020io.temporal.omesZ.github.com/temp" +
+      "oralio/omes/loadgen/kitchensinkb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -60735,7 +62661,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
     internal_static_temporal_omes_kitchen_sink_TestInput_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_TestInput_descriptor,
-        new java.lang.String[] { "WorkflowInput", "ClientSequence", "WithStartAction", });
+        new java.lang.String[] { "WorkflowInput", "ClientSequence", "WithStartAction", "ExpectWorkflowCanceled", });
     internal_static_temporal_omes_kitchen_sink_ClientSequence_descriptor =
       getDescriptor().getMessageTypes().get(1);
     internal_static_temporal_omes_kitchen_sink_ClientSequence_fieldAccessorTable = new
@@ -60759,27 +62685,33 @@ io.temporal.api.common.v1.Payload defaultValue) {
     internal_static_temporal_omes_kitchen_sink_ClientAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ClientAction_descriptor,
-        new java.lang.String[] { "DoSignal", "DoQuery", "DoUpdate", "NestedActions", "DoDescribe", "DoStandaloneNexusOperation", "DoStandaloneActivity", "DoStandaloneActivityOperatorCommands", "Variant", });
-    internal_static_temporal_omes_kitchen_sink_DoStandaloneNexusOperation_descriptor =
+        new java.lang.String[] { "DoSignal", "DoQuery", "DoUpdate", "NestedActions", "DoDescribe", "DoStandaloneNexusOperation", "DoStandaloneActivity", "DoStandaloneActivityOperatorCommands", "DoCancel", "Variant", });
+    internal_static_temporal_omes_kitchen_sink_DoCancel_descriptor =
       getDescriptor().getMessageTypes().get(5);
+    internal_static_temporal_omes_kitchen_sink_DoCancel_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_temporal_omes_kitchen_sink_DoCancel_descriptor,
+        new java.lang.String[] { "Reason", });
+    internal_static_temporal_omes_kitchen_sink_DoStandaloneNexusOperation_descriptor =
+      getDescriptor().getMessageTypes().get(6);
     internal_static_temporal_omes_kitchen_sink_DoStandaloneNexusOperation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_DoStandaloneNexusOperation_descriptor,
         new java.lang.String[] { "Operation", });
     internal_static_temporal_omes_kitchen_sink_DoStandaloneActivity_descriptor =
-      getDescriptor().getMessageTypes().get(6);
+      getDescriptor().getMessageTypes().get(7);
     internal_static_temporal_omes_kitchen_sink_DoStandaloneActivity_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_DoStandaloneActivity_descriptor,
         new java.lang.String[] { "Activity", });
     internal_static_temporal_omes_kitchen_sink_DoStandaloneActivityOperatorCommands_descriptor =
-      getDescriptor().getMessageTypes().get(7);
+      getDescriptor().getMessageTypes().get(8);
     internal_static_temporal_omes_kitchen_sink_DoStandaloneActivityOperatorCommands_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_DoStandaloneActivityOperatorCommands_descriptor,
         new java.lang.String[] { "Activity", "CommandType", });
     internal_static_temporal_omes_kitchen_sink_DoSignal_descriptor =
-      getDescriptor().getMessageTypes().get(8);
+      getDescriptor().getMessageTypes().get(9);
     internal_static_temporal_omes_kitchen_sink_DoSignal_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_DoSignal_descriptor,
@@ -60791,37 +62723,37 @@ io.temporal.api.common.v1.Payload defaultValue) {
         internal_static_temporal_omes_kitchen_sink_DoSignal_DoSignalActions_descriptor,
         new java.lang.String[] { "DoActions", "DoActionsInMain", "SignalId", "Variant", });
     internal_static_temporal_omes_kitchen_sink_DoDescribe_descriptor =
-      getDescriptor().getMessageTypes().get(9);
+      getDescriptor().getMessageTypes().get(10);
     internal_static_temporal_omes_kitchen_sink_DoDescribe_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_DoDescribe_descriptor,
         new java.lang.String[] { });
     internal_static_temporal_omes_kitchen_sink_DoQuery_descriptor =
-      getDescriptor().getMessageTypes().get(10);
+      getDescriptor().getMessageTypes().get(11);
     internal_static_temporal_omes_kitchen_sink_DoQuery_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_DoQuery_descriptor,
         new java.lang.String[] { "ReportState", "Custom", "FailureExpected", "Variant", });
     internal_static_temporal_omes_kitchen_sink_DoUpdate_descriptor =
-      getDescriptor().getMessageTypes().get(11);
+      getDescriptor().getMessageTypes().get(12);
     internal_static_temporal_omes_kitchen_sink_DoUpdate_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_DoUpdate_descriptor,
         new java.lang.String[] { "DoActions", "Custom", "WithStart", "UpdateId", "FailureExpected", "Variant", });
     internal_static_temporal_omes_kitchen_sink_DoActionsUpdate_descriptor =
-      getDescriptor().getMessageTypes().get(12);
+      getDescriptor().getMessageTypes().get(13);
     internal_static_temporal_omes_kitchen_sink_DoActionsUpdate_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_DoActionsUpdate_descriptor,
         new java.lang.String[] { "DoActions", "RejectMe", "Variant", });
     internal_static_temporal_omes_kitchen_sink_HandlerInvocation_descriptor =
-      getDescriptor().getMessageTypes().get(13);
+      getDescriptor().getMessageTypes().get(14);
     internal_static_temporal_omes_kitchen_sink_HandlerInvocation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_HandlerInvocation_descriptor,
         new java.lang.String[] { "Name", "Args", });
     internal_static_temporal_omes_kitchen_sink_WorkflowState_descriptor =
-      getDescriptor().getMessageTypes().get(14);
+      getDescriptor().getMessageTypes().get(15);
     internal_static_temporal_omes_kitchen_sink_WorkflowState_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_WorkflowState_descriptor,
@@ -60833,37 +62765,43 @@ io.temporal.api.common.v1.Payload defaultValue) {
         internal_static_temporal_omes_kitchen_sink_WorkflowState_KvsEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_temporal_omes_kitchen_sink_WorkflowInput_descriptor =
-      getDescriptor().getMessageTypes().get(15);
+      getDescriptor().getMessageTypes().get(16);
     internal_static_temporal_omes_kitchen_sink_WorkflowInput_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_WorkflowInput_descriptor,
-        new java.lang.String[] { "InitialActions", "ExpectedSignalCount", "ExpectedSignalIds", "ReceivedSignalIds", });
+        new java.lang.String[] { "InitialActions", "ExpectedSignalCount", "ExpectedSignalIds", "ReceivedSignalIds", "OnCancel", });
+    internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_descriptor =
+      getDescriptor().getMessageTypes().get(17);
+    internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_temporal_omes_kitchen_sink_WorkflowCancelBehavior_descriptor,
+        new java.lang.String[] { "CleanupActions", "SwallowCancel", });
     internal_static_temporal_omes_kitchen_sink_ActionSet_descriptor =
-      getDescriptor().getMessageTypes().get(16);
+      getDescriptor().getMessageTypes().get(18);
     internal_static_temporal_omes_kitchen_sink_ActionSet_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ActionSet_descriptor,
         new java.lang.String[] { "Actions", "Concurrent", });
     internal_static_temporal_omes_kitchen_sink_Action_descriptor =
-      getDescriptor().getMessageTypes().get(17);
+      getDescriptor().getMessageTypes().get(19);
     internal_static_temporal_omes_kitchen_sink_Action_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_Action_descriptor,
         new java.lang.String[] { "Timer", "ExecActivity", "ExecChildWorkflow", "AwaitWorkflowState", "SendSignal", "CancelWorkflow", "SetPatchMarker", "UpsertSearchAttributes", "UpsertMemo", "SetWorkflowState", "ReturnResult", "ReturnError", "ContinueAsNew", "NestedActionSet", "NexusOperation", "AwaitPendingActions", "Variant", });
     internal_static_temporal_omes_kitchen_sink_AwaitableChoice_descriptor =
-      getDescriptor().getMessageTypes().get(18);
+      getDescriptor().getMessageTypes().get(20);
     internal_static_temporal_omes_kitchen_sink_AwaitableChoice_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_AwaitableChoice_descriptor,
         new java.lang.String[] { "WaitFinish", "Abandon", "CancelBeforeStarted", "CancelAfterStarted", "CancelAfterCompleted", "WaitStarted", "Condition", });
     internal_static_temporal_omes_kitchen_sink_TimerAction_descriptor =
-      getDescriptor().getMessageTypes().get(19);
+      getDescriptor().getMessageTypes().get(21);
     internal_static_temporal_omes_kitchen_sink_TimerAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_TimerAction_descriptor,
         new java.lang.String[] { "Milliseconds", "AwaitableChoice", });
     internal_static_temporal_omes_kitchen_sink_ExecuteActivityAction_descriptor =
-      getDescriptor().getMessageTypes().get(20);
+      getDescriptor().getMessageTypes().get(22);
     internal_static_temporal_omes_kitchen_sink_ExecuteActivityAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ExecuteActivityAction_descriptor,
@@ -60917,7 +62855,7 @@ io.temporal.api.common.v1.Payload defaultValue) {
         internal_static_temporal_omes_kitchen_sink_ExecuteActivityAction_HeadersEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_temporal_omes_kitchen_sink_ExecuteChildWorkflowAction_descriptor =
-      getDescriptor().getMessageTypes().get(21);
+      getDescriptor().getMessageTypes().get(23);
     internal_static_temporal_omes_kitchen_sink_ExecuteChildWorkflowAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ExecuteChildWorkflowAction_descriptor,
@@ -60941,13 +62879,13 @@ io.temporal.api.common.v1.Payload defaultValue) {
         internal_static_temporal_omes_kitchen_sink_ExecuteChildWorkflowAction_SearchAttributesEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_temporal_omes_kitchen_sink_AwaitWorkflowState_descriptor =
-      getDescriptor().getMessageTypes().get(22);
+      getDescriptor().getMessageTypes().get(24);
     internal_static_temporal_omes_kitchen_sink_AwaitWorkflowState_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_AwaitWorkflowState_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_temporal_omes_kitchen_sink_SendSignalAction_descriptor =
-      getDescriptor().getMessageTypes().get(23);
+      getDescriptor().getMessageTypes().get(25);
     internal_static_temporal_omes_kitchen_sink_SendSignalAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_SendSignalAction_descriptor,
@@ -60959,19 +62897,19 @@ io.temporal.api.common.v1.Payload defaultValue) {
         internal_static_temporal_omes_kitchen_sink_SendSignalAction_HeadersEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_temporal_omes_kitchen_sink_CancelWorkflowAction_descriptor =
-      getDescriptor().getMessageTypes().get(24);
+      getDescriptor().getMessageTypes().get(26);
     internal_static_temporal_omes_kitchen_sink_CancelWorkflowAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_CancelWorkflowAction_descriptor,
         new java.lang.String[] { "WorkflowId", "RunId", });
     internal_static_temporal_omes_kitchen_sink_SetPatchMarkerAction_descriptor =
-      getDescriptor().getMessageTypes().get(25);
+      getDescriptor().getMessageTypes().get(27);
     internal_static_temporal_omes_kitchen_sink_SetPatchMarkerAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_SetPatchMarkerAction_descriptor,
         new java.lang.String[] { "PatchId", "Deprecated", "InnerAction", });
     internal_static_temporal_omes_kitchen_sink_UpsertSearchAttributesAction_descriptor =
-      getDescriptor().getMessageTypes().get(26);
+      getDescriptor().getMessageTypes().get(28);
     internal_static_temporal_omes_kitchen_sink_UpsertSearchAttributesAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_UpsertSearchAttributesAction_descriptor,
@@ -60983,25 +62921,25 @@ io.temporal.api.common.v1.Payload defaultValue) {
         internal_static_temporal_omes_kitchen_sink_UpsertSearchAttributesAction_SearchAttributesEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_temporal_omes_kitchen_sink_UpsertMemoAction_descriptor =
-      getDescriptor().getMessageTypes().get(27);
+      getDescriptor().getMessageTypes().get(29);
     internal_static_temporal_omes_kitchen_sink_UpsertMemoAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_UpsertMemoAction_descriptor,
         new java.lang.String[] { "UpsertedMemo", });
     internal_static_temporal_omes_kitchen_sink_ReturnResultAction_descriptor =
-      getDescriptor().getMessageTypes().get(28);
+      getDescriptor().getMessageTypes().get(30);
     internal_static_temporal_omes_kitchen_sink_ReturnResultAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ReturnResultAction_descriptor,
         new java.lang.String[] { "ReturnThis", });
     internal_static_temporal_omes_kitchen_sink_ReturnErrorAction_descriptor =
-      getDescriptor().getMessageTypes().get(29);
+      getDescriptor().getMessageTypes().get(31);
     internal_static_temporal_omes_kitchen_sink_ReturnErrorAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ReturnErrorAction_descriptor,
         new java.lang.String[] { "Failure", });
     internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_descriptor =
-      getDescriptor().getMessageTypes().get(30);
+      getDescriptor().getMessageTypes().get(32);
     internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_descriptor,
@@ -61025,37 +62963,37 @@ io.temporal.api.common.v1.Payload defaultValue) {
         internal_static_temporal_omes_kitchen_sink_ContinueAsNewAction_SearchAttributesEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
     internal_static_temporal_omes_kitchen_sink_RemoteActivityOptions_descriptor =
-      getDescriptor().getMessageTypes().get(31);
+      getDescriptor().getMessageTypes().get(33);
     internal_static_temporal_omes_kitchen_sink_RemoteActivityOptions_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_RemoteActivityOptions_descriptor,
         new java.lang.String[] { "CancellationType", "DoNotEagerlyExecute", "VersioningIntent", });
     internal_static_temporal_omes_kitchen_sink_ExecuteNexusOperation_descriptor =
-      getDescriptor().getMessageTypes().get(32);
+      getDescriptor().getMessageTypes().get(34);
     internal_static_temporal_omes_kitchen_sink_ExecuteNexusOperation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_ExecuteNexusOperation_descriptor,
         new java.lang.String[] { "Endpoint", "Operation", "Input", "AwaitableChoice", "ExpectedOutput", });
     internal_static_temporal_omes_kitchen_sink_NexusOperationRequest_descriptor =
-      getDescriptor().getMessageTypes().get(33);
+      getDescriptor().getMessageTypes().get(35);
     internal_static_temporal_omes_kitchen_sink_NexusOperationRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_NexusOperationRequest_descriptor,
         new java.lang.String[] { "Echo", "WorkflowAction", "StartActivity", "Action", });
     internal_static_temporal_omes_kitchen_sink_NexusWorkflowAction_descriptor =
-      getDescriptor().getMessageTypes().get(34);
+      getDescriptor().getMessageTypes().get(36);
     internal_static_temporal_omes_kitchen_sink_NexusWorkflowAction_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_NexusWorkflowAction_descriptor,
         new java.lang.String[] { "WorkflowId", "RunId", "StartOptions", "Start", "Signal", "Update", "Query", "Action", });
     internal_static_temporal_omes_kitchen_sink_NexusWorkflowStartOptions_descriptor =
-      getDescriptor().getMessageTypes().get(35);
+      getDescriptor().getMessageTypes().get(37);
     internal_static_temporal_omes_kitchen_sink_NexusWorkflowStartOptions_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_NexusWorkflowStartOptions_descriptor,
         new java.lang.String[] { "TaskQueue", "WorkflowIdConflictPolicy", "WorkflowInput", });
     internal_static_temporal_omes_kitchen_sink_AwaitPendingActions_descriptor =
-      getDescriptor().getMessageTypes().get(36);
+      getDescriptor().getMessageTypes().get(38);
     internal_static_temporal_omes_kitchen_sink_AwaitPendingActions_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_temporal_omes_kitchen_sink_AwaitPendingActions_descriptor,
