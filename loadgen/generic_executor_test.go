@@ -15,6 +15,8 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type iterationTracker struct {
@@ -181,6 +183,25 @@ func TestRunCancellationClassifiesIterationErrors(t *testing.T) {
 			want: RunCounts{
 				Iterations: &IterationCounts{Started: 1},
 				Failures:   []IterationFailure{},
+			},
+		},
+		{
+			name:            "wrapped gRPC stop",
+			iterationError:  fmt.Errorf("handler: %w", status.Error(codes.Canceled, "client went away")),
+			cancelOnAttempt: 1,
+			configuration:   RunConfiguration{Iterations: 1},
+			want: RunCounts{
+				Iterations: &IterationCounts{Started: 1},
+				Failures:   []IterationFailure{},
+			},
+		},
+		{
+			name:           "gRPC cancellation while running",
+			iterationError: status.Error(codes.Canceled, "client went away"),
+			configuration:  RunConfiguration{Iterations: 1},
+			want: RunCounts{
+				Iterations: &IterationCounts{Started: 1, Failed: 1},
+				Failures:   []IterationFailure{{Iteration: 1, Attempt: 1, Error: "iteration 1 failed: rpc error: code = Canceled desc = client went away"}},
 			},
 		},
 		{
