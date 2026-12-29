@@ -63,6 +63,8 @@ const actionsUpdate = defineUpdate<RawValue | IWorkflowState, [DoActionsUpdate]>
 );
 
 export async function kitchenSink(input: WorkflowInput | undefined): Promise<RawValue | undefined> {
+  const workflowScope = CancellationScope.current();
+  const onCancel = input?.onCancel;
   let workflowState: IWorkflowState = WorkflowState.create();
   const actionsQueue = new Array<IActionSet>();
   const pendingActions: Promise<{ error?: unknown }>[] = [];
@@ -144,6 +146,16 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
           throw err;
         });
 
+      async function cancelAndWait(): Promise<void> {
+        didCancel = true;
+        cancelScope.cancel();
+        try {
+          await afterCompleted(cancellablePromise);
+        } catch (err) {
+          if (!isCancellation(err)) throw err;
+        }
+      }
+
       if (choice?.abandon) {
         // Do nothing
       } else if (choice?.waitStarted) {
@@ -155,14 +167,10 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
           ),
         );
       } else if (choice?.cancelBeforeStarted) {
-        cancelScope.cancel();
-        didCancel = true;
-        await cancellablePromise;
+        await cancelAndWait();
       } else if (choice?.cancelAfterStarted) {
         await afterStarted(cancellablePromise);
-        cancelScope.cancel();
-        didCancel = true;
-        await cancellablePromise;
+        await cancelAndWait();
       } else if (choice?.cancelAfterCompleted) {
         await afterCompleted(cancellablePromise);
         cancelScope.cancel();
@@ -310,6 +318,10 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     }
   }
 
+  function isWorkflowCancellation(err: unknown): boolean {
+    return workflowScope.consideredCancelled && isCancellation(err);
+  }
+
   setHandler(reportStateQuery, (_) => workflowState);
   setHandler(actionsSignal, async (actions) => {
     if (actions.signalId) {
@@ -322,7 +334,12 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     if (actions.doActionsInMain) {
       actionsQueue.unshift(actions.doActionsInMain);
     } else if (actions.doActions) {
-      await handleActionSet(actions.doActions);
+      try {
+        await handleActionSet(actions.doActions);
+      } catch (err) {
+        // Let the main workflow own cancellation cleanup and the terminal command.
+        if (!onCancel || !isWorkflowCancellation(err)) throw err;
+      }
     } else {
       throw new ApplicationFailure('Actions signal received with no actions!');
     }
@@ -342,45 +359,67 @@ export async function kitchenSink(input: WorkflowInput | undefined): Promise<Raw
     },
   );
 
-  // Run all initial input actions
-  let initialReturnValue: IPayload | undefined;
-  if (input?.initialActions) {
-    for (const actionSet of input.initialActions) {
-      const rval = await handleActionSet(actionSet);
-      if (rval) {
-        // Store return value but continue to check signal deduplication
-        initialReturnValue = rval;
-        break;
+  async function runActions(): Promise<RawValue> {
+    // Run all initial input actions
+    let initialReturnValue: IPayload | undefined;
+    if (input?.initialActions) {
+      for (const actionSet of input.initialActions) {
+        const rval = await handleActionSet(actionSet);
+        if (rval) {
+          // Store return value but continue to check signal deduplication
+          initialReturnValue = rval;
+          break;
+        }
       }
     }
-  }
 
-  // If initial actions returned a value, return it now
-  if (initialReturnValue) {
-    await waitForExpectedSignals();
-    await condition(allHandlersFinished);
-    return rawPayload(initialReturnValue);
-  }
-
-  // Run all actions from signals
-  for (;;) {
-    if (expectedSignalIds.size > 0) {
-      if (
-        !(await condition(() => actionsQueue.length > 0, Math.max(signalDeadline - Date.now(), 1)))
-      ) {
-        await waitForExpectedSignals();
-        continue;
-      }
-    } else {
-      await condition(() => actionsQueue.length > 0);
-    }
-    const actions = actionsQueue.pop()!;
-    const rval = await handleActionSet(actions);
-    if (rval) {
+    // If initial actions returned a value, return it now
+    if (initialReturnValue) {
       await waitForExpectedSignals();
       await condition(allHandlersFinished);
-      return rawPayload(rval);
+      return rawPayload(initialReturnValue);
     }
+
+    // Run all actions from signals
+    for (;;) {
+      if (expectedSignalIds.size > 0) {
+        if (
+          !(await condition(
+            () => actionsQueue.length > 0,
+            Math.max(signalDeadline - Date.now(), 1),
+          ))
+        ) {
+          await waitForExpectedSignals();
+          continue;
+        }
+      } else {
+        await condition(() => actionsQueue.length > 0);
+      }
+      const actions = actionsQueue.pop()!;
+      const rval = await handleActionSet(actions);
+      if (rval) {
+        await waitForExpectedSignals();
+        await condition(allHandlersFinished);
+        return rawPayload(rval);
+      }
+    }
+  }
+
+  try {
+    return await runActions();
+  } catch (err) {
+    if (!onCancel || !isWorkflowCancellation(err)) throw err;
+    let result: IPayload | undefined;
+    try {
+      const cleanup = onCancel.cleanupActions;
+      if (cleanup) {
+        result = await CancellationScope.nonCancellable(() => handleActionSet(cleanup));
+      }
+    } catch (cleanupError) {
+      if (onCancel.swallowCancel) throw cleanupError;
+    }
+    if (!onCancel.swallowCancel) throw err;
+    return result ? rawPayload(result) : undefined;
   }
 }
 

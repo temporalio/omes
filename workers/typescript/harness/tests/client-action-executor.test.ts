@@ -100,6 +100,40 @@ void test('describe checks the raw response without decoding memo payloads', asy
   assert.equal(describedWorkflowId, 'test-workflow');
 });
 
+void test('cancel targets the workflow execution and forwards the reason', async () => {
+  const reasons: (string | undefined)[] = [];
+  const client = {
+    options: { namespace: 'default', identity: 'test-client' },
+    workflowService: {
+      requestCancelWorkflowExecution: async (request: {
+        namespace: string;
+        identity: string;
+        requestId: string;
+        workflowExecution: { workflowId: string };
+        reason?: string;
+      }) => {
+        assert.equal(request.namespace, 'default');
+        assert.equal(request.identity, 'test-client');
+        assert.ok(request.requestId);
+        assert.deepEqual(request.workflowExecution, { workflowId: 'test-workflow' });
+        reasons.push(request.reason);
+        if (request.reason === 'denied') throw new Error('cancel denied');
+      },
+    },
+  } as unknown as Client;
+  const executor = new ClientActionExecutor(client, 'test-workflow', 'test-task-queue', true);
+  await executor.executeClientSequence({
+    actionSets: [{ actions: [{ doCancel: { reason: 'requested' } }, { doCancel: {} }] }],
+  });
+  assert.deepEqual(reasons, ['requested', undefined]);
+  await assert.rejects(
+    executor.executeClientSequence({
+      actionSets: [{ actions: [{ doCancel: { reason: 'denied' } }] }],
+    }),
+    /cancel denied/,
+  );
+});
+
 void test('strict client actions reject an unsupported continue-as-new wait', async () => {
   const executor = executorWithResponses(
     async () => undefined,
