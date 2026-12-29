@@ -35,3 +35,6 @@ workers/**/project-build-*/
 tsconfig.tsbuildinfo
 
 temporal-omes
+
+# macOS Finder metadata
+.DS_Store
