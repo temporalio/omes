@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,11 @@ import (
 var sanitizeRunID = regexp.MustCompile(`[^a-zA-Z0-9-]`)
 
 const OmesExecutionIDSearchAttribute = "OmesExecutionID"
+
+const (
+	searchAttributeVerificationTimeout  = 2 * time.Second
+	searchAttributeVerificationInterval = 200 * time.Millisecond
+)
 
 type Scenario struct {
 	Description string
@@ -414,25 +420,86 @@ func (s *ScenarioInfo) NewRun(iteration int) *Run {
 }
 
 func (s *ScenarioInfo) RegisterDefaultSearchAttributes(ctx context.Context) error {
+	return s.registerDefaultSearchAttributes(ctx, func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(searchAttributeVerificationInterval):
+			return nil
+		}
+	})
+}
+
+func (s *ScenarioInfo) registerDefaultSearchAttributes(ctx context.Context, wait func(context.Context) error) error {
 	if s.Client == nil {
 		// No client in some unit tests. Ideally this would be mocked but no mock operator service
 		// client is readily available.
 		return nil
 	}
 	// Ensure custom search attributes are registered that many scenarios rely on
-	_, err := s.Client.OperatorService().AddSearchAttributes(ctx, &operatorservice.AddSearchAttributesRequest{
-		SearchAttributes: map[string]enums.IndexedValueType{
-			"KS_Keyword":                   enums.INDEXED_VALUE_TYPE_KEYWORD,
-			"KS_Int":                       enums.INDEXED_VALUE_TYPE_INT,
-			OmesExecutionIDSearchAttribute: enums.INDEXED_VALUE_TYPE_KEYWORD,
-		},
-		Namespace: s.Namespace,
+	attributes := map[string]enums.IndexedValueType{
+		"KS_Keyword":                   enums.INDEXED_VALUE_TYPE_KEYWORD,
+		"KS_Int":                       enums.INDEXED_VALUE_TYPE_INT,
+		OmesExecutionIDSearchAttribute: enums.INDEXED_VALUE_TYPE_KEYWORD,
+	}
+	names := slices.Sorted(maps.Keys(attributes))
+	operator := s.Client.OperatorService()
+	_, err := operator.AddSearchAttributes(ctx, &operatorservice.AddSearchAttributesRequest{
+		SearchAttributes: attributes,
+		Namespace:        s.Namespace,
 	})
 	var alreadyExists *serviceerror.AlreadyExists
-	if err == nil || errors.As(err, &alreadyExists) || status.Code(err) == codes.AlreadyExists {
-		return nil
+	if err != nil && !errors.As(err, &alreadyExists) && status.Code(err) != codes.AlreadyExists {
+		return fmt.Errorf("failed to register search attributes %v: %w", names, err)
 	}
-	return fmt.Errorf("failed to register search attributes: %w", err)
+
+	// Registration can succeed before the namespace reports the new definitions.
+	verifyCtx, cancel := context.WithTimeout(ctx, searchAttributeVerificationTimeout)
+	defer cancel()
+	request := &operatorservice.ListSearchAttributesRequest{Namespace: s.Namespace}
+	details := strings.Join(names, ", ")
+	for {
+		response, err := operator.ListSearchAttributes(verifyCtx, request)
+		switch {
+		case err == nil:
+			problems := searchAttributeProblems(names, attributes, response.GetCustomAttributes())
+			if len(problems) == 0 {
+				return nil
+			}
+			details = strings.Join(problems, ", ")
+		case transientListError(err):
+			// The next poll may succeed, so keep the error for the report instead of ending setup.
+			details = "list search attributes: " + err.Error()
+		default:
+			return fmt.Errorf("verify search attributes in namespace %q (%s): list search attributes: %w", s.Namespace, details, err)
+		}
+		if err := wait(verifyCtx); err != nil {
+			return fmt.Errorf("verify search attributes in namespace %q: %s: %w", s.Namespace, details, err)
+		}
+	}
+}
+
+// transientListError reports whether listing may succeed if repeated.
+func transientListError(err error) bool {
+	var unavailable *serviceerror.Unavailable
+	return errors.As(err, &unavailable) || status.Code(err) == codes.Unavailable
+}
+
+// searchAttributeProblems describes each wanted attribute that listed lacks or has with another type.
+func searchAttributeProblems(
+	names []string, want, listed map[string]enums.IndexedValueType,
+) []string {
+	var problems []string
+	for _, name := range names {
+		got, exists := listed[name]
+		switch {
+		case !exists:
+			problems = append(problems, name+" (missing)")
+		case got != want[name]:
+			problems = append(problems, fmt.Sprintf("%s (got %s, want %s)", name, got, want[name]))
+		}
+	}
+	return problems
 }
 
 // TaskQueueForRun returns the task queue name for the given run ID.
