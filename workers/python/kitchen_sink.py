@@ -86,6 +86,33 @@ class KitchenSinkWorkflow:
 
     @workflow.run
     async def run(self, input: Optional[WorkflowInput] = None) -> RawValue:
+        try:
+            return await self.run_actions(input)
+        except (asyncio.CancelledError, exceptions.FailureError) as err:
+            if (
+                input is None
+                or not input.HasField("on_cancel")
+                or workflow.cancellation_reason() is None
+                or not exceptions.is_cancelled_exception(err)
+            ):
+                raise
+
+            behavior = input.on_cancel
+            try:
+                result = await asyncio.shield(
+                    self.handle_action_set(behavior.cleanup_actions)
+                )
+            except exceptions.FailureError:
+                if behavior.swallow_cancel:
+                    raise
+            else:
+                if behavior.swallow_cancel:
+                    if result is None:
+                        result = workflow.payload_converter().to_payloads([None])[0]
+                    return RawValue(result)
+            raise
+
+    async def run_actions(self, input: Optional[WorkflowInput]) -> RawValue:
         workflow.logger.debug("Started kitchen sink workflow")
         if input:
             self.expected_signal_ids = set(input.expected_signal_ids)
@@ -253,6 +280,7 @@ class KitchenSinkWorkflow:
                 child_action.awaitable_choice,
                 after_started_fn=wait_task_complete,
                 after_completed_fn=wait_child_wf_complete,
+                cancel_started_fn=cancel_started_child_wf,
                 pending=self.pending_actions,
             )
         elif action.HasField("set_patch_marker"):
@@ -407,6 +435,12 @@ async def wait_child_wf_complete(task: asyncio.Task[ChildWorkflowHandle]):
     await res
 
 
+async def cancel_started_child_wf(task: asyncio.Task[ChildWorkflowHandle]) -> None:
+    child = await task
+    child.cancel()
+    await child
+
+
 async def handle_nexus_operation(
     nexus_op: ExecuteNexusOperation,
     pending: Optional[list[asyncio.Task]] = None,
@@ -475,10 +509,17 @@ def payloads_match(expected: Payload, actual: Payload) -> bool:
 async def handle_await_pending_actions(pending: list[asyncio.Task]) -> None:
     to_await = list(pending)
     pending.clear()
+    owner = asyncio.current_task()
     for i, task in enumerate(to_await):
         try:
             await task
         except Exception as e:
+            if (
+                owner is not None
+                and owner.cancelling()
+                and exceptions.is_cancelled_exception(e)
+            ):
+                raise
             raise exceptions.ApplicationError(f"pending action {i} failed: {e}") from e
 
 
@@ -500,6 +541,7 @@ async def handle_awaitable_choice(
     after_started_fn: Callable[[asyncio.Task], Awaitable] = brief_wait,
     after_completed_fn: Callable[[asyncio.Task], Awaitable] = wait_task_complete,
     pending: Optional[list[asyncio.Task]] = None,
+    cancel_started_fn: Optional[Callable[[asyncio.Task], Awaitable]] = None,
 ):
     if isinstance(awaitable, asyncio.Task):
         task = awaitable
@@ -508,6 +550,7 @@ async def handle_awaitable_choice(
         task = asyncio.create_task(awaitable)
 
     did_cancel = False
+    owner = asyncio.current_task()
     try:
         if choice.HasField("abandon"):
             # Do nothing
@@ -518,9 +561,12 @@ async def handle_awaitable_choice(
             await task
         elif choice.HasField("cancel_after_started"):
             await after_started_fn(task)
-            task.cancel()
             did_cancel = True
-            await task
+            if cancel_started_fn is not None:
+                await cancel_started_fn(task)
+            else:
+                task.cancel()
+                await task
         elif choice.HasField("cancel_after_completed"):
             await after_completed_fn(task)
             task.cancel()
@@ -533,10 +579,14 @@ async def handle_awaitable_choice(
         else:
             await after_completed_fn(task)
     except (asyncio.CancelledError, exceptions.NexusOperationError):
-        if not did_cancel:
+        if not did_cancel or (owner is not None and owner.cancelling()):
             raise
-    except exceptions.ActivityError as err:
-        if not did_cancel or not isinstance(err.cause, exceptions.CancelledError):
+    except (exceptions.ActivityError, exceptions.ChildWorkflowError) as err:
+        if (
+            not did_cancel
+            or (owner is not None and owner.cancelling())
+            or not exceptions.is_cancelled_exception(err)
+        ):
             raise
 
 

@@ -82,6 +82,9 @@ class ClientActionExecutor:
         elif action.HasField("do_describe"):
             handle = self.client.get_workflow_handle(self.workflow_id)
             await handle.describe()
+        elif action.HasField("do_cancel"):
+            handle = self.client.get_workflow_handle(self.workflow_id)
+            await handle.cancel(reason=action.do_cancel.reason)
         elif action.HasField("nested_actions"):
             await self._execute_client_action_set(action.nested_actions)
         elif action.HasField("do_standalone_nexus_operation"):
