@@ -87,6 +87,7 @@ async def _run(
         tls=args.tls,
         tls_cert_path=args.tls_cert_path,
         tls_key_path=args.tls_key_path,
+        disable_host_verification=args.disable_tls_host_verification,
         prom_listen_address=args.prom_listen_address,
     )
     client = await client_factory(config)
@@ -215,6 +216,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--tls-cert-path", default="", help="Path to client TLS certificate"
     )
     parser.add_argument("--tls-key-path", default="", help="Path to client private key")
+    parser.add_argument(
+        "--disable-tls-host-verification",
+        type=parse_bool,
+        default=False,
+        help="Accepted for runner compatibility. Python verifies the server hostname.",
+    )
     parser.add_argument("--prom-listen-address", help="Prometheus listen address")
     parser.add_argument("--auth-header", default="", help="Authorization header value")
     parser.add_argument("--build-id", default="", help="Build ID")

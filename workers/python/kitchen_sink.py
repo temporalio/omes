@@ -45,6 +45,8 @@ KITCHEN_SINK_SERVICE_NAME = "kitchen-sink"
 
 @workflow.defn(name="kitchenSink")
 class KitchenSinkWorkflow:
+    allow_local_execution = False
+
     def __init__(self) -> None:
         self.action_set_queue: asyncio.Queue[ActionSet] = asyncio.Queue()
         self.workflow_state = WorkflowState()
@@ -65,7 +67,11 @@ class KitchenSinkWorkflow:
         if signal_actions.HasField("do_actions_in_main"):
             self.action_set_queue.put_nowait(signal_actions.do_actions_in_main)
         else:
-            await self.handle_action_set(signal_actions.do_actions)
+            result = await self.handle_action_set(signal_actions.do_actions)
+            if result is not None:
+                completion = ActionSet()
+                completion.actions.add().return_result.return_this.CopyFrom(result)
+                self.action_set_queue.put_nowait(completion)
 
     @workflow.update
     async def do_actions_update(self, actions_update: DoActionsUpdate) -> Any:
@@ -169,6 +175,9 @@ class KitchenSinkWorkflow:
             should_return_task.cancel()
         return return_value
 
+    async def sleep(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
     async def handle_action(self, action: Action) -> Optional[Payload]:
         if action.HasField("return_result"):
             return action.return_result.return_this
@@ -197,13 +206,16 @@ class KitchenSinkWorkflow:
             )
         elif action.HasField("timer"):
             await handle_awaitable_choice(
-                asyncio.sleep(action.timer.milliseconds / 1000),
+                self.sleep(action.timer.milliseconds / 1000),
                 action.timer.awaitable_choice,
                 pending=self.pending_actions,
             )
         elif action.HasField("exec_activity"):
             await handle_awaitable_choice(
-                launch_activity(action.exec_activity),
+                launch_activity(
+                    action.exec_activity,
+                    allow_local_execution=self.allow_local_execution,
+                ),
                 action.exec_activity.awaitable_choice,
                 pending=self.pending_actions,
             )
@@ -327,7 +339,9 @@ def decode_search_attributes(fields: Any) -> Any:
     )
 
 
-def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
+def launch_activity(
+    execute_activity: ExecuteActivityAction, *, allow_local_execution: bool = False
+) -> ActivityHandle:
     act_type, args = activity_name_and_args(execute_activity)
     if execute_activity.headers:
         raise exceptions.ApplicationError(
@@ -360,6 +374,13 @@ def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
             fairness_key=execute_activity.fairness_key or None,
             fairness_weight=execute_activity.fairness_weight or None,
         )
+        local_execution_options: dict[str, Any] = {}
+        if (
+            allow_local_execution
+            and act_type in ("delay", "payload")
+            and not execute_activity.remote.do_not_eagerly_execute
+        ):
+            local_execution_options["allow_local_execution"] = True
         with remote_activity_eager_option(
             execute_activity.remote.do_not_eagerly_execute
         ):
@@ -389,6 +410,7 @@ def launch_activity(execute_activity: ExecuteActivityAction) -> ActivityHandle:
                 )
                 if execute_activity.remote.versioning_intent
                 else None,
+                **local_execution_options,
             )
 
     return activity_task

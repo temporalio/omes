@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import unittest
 from collections.abc import Awaitable, Callable
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import cast
 from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
@@ -10,6 +12,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from harness import worker
+from harness.client import _build_tls_config
 
 
 class FakeWorker:
@@ -48,6 +51,7 @@ class HarnessWorkerTests(unittest.IsolatedAsyncioTestCase):
                 client_factory,
                 asyncio.Event(),
                 [
+                    "--disable-tls-host-verification=true",
                     "--task-queue",
                     "omes",
                     "--task-queue-suffix-index-start",
@@ -64,6 +68,7 @@ class HarnessWorkerTests(unittest.IsolatedAsyncioTestCase):
             tls=False,
             tls_cert_path="",
             tls_key_path="",
+            disable_host_verification=True,
             prom_listen_address=None,
         )
         client_factory.assert_awaited_once_with(config)
@@ -75,6 +80,27 @@ class HarnessWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(second_client, client)
         self.assertEqual(first_context.task_queue, "omes-1")
         self.assertEqual(second_context.task_queue, "omes-2")
+
+    def test_mtls_loads_ca_alongside_client_certificate(self) -> None:
+        with TemporaryDirectory() as temp:
+            certificate = Path(temp) / "tls.crt"
+            key = Path(temp) / "tls.key"
+            certificate.write_bytes(b"client certificate")
+            key.write_bytes(b"private key")
+            certificate.with_name("ca.crt").write_bytes(b"server CA")
+
+            config = _build_tls_config(
+                tls=True,
+                tls_cert_path=str(certificate),
+                tls_key_path=str(key),
+                tls_server_name="temporal-frontend",
+            )
+
+            assert config is not None
+            self.assertEqual(config.server_root_ca_cert, b"server CA")
+            self.assertEqual(config.client_cert, b"client certificate")
+            self.assertEqual(config.client_private_key, b"private key")
+            self.assertEqual(config.domain, "temporal-frontend")
 
     async def test_run_workers_shuts_down_all_workers_when_one_fails(self) -> None:
         async def fail_immediately() -> None:
