@@ -560,10 +560,11 @@ func awaitPollers(
 	return nil
 }
 
-// withCause reports why the iteration was canceled, e.g. a worker exiting, instead of a bare context error.
+// withCause reports why the iteration was canceled, e.g. a worker exiting, instead of a bare context error. A step
+// that ran out of time keeps its own error, which says where it was waiting.
 func withCause(ctx context.Context, err error) error {
-	if err != nil && context.Cause(ctx) != nil {
-		return context.Cause(ctx)
+	if cause := context.Cause(ctx); err != nil && cause != nil && !errors.Is(cause, context.DeadlineExceeded) {
+		return cause
 	}
 	return err
 }
