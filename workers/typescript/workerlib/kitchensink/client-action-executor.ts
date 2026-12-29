@@ -112,6 +112,14 @@ export class ClientActionExecutor {
       await this.executeUpdateAction(action.doUpdate);
     } else if (action.doQuery) {
       await this.executeQueryAction(action.doQuery);
+    } else if (action.doCancel) {
+      await this.client.workflowService.requestCancelWorkflowExecution({
+        namespace: this.client.options.namespace,
+        identity: this.client.options.identity,
+        requestId: randomUUID(),
+        workflowExecution: { workflowId: this.workflowId },
+        reason: action.doCancel.reason ?? undefined,
+      });
     } else if (action.doDescribe) {
       // The generated memo may contain an opaque Payload without an encoding.
       // The high-level describe() eagerly decodes memo fields and rejects it.

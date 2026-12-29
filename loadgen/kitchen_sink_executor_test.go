@@ -55,6 +55,7 @@ type testCase struct {
 	onlySDKs                []clioptions.Language
 	testInput               *TestInput
 	historyMatcher          HistoryMatcher
+	childHistoryMatcher     HistoryMatcher
 	firstRunHistoryMatcher  HistoryMatcher
 	expectedUnsupportedErrs map[clioptions.Language]string
 	expectedWorkflowError   string
@@ -116,6 +117,15 @@ func TestKitchenSink(t *testing.T) {
 		InitialActions: ListActionSet(NewEmptyReturnResultAction()),
 	})
 	require.NoError(t, err)
+
+	cancelWorkflow := ClientActions(&ClientAction{Variant: &ClientAction_DoCancel{DoCancel: &DoCancel{}}})
+	cancelCleanup := func(actions ...*Action) *ActionSet {
+		return &ActionSet{Actions: append([]*Action{
+			NewTimerAction(10 * time.Millisecond),
+			DelayActivity(time.Millisecond, DefaultRemoteActivity),
+		}, actions...)}
+	}
+	cleanupOutput := ConvertToPayload("cleanup result")
 
 	for _, tc := range []testCase{
 		{
@@ -1015,6 +1025,112 @@ func TestKitchenSink(t *testing.T) {
 				},
 			},
 			historyMatcher: PartialHistoryMatcher(`WorkflowExecutionSignaled`),
+		},
+		{
+			name:     "WorkflowCancellation/DetachedCleanup",
+			onlySDKs: []clioptions.Language{clioptions.LangTypeScript},
+			testInput: &TestInput{
+				ClientSequence:         cancelWorkflow,
+				ExpectWorkflowCanceled: true,
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(NewTimerAction(time.Minute)),
+					OnCancel:       &WorkflowCancelBehavior{CleanupActions: cancelCleanup()},
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				TimerStarted
+				TimerFired
+				ActivityTaskScheduled {"activityType":{"name":"delay"}}
+				ActivityTaskCompleted
+				WorkflowExecutionCanceled`),
+		},
+		{
+			name:     "WorkflowCancellation/SwallowWithResult",
+			onlySDKs: []clioptions.Language{clioptions.LangTypeScript},
+			testInput: &TestInput{
+				ClientSequence: cancelWorkflow,
+				WorkflowInput: &WorkflowInput{
+					OnCancel: &WorkflowCancelBehavior{
+						CleanupActions: cancelCleanup(NewReturnResultAction(cleanupOutput)),
+						SwallowCancel:  true,
+					},
+				},
+			},
+			expectedWorkflowOutput: cleanupOutput,
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				TimerStarted
+				TimerFired
+				ActivityTaskScheduled {"activityType":{"name":"delay"}}
+				ActivityTaskCompleted
+				WorkflowExecutionCompleted`),
+		},
+		{
+			name:     "WorkflowCancellation/SwallowWithoutCleanup",
+			onlySDKs: []clioptions.Language{clioptions.LangTypeScript},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						ClientActivity(cancelWorkflow, DefaultRemoteActivity),
+						NewTimerAction(time.Minute),
+					),
+					OnCancel: &WorkflowCancelBehavior{SwallowCancel: true},
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"client"}}
+				WorkflowExecutionCancelRequested
+				WorkflowExecutionCompleted`),
+		},
+		{
+			name:     "WorkflowCancellation/SwallowWithError",
+			onlySDKs: []clioptions.Language{clioptions.LangTypeScript},
+			testInput: &TestInput{
+				ClientSequence: cancelWorkflow,
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(NewTimerAction(time.Minute)),
+					OnCancel: &WorkflowCancelBehavior{
+						CleanupActions: SingleActionSet(NewErrorAction("cleanup failed")),
+						SwallowCancel:  true,
+					},
+				},
+			},
+			expectedWorkflowError: "cleanup failed",
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				WorkflowExecutionFailed`),
+		},
+		{
+			name:     "WorkflowCancellation/ChildWaitCancellationCompleted",
+			onlySDKs: []clioptions.Language{clioptions.LangTypeScript},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(&Action{Variant: &Action_ExecChildWorkflow{
+						ExecChildWorkflow: &ExecuteChildWorkflowAction{
+							Input: []*common.Payload{ConvertToPayload(&WorkflowInput{
+								InitialActions: ListActionSet(NewTimerAction(time.Minute)),
+								OnCancel:       &WorkflowCancelBehavior{CleanupActions: cancelCleanup()},
+							})},
+							CancellationType: ChildWorkflowCancellationType_CHILD_WF_WAIT_CANCELLATION_COMPLETED,
+							AwaitableChoice: &AwaitableChoice{
+								Condition: &AwaitableChoice_CancelAfterStarted{CancelAfterStarted: &emptypb.Empty{}},
+							},
+						},
+					}}),
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				ChildWorkflowExecutionStarted
+				ChildWorkflowExecutionCanceled
+				WorkflowExecutionCompleted`),
+			childHistoryMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				TimerStarted
+				TimerFired
+				ActivityTaskScheduled {"activityType":{"name":"delay"}}
+				ActivityTaskCompleted
+				WorkflowExecutionCanceled`),
 		},
 		{
 			name: "ClientSequence/Signal/Deduplication",
@@ -2196,6 +2312,19 @@ func testSupportedFeature(
 	require.NoError(t, historyErr, "failed to get workflow history")
 	require.NotNilf(t, tc.historyMatcher, "Test case '%s': historyMatcher must be set", tc.name)
 	require.NoErrorf(t, tc.historyMatcher.Match(t, historyEvents), "Test case '%s': history matcher failed", tc.name)
+	if tc.childHistoryMatcher != nil {
+		var childExecution *common.WorkflowExecution
+		for _, event := range historyEvents {
+			if started := event.GetChildWorkflowExecutionStartedEventAttributes(); started != nil {
+				childExecution = started.GetWorkflowExecution()
+				break
+			}
+		}
+		require.NotNil(t, childExecution, "child execution missing from parent history")
+		childEvents, err := getWorkflowHistoryForRun(t, env.TemporalClient(), childExecution.GetWorkflowId(), childExecution.GetRunId())
+		require.NoError(t, err, "failed to get child workflow history")
+		require.NoError(t, tc.childHistoryMatcher.Match(t, childEvents), "child history matcher failed")
+	}
 	if tc.firstRunHistoryMatcher != nil {
 		require.NotEmpty(t, historyEvents, "latest run has no history")
 		firstRunID := historyEvents[0].GetWorkflowExecutionStartedEventAttributes().GetFirstExecutionRunId()
