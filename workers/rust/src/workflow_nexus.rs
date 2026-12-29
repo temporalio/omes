@@ -11,12 +11,16 @@ use temporalio_common::{
         temporal::api::failure::v1::{Failure, failure::FailureInfo},
     },
 };
-use temporalio_sdk::{CancellableFuture, NexusOperationOptions, WorkflowContext, WorkflowResult};
+use temporalio_sdk::{
+    CancellableFuture, NexusOperationOptions, WorkflowCancellationToken, WorkflowContext,
+    WorkflowResult,
+};
 
 type Pending = LocalBoxFuture<'static, WorkflowResult<()>>;
 
 pub async fn execute(
     ctx: WorkflowContext<KitchenSink>,
+    scope: WorkflowCancellationToken,
     operation: p::ExecuteNexusOperation,
 ) -> WorkflowResult<Option<Pending>> {
     use p::awaitable_choice::Condition;
@@ -29,6 +33,7 @@ pub async fn execute(
             .service(nexus::SERVICE_NAME)
             .operation(operation.operation)
             .input(nexus::input(operation.input))
+            .cancellation_token(scope)
             .build(),
     );
     if matches!(choice, Some(Condition::Abandon(_))) {

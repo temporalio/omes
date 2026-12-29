@@ -5,9 +5,9 @@ use std::{
     time::Duration,
 };
 use temporalio_client::{
-    Client, UntypedQuery, UntypedSignal, UntypedUpdate, WorkflowFetchHistoryOptions,
-    WorkflowGetResultOptions, WorkflowHandle, WorkflowIdConflictPolicy, WorkflowStartOptions,
-    WorkflowUpdateWithStartOptions,
+    Client, UntypedQuery, UntypedSignal, UntypedUpdate, WorkflowCancelOptions,
+    WorkflowFetchHistoryOptions, WorkflowGetResultOptions, WorkflowHandle,
+    WorkflowIdConflictPolicy, WorkflowStartOptions, WorkflowUpdateWithStartOptions,
 };
 use temporalio_common::{
     UntypedWorkflow, data_converters::RawValue, error::ApplicationFailure,
@@ -438,8 +438,15 @@ fn client_action(
             Variant::DoStandaloneActivityOperatorCommands(action) => {
                 crate::standalone_activity_operator::execute(ctx.activity.clone(), action).await?;
             }
-            Variant::DoCancel(_) => {
-                wire::unsupported(true, "DoCancel")?;
+            Variant::DoCancel(cancel) => {
+                handle
+                    .cancel(
+                        WorkflowCancelOptions::builder()
+                            .reason(cancel.reason)
+                            .build(),
+                    )
+                    .await
+                    .map_err(activity_rpc_error)?;
             }
         }
         Ok(())

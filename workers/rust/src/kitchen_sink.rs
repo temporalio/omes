@@ -17,8 +17,8 @@ use temporalio_common::{
 use temporalio_macros::{workflow, workflow_methods};
 use temporalio_sdk::{
     ActivityOptions, ChildWorkflowOptions, ContinueAsNewOptions, LocalActivityOptions,
-    TimerOptions, WorkflowCancellationToken, WorkflowContext, WorkflowContextView, WorkflowResult,
-    WorkflowTermination,
+    TimerOptions, WaitConditionOptions, WorkflowCancellationToken, WorkflowContext,
+    WorkflowContextView, WorkflowResult, WorkflowTermination,
 };
 
 type ActionResult = WorkflowResult<Option<RawValue>>;
@@ -63,68 +63,23 @@ impl KitchenSink {
             s.expected.retain(|id| !s.received.contains(id));
             s.initialized = true;
         });
-        let mut result = None;
-        for set in input.initial_actions {
-            if let Some(value) = action_set(ctx.clone(), set).await? {
-                result = Some(value);
-            }
+        let result = until_cancelled(ctx, run_actions(ctx, input.initial_actions)).await;
+        if !ctx.cancellation_token().is_cancelled() {
+            return result;
         }
-        let timeout = ctx
-            .info()
-            .execution_timeout()
-            .and_then(|t| t.checked_sub(Duration::from_secs(10)))
-            .filter(|t| !t.is_zero())
-            .unwrap_or(Duration::from_secs(60));
-        // The missing-signals deadline starts only once there is a result.
-        let mut deadline: Option<Pending> = None;
-        loop {
-            // The first result wins; later signal outcomes are ignored.
-            if result.is_none()
-                && let Some(signal_result) = ctx.state_mut(|s| s.signal_result.take())
-            {
-                result = Some(signal_result?);
-            }
-            if let Some(set) = ctx.state_mut(|s| s.main_actions.pop_front()) {
-                if let Some(value) = action_set(ctx.clone(), set).await? {
-                    result = Some(value);
-                }
-                continue;
-            }
-            let has_result = result.is_some();
-            if has_result {
-                if ctx.state(|s| s.expected.is_empty()) {
-                    break;
-                }
-                deadline.get_or_insert_with(|| {
-                    let ctx = ctx.clone();
-                    async move {
-                        ctx.timer(timeout).await;
-                        Ok(())
-                    }
-                    .boxed_local()
-                });
-            }
-            let changed = ctx
-                .wait_condition(|s| {
-                    (!has_result && s.signal_result.is_some())
-                        || !s.main_actions.is_empty()
-                        || (has_result && s.expected.is_empty())
-                })
-                .fuse();
-            let expired = async {
-                match deadline.as_mut() {
-                    Some(deadline) => deadline.await,
-                    None => futures::future::pending().await,
-                }
-            }
-            .fuse();
-            futures::pin_mut!(changed, expired);
-            futures::select_biased! {
-                changed = changed => changed?,
-                _ = expired => return Err(wire::invalid(format!("missing signals: {:?}", ctx.state(|s| s.expected.clone()))).into()),
-            }
+        let Some(behavior) = input.on_cancel else {
+            return Err(WorkflowTermination::cancelled());
+        };
+        ctx.state_mut(|s| s.pending.clear());
+        let cleanup = match behavior.cleanup_actions {
+            Some(set) => action_set(ctx.clone(), WorkflowCancellationToken::new(), set).await,
+            None => Ok(None),
+        };
+        if behavior.swallow_cancel {
+            cleanup.map(|result| result.unwrap_or_else(|| RawValue::new(vec![])))
+        } else {
+            Err(WorkflowTermination::cancelled())
         }
-        Ok(result.expect("completion requires a result"))
     }
 
     #[signal(name = "do_actions_signal")]
@@ -174,8 +129,9 @@ impl KitchenSink {
         let Some(p::do_actions_update::Variant::DoActions(set)) = update.variant else {
             return Err(wire::invalid("do_actions_update has no action set").into());
         };
-        let result = action_set(ctx.clone(), set).await.map_err(
-            |err| -> Box<dyn std::error::Error + Send + Sync> {
+        let result = until_cancelled(ctx, action_set(ctx.clone(), ctx.cancellation_token(), set))
+            .await
+            .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> {
                 match err {
                     WorkflowTermination::Failed(err) => Box::new(err),
                     // Continue-as-new from an update fails the update; it
@@ -184,13 +140,97 @@ impl KitchenSink {
                     // Pass cancellation and eviction through unchanged.
                     other => Box::new(other),
                 }
-            },
-        )?;
+            })?;
         Ok(result.unwrap_or_else(|| ctx.state(|s| wire::encode(&s.state))))
     }
 }
 
+async fn until_cancelled<T>(
+    ctx: &WorkflowContext<KitchenSink>,
+    work: impl Future<Output = WorkflowResult<T>>,
+) -> WorkflowResult<T> {
+    let cancelled = ctx.cancelled();
+    let work = work.fuse();
+    futures::pin_mut!(cancelled, work);
+    futures::select_biased! {
+        _ = cancelled => Err(WorkflowTermination::cancelled()),
+        result = work => result,
+    }
+}
+
+async fn run_actions(
+    ctx: &WorkflowContext<KitchenSink>,
+    initial_actions: Vec<p::ActionSet>,
+) -> WorkflowResult<RawValue> {
+    let scope = ctx.cancellation_token();
+    let mut result = None;
+    for set in initial_actions {
+        if let Some(value) = action_set(ctx.clone(), scope.clone(), set).await? {
+            result = Some(value);
+        }
+    }
+    let timeout = ctx
+        .info()
+        .execution_timeout()
+        .and_then(|t| t.checked_sub(Duration::from_secs(10)))
+        .filter(|t| !t.is_zero())
+        .unwrap_or(Duration::from_secs(60));
+    // The missing-signals deadline starts only once there is a result.
+    let mut deadline: Option<Pending> = None;
+    loop {
+        // The first result wins; later signal outcomes are ignored.
+        if result.is_none()
+            && let Some(signal_result) = ctx.state_mut(|s| s.signal_result.take())
+        {
+            result = Some(signal_result?);
+        }
+        if let Some(set) = ctx.state_mut(|s| s.main_actions.pop_front()) {
+            if let Some(value) = action_set(ctx.clone(), scope.clone(), set).await? {
+                result = Some(value);
+            }
+            continue;
+        }
+        let has_result = result.is_some();
+        if has_result {
+            if ctx.state(|s| s.expected.is_empty()) {
+                break;
+            }
+            deadline.get_or_insert_with(|| {
+                let ctx = ctx.clone();
+                async move {
+                    ctx.timer(timeout).await;
+                    Ok(())
+                }
+                .boxed_local()
+            });
+        }
+        let changed = ctx
+            .wait_condition(|s| {
+                (!has_result && s.signal_result.is_some())
+                    || !s.main_actions.is_empty()
+                    || (has_result && s.expected.is_empty())
+            })
+            .fuse();
+        let expired = async {
+            match deadline.as_mut() {
+                Some(deadline) => deadline.await,
+                None => futures::future::pending().await,
+            }
+        }
+        .fuse();
+        futures::pin_mut!(changed, expired);
+        futures::select_biased! {
+            changed = changed => changed?,
+            _ = expired => return Err(wire::invalid(format!("missing signals: {:?}", ctx.state(|s| s.expected.clone()))).into()),
+        }
+    }
+    Ok(result.expect("completion requires a result"))
+}
+
 async fn process_signal(ctx: WorkflowContext<KitchenSink>, signal: p::do_signal::DoSignalActions) {
+    if ctx.cancellation_token().is_cancelled() {
+        return;
+    }
     let accept = ctx.state_mut(|s| {
         if signal.signal_id == 0 {
             true
@@ -206,7 +246,9 @@ async fn process_signal(ctx: WorkflowContext<KitchenSink>, signal: p::do_signal:
     }
     match signal.variant {
         Some(p::do_signal::do_signal_actions::Variant::DoActions(set)) => {
-            match action_set(ctx.clone(), set).await {
+            match until_cancelled(&ctx, action_set(ctx.clone(), ctx.cancellation_token(), set))
+                .await
+            {
                 Ok(Some(result)) => ctx.state_mut(|s| s.record_signal_result(Ok(result))),
                 Err(err) => ctx.state_mut(|s| s.record_signal_result(Err(err))),
                 Ok(None) => {}
@@ -223,6 +265,7 @@ async fn process_signal(ctx: WorkflowContext<KitchenSink>, signal: p::do_signal:
 
 fn action_set(
     ctx: WorkflowContext<KitchenSink>,
+    scope: WorkflowCancellationToken,
     set: p::ActionSet,
 ) -> LocalBoxFuture<'static, ActionResult> {
     async move {
@@ -233,7 +276,7 @@ fn action_set(
             let mut running: Vec<_> = set
                 .actions
                 .into_iter()
-                .map(|a| Some(action(ctx.clone(), a)))
+                .map(|a| Some(action(ctx.clone(), scope.clone(), a)))
                 .collect();
             return futures::future::poll_fn(move |cx| {
                 let mut pending = false;
@@ -255,7 +298,7 @@ fn action_set(
             .await;
         } else {
             for a in set.actions {
-                if let Some(value) = action(ctx.clone(), a).await? {
+                if let Some(value) = action(ctx.clone(), scope.clone(), a).await? {
                     return Ok(Some(value));
                 }
             }
@@ -267,6 +310,7 @@ fn action_set(
 
 fn action(
     ctx: WorkflowContext<KitchenSink>,
+    scope: WorkflowCancellationToken,
     a: p::Action,
 ) -> LocalBoxFuture<'static, ActionResult> {
     async move {
@@ -285,24 +329,29 @@ fn action(
                     ApplicationFailure::new(ret.failure.unwrap_or_default().message).into(),
                 );
             }
-            Variant::NestedActionSet(set) => return action_set(ctx, set).await,
+            Variant::NestedActionSet(set) => return action_set(ctx, scope, set).await,
             Variant::SetWorkflowState(state) => ctx.state_mut(|s| s.state = state),
             Variant::AwaitWorkflowState(state) => {
-                ctx.wait_condition(|s| s.state.kvs.get(&state.key) == Some(&state.value))
-                    .await?
+                ctx.wait_condition_with_options(
+                    |s| s.state.kvs.get(&state.key) == Some(&state.value),
+                    WaitConditionOptions::builder()
+                        .cancellation_token(scope)
+                        .build(),
+                )
+                .await?
             }
             Variant::Timer(timer) => {
-                let token = ctx.cancellation_token().child_token();
+                let token = scope.child_token();
                 let timer_ctx = ctx.clone();
                 let options = TimerOptions::builder(Duration::from_millis(timer.milliseconds))
                     .cancellation_token(token.clone())
                     .build();
                 let completion =
                     async move { timer_result(timer_ctx.timer(options).await) }.boxed_local();
-                await_choice(ctx, timer.awaitable_choice, token, completion).await?;
+                await_choice(ctx, scope, timer.awaitable_choice, token, completion).await?;
             }
-            Variant::ExecActivity(activity) => execute_activity(ctx, activity).await?,
-            Variant::ExecChildWorkflow(child) => execute_child(ctx, child).await?,
+            Variant::ExecActivity(activity) => execute_activity(ctx, scope, activity).await?,
+            Variant::ExecChildWorkflow(child) => execute_child(ctx, scope, child).await?,
             Variant::ContinueAsNew(can) => {
                 let mut options = ContinueAsNewOptions::builder()
                     .maybe_workflow_type(nonempty(can.workflow_type))
@@ -351,7 +400,7 @@ fn action(
                     ctx.patched(&patch.patch_id)
                 };
                 if enabled && let Some(inner) = patch.inner_action {
-                    return action(ctx, *inner).await;
+                    return action(ctx, scope, *inner).await;
                 }
             }
             Variant::AwaitPendingActions(_) => {
@@ -366,7 +415,7 @@ fn action(
                     .await?;
             }
             Variant::SendSignal(signal) => {
-                let token = ctx.cancellation_token().child_token();
+                let token = scope.child_token();
                 let target = ctx.external_workflow(signal.workflow_id, nonempty(signal.run_id));
                 wire::unsupported(!signal.headers.is_empty(), "headers")?;
                 let completion = target.signal(
@@ -378,6 +427,7 @@ fn action(
                 );
                 await_choice_with_started(
                     ctx,
+                    scope,
                     signal.awaitable_choice,
                     token,
                     async move { completion.await.map_err(Into::into) }.boxed_local(),
@@ -387,7 +437,7 @@ fn action(
             }
             Variant::NexusOperation(operation) => {
                 if let Some(completion) =
-                    crate::workflow_nexus::execute(ctx.clone(), operation).await?
+                    crate::workflow_nexus::execute(ctx.clone(), scope, operation).await?
                 {
                     ctx.state_mut(|s| s.pending.push(completion));
                 }
@@ -482,11 +532,12 @@ fn timer_result(result: temporalio_sdk::TimerResult) -> WorkflowResult<()> {
 
 async fn await_choice(
     ctx: WorkflowContext<KitchenSink>,
+    scope: WorkflowCancellationToken,
     choice: Option<p::AwaitableChoice>,
     token: WorkflowCancellationToken,
     completion: Pending,
 ) -> WorkflowResult<()> {
-    await_choice_with_started(ctx, choice, token, completion, StartedWait::Yield).await
+    await_choice_with_started(ctx, scope, choice, token, completion, StartedWait::Yield).await
 }
 
 enum StartedWait {
@@ -496,12 +547,20 @@ enum StartedWait {
 
 async fn await_choice_with_started(
     ctx: WorkflowContext<KitchenSink>,
+    scope: WorkflowCancellationToken,
     choice: Option<p::AwaitableChoice>,
     token: WorkflowCancellationToken,
     mut completion: Pending,
     started_wait: StartedWait,
 ) -> WorkflowResult<()> {
     use p::awaitable_choice::Condition;
+    let yield_timer = || {
+        ctx.timer(
+            TimerOptions::builder(Duration::from_nanos(1))
+                .cancellation_token(scope.clone())
+                .build(),
+        )
+    };
     // SDK calls are inside owned futures to avoid borrowing the context. Poll once
     // with the SDK's waker to issue the command before abandoning it or cancelling
     // in this workflow task (not FutureExt::now_or_never's synthetic noop waker).
@@ -522,7 +581,7 @@ async fn await_choice_with_started(
         }
         Some(Condition::WaitStarted(_)) => {
             match started_wait {
-                StartedWait::Yield => timer_result(ctx.timer(Duration::from_nanos(1)).await)?,
+                StartedWait::Yield => timer_result(yield_timer().await)?,
                 StartedWait::Completion => {
                     // "Started" for a signal means the server accepted it, not that
                     // the recipient handled it. Keep a ready pending action rather
@@ -540,7 +599,7 @@ async fn await_choice_with_started(
         }
         Some(Condition::CancelAfterStarted(_)) => {
             match started_wait {
-                StartedWait::Yield => timer_result(ctx.timer(Duration::from_nanos(1)).await)?,
+                StartedWait::Yield => timer_result(yield_timer().await)?,
                 StartedWait::Completion => {
                     completion.await?;
                     token.cancel();
@@ -625,12 +684,13 @@ pub(crate) fn activity_priority(
 
 async fn execute_activity(
     ctx: WorkflowContext<KitchenSink>,
+    scope: WorkflowCancellationToken,
     activity: p::ExecuteActivityAction,
 ) -> WorkflowResult<()> {
     use p::execute_activity_action::Locality;
     wire::unsupported(!activity.headers.is_empty(), "headers")?;
     let (definition, args) = activity_input(&activity)?;
-    let token = ctx.cancellation_token().child_token();
+    let token = scope.child_token();
     let schedule = duration(activity.schedule_to_close_timeout)?;
     let start = duration(activity.start_to_close_timeout)?;
     let completion: Pending = if matches!(activity.locality, Some(Locality::IsLocal(_))) {
@@ -702,11 +762,12 @@ async fn execute_activity(
         }
         .boxed_local()
     };
-    await_choice(ctx, activity.awaitable_choice, token, completion).await
+    await_choice(ctx, scope, activity.awaitable_choice, token, completion).await
 }
 
 async fn execute_child(
     ctx: WorkflowContext<KitchenSink>,
+    scope: WorkflowCancellationToken,
     child: p::ExecuteChildWorkflowAction,
 ) -> WorkflowResult<()> {
     wire::unsupported(
@@ -716,7 +777,7 @@ async fn execute_child(
     wire::unsupported(!child.memo.is_empty(), "child memo")?;
     wire::unsupported(child.versioning_intent != 0, "child versioning intent")?;
     wire::unsupported(!child.headers.is_empty(), "headers")?;
-    let token = ctx.cancellation_token().child_token();
+    let token = scope.child_token();
     let mut options = ChildWorkflowOptions::builder()
         .maybe_workflow_id(nonempty(child.workflow_id))
         .maybe_task_queue(nonempty(child.task_queue))
