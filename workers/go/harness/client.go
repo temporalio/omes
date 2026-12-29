@@ -95,7 +95,7 @@ func buildClientConfig(opts clientConfigOptions) (ClientConfig, error) {
 	return ClientConfig{
 		TargetHost: opts.ServerAddress,
 		Namespace:  opts.Namespace,
-		APIKey:     buildAPIKey(opts.AuthHeader),
+		APIKey:     buildAPIKey(opts.AuthHeader, tlsConfig != nil),
 		TLS:        tlsConfig,
 		Logger:     logger,
 		Metrics:    clientMetrics,
@@ -142,7 +142,12 @@ func buildTLSConfig(opts clientConfigOptions) (*tls.Config, error) {
 	return nil, nil
 }
 
-func buildAPIKey(authHeader string) string {
+// buildAPIKey falls back to the env var when the flag is empty, like clioptions.Dial, but only with TLS: the SDK
+// turns TLS on for any API key, so an exported env var would otherwise break runs against a plaintext server.
+func buildAPIKey(authHeader string, tls bool) string {
+	if authHeader == "" && tls {
+		authHeader = os.Getenv(clioptions.AUTH_HEADER_ENV_VAR)
+	}
 	if authHeader == "" {
 		return ""
 	}

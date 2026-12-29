@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/temporalio/omes/clioptions"
 )
 
 // cert-manager's tls-combined.pem layout: private key, newline, certificate.
@@ -115,5 +117,28 @@ func TestBuildTLSConfig(t *testing.T) {
 				t.Fatalf("error %q does not mention %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestBuildAPIKeyFallsBackToEnvVarWithTLS(t *testing.T) {
+	t.Setenv(clioptions.AUTH_HEADER_ENV_VAR, "Bearer env")
+	for name, tc := range map[string]struct {
+		authHeader string
+		tls        bool
+		want       string
+	}{
+		"empty flag with TLS":    {"", true, "env"},
+		"flag wins over env var": {"Bearer flag", true, "flag"},
+		"empty flag without TLS": {"", false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := buildAPIKey(tc.authHeader, tc.tls); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	t.Setenv(clioptions.AUTH_HEADER_ENV_VAR, "")
+	if got := buildAPIKey("", true); got != "" {
+		t.Fatalf("got %q with no flag and no env var, want empty", got)
 	}
 }

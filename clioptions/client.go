@@ -176,7 +176,7 @@ func (c *ClientOptions) FlagSet() *pflag.FlagSet {
 	c.fs.BoolVar(&c.DisableHostVerification, "disable-tls-host-verification", false, "Disable TLS host verification")
 	c.fs.StringVar(&c.TLSServerName, "tls-server-name", "", "TLS target server name")
 	c.fs.StringVar(&c.AuthHeader, "auth-header", "",
-		fmt.Sprintf("Authorization header value (can also be set via %s env var)", AUTH_HEADER_ENV_VAR))
+		fmt.Sprintf("Authorization header value (can also be set via %s env var; the Go worker reads it only with TLS on)", AUTH_HEADER_ENV_VAR))
 	return c.fs
 }
 
