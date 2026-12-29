@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/temporalio/omes/loadgen"
@@ -16,6 +18,7 @@ import (
 	sessionpb "go.temporal.io/api/session/v1"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/sdk/client"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -36,8 +39,11 @@ func init() {
 			o.Float64(workerSessionsDrainRateFlag, 100, "The server's matching.sessionWorkerQueueDrainMaxRatePerSecond, "+
 				"which sizes the drain's step timeout and prediction; this does not change it.")
 			drainRaceOptions(o)
-			o.Int(workerSessionsDrainSparePollersFlag, 0, "Workflow and activity pollers of the spare worker; 0 keeps "+
+			o.Int(workerSessionsDrainSparePollersFlag, 0, "Workflow and activity pollers of each spare worker; 0 keeps "+
 				"the harness default.")
+			o.Int(workerSessionsDrainKilledWorkersFlag, 1, "Number of workers the workflows bind to, all killed at once.")
+			o.Int(workerSessionsDrainSpareWorkersFlag, 1, "Number of workers that start once the backlog has formed and "+
+				"take the moved work.")
 		},
 		DefaultConfiguration: &loadgen.RunConfiguration{Iterations: 1},
 		ExecutorFn:           func() loadgen.Executor { return workerSessionsDrainExecutor{} },
@@ -45,9 +51,16 @@ func init() {
 }
 
 const (
-	workerSessionsDrainWorkflowsFlag    = "workflows"
-	workerSessionsDrainRateFlag         = "server-session-worker-queue-drain-rate"
-	workerSessionsDrainSparePollersFlag = "spare-pollers"
+	workerSessionsDrainWorkflowsFlag     = "workflows"
+	workerSessionsDrainRateFlag          = "server-session-worker-queue-drain-rate"
+	workerSessionsDrainSparePollersFlag  = "spare-pollers"
+	workerSessionsDrainKilledWorkersFlag = "killed-workers"
+	workerSessionsDrainSpareWorkersFlag  = "spare-workers"
+	// workerSessionsDrainMaxWorkers bounds the killed and spare workers together: they all run in the runner's pod.
+	workerSessionsDrainMaxWorkers = 6
+	// workerSessionsDrainPerWorker is how much longer than workerSessionsStepTimeout a step that waits on every worker
+	// may take per worker beyond the first killed and spare ones, since the workers share the runner's CPU.
+	workerSessionsDrainPerWorker = 5 * time.Second
 	// workerSessionsDrainPerWorkflow is how much longer than workerSessionsStepTimeout a step that touches every
 	// workflow may take per workflow.
 	workerSessionsDrainPerWorkflow = 50 * time.Millisecond
@@ -62,12 +75,13 @@ type workerSessionsDrainExecutor struct{}
 type workerSessionsDrainNames struct {
 	// TaskQueue is the iteration's task queue; see workerSessionsTaskQueue.
 	TaskQueue string
-	// Killed is the worker every workflow is bound to first; the scenario kills it. Spare starts only once the session
-	// activities are queued on Killed, so it never binds a workflow or takes an activity before the kill.
-	Killed, Spare string
-	// Workflows each queue one session activity on Killed. Filler holds Killed's activity slots; it is not measured.
+	// Killed are the workers the workflows are bound to first; the scenario kills them all at once. Spare start only
+	// once the session activities are queued on Killed, so they never bind a workflow or take an activity before the kill.
+	Killed, Spare []string
+	// Workflows each queue one session activity on the killed worker they are bound to.
 	Workflows []string
-	Filler    string
+	// FillerPrefix names the filler workflows, which hold the killed workers' activity slots and are not measured.
+	FillerPrefix string
 }
 
 func newWorkerSessionsDrainNames(run *loadgen.Run) workerSessionsDrainNames {
@@ -76,12 +90,19 @@ func newWorkerSessionsDrainNames(run *loadgen.Run) workerSessionsDrainNames {
 	for i := range workflows {
 		workflows[i] = fmt.Sprintf("%s-%d", base, i)
 	}
+	workers := func(role, flag string) []string {
+		names := make([]string, run.OptionInt(flag))
+		for i := range names {
+			names[i] = workerSessionsName(run, fmt.Sprintf("%s-%d", role, i))
+		}
+		return names
+	}
 	return workerSessionsDrainNames{
-		TaskQueue: workerSessionsTaskQueue(run),
-		Killed:    workerSessionsName(run, "killed"),
-		Spare:     workerSessionsName(run, "spare"),
-		Workflows: workflows,
-		Filler:    base + "-filler",
+		TaskQueue:    workerSessionsTaskQueue(run),
+		Killed:       workers("killed", workerSessionsDrainKilledWorkersFlag),
+		Spare:        workers("spare", workerSessionsDrainSpareWorkersFlag),
+		Workflows:    workflows,
+		FillerPrefix: base + "-filler",
 	}
 }
 
@@ -95,6 +116,17 @@ func (e workerSessionsDrainExecutor) Run(ctx context.Context, info loadgen.Scena
 	if info.OptionInt(workerSessionsDrainSparePollersFlag) < 0 {
 		return fmt.Errorf("%s needs a non-negative %s", info.ScenarioName, workerSessionsDrainSparePollersFlag)
 	}
+	killed, spare := info.OptionInt(workerSessionsDrainKilledWorkersFlag), info.OptionInt(workerSessionsDrainSpareWorkersFlag)
+	if killed < 1 {
+		return fmt.Errorf("%s needs a %s above 0", info.ScenarioName, workerSessionsDrainKilledWorkersFlag)
+	}
+	if spare < 1 {
+		return fmt.Errorf("%s needs a %s above 0", info.ScenarioName, workerSessionsDrainSpareWorkersFlag)
+	}
+	if killed+spare > workerSessionsDrainMaxWorkers {
+		return fmt.Errorf("%s needs %s and %s of at most %d together", info.ScenarioName,
+			workerSessionsDrainKilledWorkersFlag, workerSessionsDrainSpareWorkersFlag, workerSessionsDrainMaxWorkers)
+	}
 	if err := validateDrainRaceOptions(info); err != nil {
 		return err
 	}
@@ -107,34 +139,74 @@ func (e workerSessionsDrainExecutor) executeIteration(
 	baseDir, dirName string,
 ) (err error) {
 	names := newWorkerSessionsDrainNames(run)
-	allWorkflows := append(slices.Clone(names.Workflows), names.Filler)
 	iteration := newWorkerSessionsIteration(ctx, run, baseDir, dirName)
-	defer func() { err = iteration.finish(err, allWorkflows...) }()
+	// A workflow binds to whichever killed worker takes its first workflow task, so fillers start until each killed
+	// worker has bound one; fillers are all the ones started.
+	var fillers []string
+	defer func() { err = iteration.finish(err, append(slices.Clone(names.Workflows), fillers...)...) }()
 	startWorker, step := iteration.startWorker, iteration.step
 	n := len(names.Workflows)
 	queued := drainQueuedWorkflows(run, names.Workflows)
 	bulkTimeout := workerSessionsStepTimeout + time.Duration(n)*workerSessionsDrainPerWorkflow
+	workersTimeout := workerSessionsStepTimeout +
+		time.Duration(len(names.Killed)+len(names.Spare)-2)*workerSessionsDrainPerWorker
+
+	// startWorkers starts these workers, waits for them to poll and logs their instance keys for the test, like the
+	// versioning scenario's startWorkers.
+	startWorkers := func(flags map[string]string, identities ...string) ([]awaitWorkerExit, error) {
+		awaitExits := make([]awaitWorkerExit, len(identities))
+		for i, identity := range identities {
+			var err error
+			if _, awaitExits[i], err = startWorker(identity, names.TaskQueue, flags); err != nil {
+				return nil, err
+			}
+		}
+		return awaitExits, step("waiting for "+strings.Join(identities, ", ")+" to poll", workersTimeout, func(ctx context.Context) error {
+			if err := awaitPollers(ctx, run, names.TaskQueue, enumspb.TASK_QUEUE_TYPE_WORKFLOW, identities...); err != nil {
+				return err
+			}
+			return logInstanceKeys(ctx, run, names.TaskQueue, identities...)
+		})
+	}
 
 	// The fewest activity slots a multi-session worker can have, so two filler activities stop it polling activities.
 	killedFlags := multiSessionWorkerFlags()
 	killedFlags["worker-max-concurrent-activities"] = "2"
-	_, awaitKilledExit, err := startWorker(names.Killed, names.TaskQueue, killedFlags)
+	awaitKilledExits, err := startWorkers(killedFlags, names.Killed...)
 	if err != nil {
 		return err
 	}
-	if err := step("waiting for "+names.Killed+" to poll", workerSessionsStepTimeout, func(ctx context.Context) error {
-		return awaitPollers(ctx, run, names.TaskQueue, enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Killed)
+	fillerOf := make(map[string]string, len(names.Killed))
+	if err := step("binding a filler workflow to each killed worker", workersTimeout, func(ctx context.Context) error {
+		for len(fillerOf) < len(names.Killed) {
+			options := run.DefaultStartWorkflowOptions()
+			options.ID = fmt.Sprintf("%s-%d", names.FillerPrefix, len(fillers))
+			options.TaskQueue = names.TaskQueue
+			fillers = append(fillers, options.ID)
+			_, binder, err := startBoundWorkflow(ctx, run.Client, options)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(names.Killed, binder) {
+				return fmt.Errorf("workflow %s was bound by %q", options.ID, binder)
+			}
+			if _, ok := fillerOf[binder]; !ok {
+				fillerOf[binder] = options.ID
+			}
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
-	if err := step(fmt.Sprintf("binding %d workflows to %s", n+1, names.Killed), bulkTimeout, func(ctx context.Context) error {
-		return forEachWorkflow(ctx, allWorkflows, func(ctx context.Context, _ int, workflowID string) error {
+	binders := make([]string, n)
+	if err := step(fmt.Sprintf("binding %d workflows to the killed workers", n), bulkTimeout, func(ctx context.Context) error {
+		return forEachWorkflow(ctx, names.Workflows, func(ctx context.Context, i int, workflowID string) (err error) {
 			options := run.DefaultStartWorkflowOptions()
 			options.ID = workflowID
 			options.TaskQueue = names.TaskQueue
-			_, binder, err := startBoundWorkflow(ctx, run.Client, options)
-			if err == nil && binder != names.Killed {
-				err = fmt.Errorf("workflow %s was bound by %q", workflowID, binder)
+			_, binders[i], err = startBoundWorkflow(ctx, run.Client, options)
+			if err == nil && !slices.Contains(names.Killed, binders[i]) {
+				err = fmt.Errorf("workflow %s was bound by %q", workflowID, binders[i])
 			}
 			return err
 		})
@@ -142,28 +214,36 @@ func (e workerSessionsDrainExecutor) executeIteration(
 		return err
 	}
 
-	// A multi-session worker polls its worker queue and the normal queue, each poll holding an activity slot: a filler
-	// activity on each queue holds both slots, so the worker polls neither.
-	if err := step("filling "+names.Killed+"'s activity slots", workerSessionsStepTimeout, func(ctx context.Context) error {
-		for _, activitySession := range []*sessionpb.ActivitySessionOptions{newWorkflowSession(), nil} {
-			filler := noopActivitySet(activitySession, 1)
-			activity := filler.Actions[0].GetExecActivity()
-			activity.ActivityType = &kitchensink.ExecuteActivityAction_Delay{Delay: durationpb.New(workerSessionsDrainFillerDelay)}
-			activity.StartToCloseTimeout = durationpb.New(workerSessionsDrainFillerDelay)
-			// The kill fails the attempt; a retry would wait on the dead worker's queue.
-			activity.RetryPolicy = &commonpb.RetryPolicy{MaximumAttempts: 1}
-			if _, err := startActionsUpdate(ctx, run.Client, names.Filler, filler, client.WorkflowUpdateStageAccepted); err != nil {
-				return err
+	// A multi-session worker polls its worker queue and the normal queue, each poll holding an activity slot. Each
+	// filler's activity on its worker's queue takes one slot; only once they have all started does each filler start
+	// one on the normal queue, so each killed worker takes exactly one of those with its last slot and polls neither.
+	if err := step("filling the killed workers' activity slots", workersTimeout, func(ctx context.Context) error {
+		for started, activitySession := range []*sessionpb.ActivitySessionOptions{newWorkflowSession(), nil} {
+			for _, fillerID := range fillerOf {
+				filler := noopActivitySet(activitySession, 1)
+				activity := filler.Actions[0].GetExecActivity()
+				activity.ActivityType = &kitchensink.ExecuteActivityAction_Delay{Delay: durationpb.New(workerSessionsDrainFillerDelay)}
+				activity.StartToCloseTimeout = durationpb.New(workerSessionsDrainFillerDelay)
+				// The kill fails the attempt; a retry would wait on the dead worker's queue.
+				activity.RetryPolicy = &commonpb.RetryPolicy{MaximumAttempts: 1}
+				if _, err := startActionsUpdate(ctx, run.Client, fillerID, filler, client.WorkflowUpdateStageAccepted); err != nil {
+					return err
+				}
+			}
+			for _, fillerID := range fillerOf {
+				if err := awaitPendingActivities(ctx, run.Client, fillerID, started+1, enumspb.PENDING_ACTIVITY_STATE_STARTED, false); err != nil {
+					return err
+				}
 			}
 		}
-		return awaitPendingActivities(ctx, run.Client, names.Filler, 2, enumspb.PENDING_ACTIVITY_STATE_STARTED, false)
+		return nil
 	}); err != nil {
 		return err
 	}
-	// Each update is accepted by the workflow task that schedules its activity, which then waits on the killed worker's
+	// Each update is accepted by the workflow task that schedules its activity, which then waits on its killed worker's
 	// queue behind the filler.
 	updates := make([]client.WorkflowUpdateHandle, len(queued))
-	if err := step(fmt.Sprintf("queueing %d session activities on %s", len(queued), names.Killed), bulkTimeout, func(ctx context.Context) error {
+	if err := step(fmt.Sprintf("queueing %d session activities on the killed workers", len(queued)), bulkTimeout, func(ctx context.Context) error {
 		return forEachWorkflow(ctx, queued, func(ctx context.Context, i int, workflowID string) (err error) {
 			updates[i], err = startActionsUpdate(ctx, run.Client, workflowID, noopActivitySet(newWorkflowSession(), 1),
 				client.WorkflowUpdateStageAccepted)
@@ -172,25 +252,14 @@ func (e workerSessionsDrainExecutor) executeIteration(
 	}); err != nil {
 		return err
 	}
-	// The spare worker starts only now: it polls the normal queue, so before the fill it could have taken the plain filler
-	// activity. It starts before the kill, so moved work does not wait for it to start polling.
+	// The spare workers start only now: they poll the normal queue, so before the fill they could have taken a plain
+	// filler activity. They start before the kill, so moved work does not wait for them to start polling.
 	spareFlags := multiSessionWorkerFlags()
 	if pollers := run.OptionInt(workerSessionsDrainSparePollersFlag); pollers > 0 {
 		spareFlags["worker-max-concurrent-workflow-pollers"] = fmt.Sprint(pollers)
 		spareFlags["worker-max-concurrent-activity-pollers"] = fmt.Sprint(pollers)
 	}
-	if _, _, err := startWorker(names.Spare, names.TaskQueue, spareFlags); err != nil {
-		return err
-	}
-	if err := step("waiting for "+names.Spare+" to poll", workerSessionsStepTimeout, func(ctx context.Context) error {
-		return awaitPollers(ctx, run, names.TaskQueue, enumspb.TASK_QUEUE_TYPE_WORKFLOW, names.Spare)
-	}); err != nil {
-		return err
-	}
-	// The test reads both workers' instance keys from the log, since the killed worker is gone by then.
-	if err := step("waiting for heartbeats from both workers", workerSessionsStepTimeout, func(ctx context.Context) error {
-		return logInstanceKeys(ctx, run, names.TaskQueue, names.Killed, names.Spare)
-	}); err != nil {
+	if _, err := startWorkers(spareFlags, names.Spare...); err != nil {
 		return err
 	}
 
@@ -212,17 +281,21 @@ func (e workerSessionsDrainExecutor) executeIteration(
 	if err != nil {
 		return err
 	}
-	if err := step("killing "+names.Killed, workerSessionsStepTimeout, func(ctx context.Context) error {
-		return killWorker(ctx, run, names.TaskQueue, names.Killed, awaitKilledExit)
+	if err := step("killing "+strings.Join(names.Killed, ", "), workersTimeout, func(ctx context.Context) error {
+		group, ctx := errgroup.WithContext(ctx)
+		for i, killed := range names.Killed {
+			group.Go(func() error { return killWorker(ctx, run, names.TaskQueue, killed, awaitKilledExits[i]) })
+		}
+		return group.Wait()
 	}); err != nil {
 		return err
 	}
 	exited := time.Now()
 	drainTime := time.Duration(float64(len(queued)) / run.OptionFloat64(workerSessionsDrainRateFlag) * float64(time.Second))
 	if signals != nil {
-		return runDrainRace(run, step, names, len(queued), signals, exited, drainTime, bulkTimeout)
+		return runDrainRace(run, step, names, fillers, len(queued), signals, exited, drainTime, bulkTimeout)
 	}
-	if err := step(fmt.Sprintf("waiting for the session activities on %s", names.Spare), workerSessionsMoveTimeout(run)+drainTime+bulkTimeout, func(ctx context.Context) error {
+	if err := step("waiting for the session activities on the spare workers", workerSessionsMoveTimeout(run)+drainTime+bulkTimeout, func(ctx context.Context) error {
 		return forEachWorkflow(ctx, queued, func(ctx context.Context, i int, _ string) error {
 			return updates[i].Get(ctx, nil)
 		})
@@ -239,16 +312,21 @@ func (e workerSessionsDrainExecutor) executeIteration(
 	}); err != nil {
 		return err
 	}
-	logDrain(run, names, moves, exited)
-	return finishDrainIteration(run, step, names, names.Workflows, bulkTimeout)
+	logDrain(run, names, binders, moves, exited)
+	for i, move := range moves {
+		if elapsed := move.Unbound.Sub(exited); movedByRegistryEviction(run, elapsed) {
+			return fmt.Errorf("workflow %s moved %v after the killed workers exited, through registry eviction rather "+
+				"than the drain at shutdown", names.Workflows[i], elapsed.Round(time.Millisecond))
+		}
+	}
+	return finishDrainIteration(run, step, names.Workflows, fillers, bulkTimeout)
 }
 
-// finishDrainIteration completes these workflows and terminates the filler, which is not measured and never completed.
+// finishDrainIteration completes these workflows and terminates the fillers, which are not measured and never completed.
 func finishDrainIteration(
 	run *loadgen.Run,
 	step func(string, time.Duration, func(context.Context) error) error,
-	names workerSessionsDrainNames,
-	workflowIDs []string,
+	workflowIDs, fillers []string,
 	bulkTimeout time.Duration,
 ) error {
 	if err := step(fmt.Sprintf("completing %d workflows", len(workflowIDs)), bulkTimeout, func(ctx context.Context) error {
@@ -258,8 +336,10 @@ func finishDrainIteration(
 	}); err != nil {
 		return err
 	}
-	return step("terminating workflow "+names.Filler, workerSessionsStepTimeout, func(ctx context.Context) error {
-		return run.Client.TerminateWorkflow(ctx, names.Filler, "", "worker_sessions_drain: done")
+	return step(fmt.Sprintf("terminating %d filler workflows", len(fillers)), workerSessionsStepTimeout, func(ctx context.Context) error {
+		return forEachWorkflow(ctx, fillers, func(ctx context.Context, _ int, workflowID string) error {
+			return run.Client.TerminateWorkflow(ctx, workflowID, "", "worker_sessions_drain: done")
+		})
 	})
 }
 
@@ -330,14 +410,14 @@ func checkDrainBacklog(ctx context.Context, run *loadgen.Run, workflowIDs []stri
 type drainedActivity struct {
 	// Unbound is when the drain unbound the workflow: History scheduled a workflow task on the normal queue.
 	Unbound time.Time
-	// BindStarted is when the spare worker started the workflow task the unbind scheduled, which binds the workflow.
+	// BindStarted is when a spare worker started the workflow task the unbind scheduled, which binds the workflow.
 	BindStarted time.Time
-	// Started is when the spare worker started the activity.
+	// Started is when a spare worker started the activity.
 	Started time.Time
 }
 
 // readDrainedActivity checks from the workflow's history that the drain moved its queued session activity to the
-// spare worker and that the activity ran once, and returns when that happened. The drain unbinds the workflow and
+// spare workers and that the activity ran once, and returns when that happened. The drain unbinds the workflow and
 // drops the queued task; History schedules a workflow task on the normal queue, and the worker that starts it binds the
 // workflow and gets the activity again.
 func readDrainedActivity(ctx context.Context, c client.Client, workflowID string, names workerSessionsDrainNames) (drainedActivity, error) {
@@ -354,7 +434,7 @@ func readDrainedActivity(ctx context.Context, c client.Client, workflowID string
 	var moved drainedActivity
 	var activityStarts, workflowTasksScheduled int
 	for _, event := range events[scheduled+1:] {
-		if identity := eventIdentity(event); identity != "" && identity != names.Spare {
+		if identity := eventIdentity(event); identity != "" && !slices.Contains(names.Spare, identity) {
 			return drainedActivity{}, fmt.Errorf("event %d came from %s after the activity was queued", event.GetEventId(), identity)
 		}
 		switch {
@@ -392,14 +472,20 @@ func readDrainedActivity(ctx context.Context, c client.Client, workflowID string
 // to the last start compares them with the scenario's clock. The drain's rate limiter starts with a burst of one
 // second's worth, so the prediction is the rest at the rate. A gap between two unbinds that logMove would put down to
 // registry eviction means the drain stopped and eviction moved the rest.
-func logDrain(run *loadgen.Run, names workerSessionsDrainNames, moves []drainedActivity, exited time.Time) {
+func logDrain(run *loadgen.Run, names workerSessionsDrainNames, binders []string, moves []drainedActivity, exited time.Time) {
 	first := 0
 	for i, move := range moves {
 		if move.Unbound.Before(moves[first].Unbound) {
 			first = i
 		}
 	}
-	logMove(run, names.Workflows[first], names.Killed, exited, moves[first].Unbound)
+	logMove(run, names.Workflows[first], binders[first], exited, moves[first].Unbound)
+	perWorker := make(map[string]int, len(names.Killed))
+	for _, binder := range binders {
+		perWorker[binder]++
+	}
+	run.Logger.Infof("Killed workers at once: %d, spare workers: %d; workflows per killed worker %v", len(names.Killed),
+		len(names.Spare), perWorker)
 	unbinds := make([]time.Time, len(moves))
 	fromDrainStart := make([]time.Duration, len(moves))
 	fromUnbind := make([]time.Duration, len(moves))
@@ -424,7 +510,9 @@ func logDrain(run *loadgen.Run, names workerSessionsDrainNames, moves []drainedA
 		}
 	}
 	drainRate := run.OptionFloat64(workerSessionsDrainRateFlag)
-	predicted := time.Duration(max(0, float64(len(moves))-drainRate) / drainRate * float64(time.Second))
+	// Each killed worker's queue drains under its own rate limit, so the busiest one sets the span.
+	busiest := slices.Max(slices.Collect(maps.Values(perWorker)))
+	predicted := time.Duration(max(0, float64(busiest)-drainRate) / drainRate * float64(time.Second))
 	span := unbinds[len(unbinds)-1].Sub(unbinds[0])
 	rate := "n/a"
 	if span > 0 {
@@ -436,7 +524,7 @@ func logDrain(run *loadgen.Run, names workerSessionsDrainNames, moves []drainedA
 		"stalls %d; start after the first unbind p50 %v p90 %v p99 %v max %v; start after its own unbind p50 %v "+
 		"p90 %v p99 %v max %v; exit to last start %v (first unbind %v after exit; negative: the drain started at "+
 		"ShutdownWorker, before the scenario saw the exit)",
-		len(moves), names.Killed, names.Spare, ms(span), rate, ms(predicted), drainRate, stalls,
+		len(moves), strings.Join(names.Killed, ", "), strings.Join(names.Spare, ", "), ms(span), rate, ms(predicted), drainRate, stalls,
 		percentile(fromDrainStart, 0.5), percentile(fromDrainStart, 0.9), percentile(fromDrainStart, 0.99), ms(last),
 		percentile(fromUnbind, 0.5), percentile(fromUnbind, 0.9), percentile(fromUnbind, 0.99), ms(fromUnbind[len(fromUnbind)-1]),
 		ms(moves[first].Unbound.Add(last).Sub(exited)), ms(moves[first].Unbound.Sub(exited)))

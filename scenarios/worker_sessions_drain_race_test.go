@@ -92,25 +92,25 @@ func (h *drainRaceHistory) signal(at time.Duration) *drainRaceHistory {
 }
 
 func TestCheckDrainRace(t *testing.T) {
-	names := workerSessionsDrainNames{Killed: "killed", Spare: "spare", Workflows: []string{"queued", "signalled"}}
+	names := workerSessionsDrainNames{Killed: []string{"killed"}, Spare: []string{"spare"}, Workflows: []string{"queued", "signalled"}}
 	base := time.Unix(1000, 0).UTC()
 	exited := base.Add(10 * time.Second)
 	bound := func() *drainRaceHistory {
-		return newDrainRaceHistory(base).workflowTask(time.Second, enumspb.TASK_QUEUE_KIND_NORMAL, names.Killed)
+		return newDrainRaceHistory(base).workflowTask(time.Second, enumspb.TASK_QUEUE_KIND_NORMAL, names.Killed[0])
 	}
 	// queuedAndMoved: the killed worker queued the activity, the drain unbound the workflow at 9.5s, the spare one ran it.
 	queuedAndMoved := func() *drainRaceHistory {
 		h := bound()
 		scheduled := h.scheduleActivity(2 * time.Second)
-		return h.workflowTask(9500*time.Millisecond, enumspb.TASK_QUEUE_KIND_NORMAL, names.Spare).
-			startActivity(12*time.Second, scheduled, names.Spare).completeActivity(13*time.Second, scheduled)
+		return h.workflowTask(9500*time.Millisecond, enumspb.TASK_QUEUE_KIND_NORMAL, names.Spare[0]).
+			startActivity(12*time.Second, scheduled, names.Spare[0]).completeActivity(13*time.Second, scheduled)
 	}
 
 	t.Run("moved", func(t *testing.T) {
 		// The signal's workflow task went to the killed worker's queue and moved to the spare one, which ran its activity.
-		signalled := bound().signal(9*time.Second).workflowTask(10*time.Second, enumspb.TASK_QUEUE_KIND_STICKY, names.Spare)
+		signalled := bound().signal(9*time.Second).workflowTask(10*time.Second, enumspb.TASK_QUEUE_KIND_STICKY, names.Spare[0])
 		scheduled := signalled.scheduleActivity(10 * time.Second)
-		signalled.startActivity(11*time.Second, scheduled, names.Spare).completeActivity(12*time.Second, scheduled)
+		signalled.startActivity(11*time.Second, scheduled, names.Spare[0]).completeActivity(12*time.Second, scheduled)
 
 		check := checkDrainRace(names, 1, [][]*historypb.HistoryEvent{queuedAndMoved().events, signalled.events}, exited)
 		require.Empty(t, check.problems)
@@ -123,14 +123,14 @@ func TestCheckDrainRace(t *testing.T) {
 
 	activityTwice := bound()
 	scheduled := activityTwice.scheduleActivity(2 * time.Second)
-	activityTwice.startActivity(11*time.Second, scheduled, names.Spare).startActivity(12*time.Second, scheduled, names.Spare).
+	activityTwice.startActivity(11*time.Second, scheduled, names.Spare[0]).startActivity(12*time.Second, scheduled, names.Spare[0]).
 		completeActivity(13*time.Second, scheduled)
 	activityOnKilled := bound()
 	scheduled = activityOnKilled.scheduleActivity(2 * time.Second)
-	activityOnKilled.startActivity(3*time.Second, scheduled, names.Killed).completeActivity(4*time.Second, scheduled)
+	activityOnKilled.startActivity(3*time.Second, scheduled, names.Killed[0]).completeActivity(4*time.Second, scheduled)
 	secondAttempt := bound()
 	scheduled = secondAttempt.scheduleActivity(2 * time.Second)
-	secondAttempt.startActivityAttempt(11*time.Second, scheduled, names.Spare, 2).completeActivity(12*time.Second, scheduled)
+	secondAttempt.startActivityAttempt(11*time.Second, scheduled, names.Spare[0], 2).completeActivity(12*time.Second, scheduled)
 	for name, tc := range map[string]struct {
 		histories []*drainRaceHistory
 		want      []string
@@ -152,7 +152,7 @@ func TestCheckDrainRace(t *testing.T) {
 			want:      []string{"attempt 2"},
 		},
 		"killed worker starts a workflow task after the drain began": {
-			histories: []*drainRaceHistory{queuedAndMoved().workflowTask(14*time.Second, enumspb.TASK_QUEUE_KIND_STICKY, names.Killed), bound()},
+			histories: []*drainRaceHistory{queuedAndMoved().workflowTask(14*time.Second, enumspb.TASK_QUEUE_KIND_STICKY, names.Killed[0]), bound()},
 			want:      []string{"the killed worker started a workflow task"},
 		},
 		"no task a signal made moved": {

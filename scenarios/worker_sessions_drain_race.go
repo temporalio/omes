@@ -56,6 +56,11 @@ func validateDrainRaceOptions(info loadgen.ScenarioInfo) error {
 		}
 		return nil
 	}
+	// The race checks follow one killed and one spare worker.
+	if info.OptionInt(workerSessionsDrainKilledWorkersFlag) != 1 || info.OptionInt(workerSessionsDrainSpareWorkersFlag) != 1 {
+		return fmt.Errorf("%s: %s needs one of %s and %s each", info.ScenarioName, workerSessionsDrainRaceSignalersFlag,
+			workerSessionsDrainKilledWorkersFlag, workerSessionsDrainSpareWorkersFlag)
+	}
 	if rate := info.OptionFloat64(workerSessionsDrainRaceSignalRateFlag); rate <= 0 || rate > workerSessionsDrainMaxRaceSignalRate {
 		return fmt.Errorf("%s needs a %s above 0 and at most %d", info.ScenarioName, workerSessionsDrainRaceSignalRateFlag,
 			workerSessionsDrainMaxRaceSignalRate)
@@ -175,6 +180,7 @@ func runDrainRace(
 	run *loadgen.Run,
 	step func(string, time.Duration, func(context.Context) error) error,
 	names workerSessionsDrainNames,
+	fillers []string,
 	queued int,
 	signals *drainRaceSignals,
 	exited time.Time,
@@ -237,7 +243,7 @@ func runDrainRace(
 		}
 	}
 	logDrainRace(run, names, check, stuck, exited, sent)
-	if err := finishDrainIteration(run, step, names, completed, bulkTimeout); err != nil {
+	if err := finishDrainIteration(run, step, completed, fillers, bulkTimeout); err != nil {
 		return err
 	}
 	if stuckCount := n - len(completed) - countTrue(closed); stuckCount > 0 || len(check.problems) > 0 {
@@ -315,17 +321,17 @@ func checkDrainRace(names workerSessionsDrainNames, queued int, histories [][]*h
 				check.signalTimes = append(check.signalTimes, at)
 			case event.GetWorkflowTaskScheduledEventAttributes() != nil:
 				kind := event.GetWorkflowTaskScheduledEventAttributes().GetTaskQueue().GetKind()
-				if i > 1 && kind == enumspb.TASK_QUEUE_KIND_NORMAL && binder == names.Killed {
+				if i > 1 && kind == enumspb.TASK_QUEUE_KIND_NORMAL && binder == names.Killed[0] {
 					unbinds = append(unbinds, at)
 					if at.Before(check.drainStart) {
 						check.drainStart = at
 					}
 				}
 				taskScheduled = at
-				taskOnKilled = kind == enumspb.TASK_QUEUE_KIND_STICKY && binder == names.Killed
+				taskOnKilled = kind == enumspb.TASK_QUEUE_KIND_STICKY && binder == names.Killed[0]
 			case event.GetWorkflowTaskStartedEventAttributes() != nil:
 				switch identity := eventIdentity(event); {
-				case identity == names.Killed:
+				case identity == names.Killed[0]:
 					killedWorkflowTaskStarts = append(killedWorkflowTaskStarts, at)
 				case taskOnKilled:
 					check.adds = append(check.adds, drainRaceAdd{workflowID: workflowID, kind: drainRaceAddWorkflowTask,
@@ -336,7 +342,7 @@ func checkDrainRace(names workerSessionsDrainNames, queued int, histories [][]*h
 				binder = eventIdentity(event)
 				signalsSinceTask = 0
 			case event.GetActivityTaskScheduledEventAttributes().GetSessionOptions() != nil:
-				byID[event.GetEventId()] = &activity{scheduled: at, onKilled: binder == names.Killed}
+				byID[event.GetEventId()] = &activity{scheduled: at, onKilled: binder == names.Killed[0]}
 			case event.GetActivityTaskStartedEventAttributes() != nil:
 				attributes := event.GetActivityTaskStartedEventAttributes()
 				a := byID[attributes.GetScheduledEventId()]
@@ -345,7 +351,7 @@ func checkDrainRace(names workerSessionsDrainNames, queued int, histories [][]*h
 				}
 				a.starts++
 				a.started = at
-				if identity := eventIdentity(event); identity != names.Spare {
+				if identity := eventIdentity(event); identity != names.Spare[0] {
 					check.problems = append(check.problems, fmt.Sprintf("%s: activity %d started by %s", workflowID,
 						attributes.GetScheduledEventId(), identity))
 				}
@@ -441,8 +447,8 @@ func logDrainRace(run *loadgen.Run, names workerSessionsDrainNames, check drainR
 	run.Logger.Infof("Drain race: %d signals sent by the client, %d received; drain began %d (%v after the exit at %d); %d session "+
 		"activities checked; pushed to %s and started by %s: %d activities, %d workflow tasks, add to start %s; stuck "+
 		"workflows %d %v; problems %d", sent, check.signals, check.drainStart.UnixMilli(),
-		check.drainStart.Sub(exited).Round(time.Millisecond), exited.UnixMilli(), check.activities, names.Killed,
-		names.Spare, counts[drainRaceAddActivity], counts[drainRaceAddWorkflowTask], latency, len(stuckIDs), stuckIDs,
+		check.drainStart.Sub(exited).Round(time.Millisecond), exited.UnixMilli(), check.activities, names.Killed[0],
+		names.Spare[0], counts[drainRaceAddActivity], counts[drainRaceAddWorkflowTask], latency, len(stuckIDs), stuckIDs,
 		len(check.problems))
 	for _, problem := range check.problems[:min(len(check.problems), 20)] {
 		run.Logger.Errorf("Drain race problem: %s", problem)
