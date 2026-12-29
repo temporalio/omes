@@ -20,6 +20,7 @@ public class KitchenSinkWorkflow
     private readonly HashSet<int> expectedSignalIds = new();
     private readonly HashSet<int> receivedSignalIds = new();
     private bool signalTrackingReady;
+    private bool cancelBehaviorEnabled;
 
     [WorkflowSignal("do_actions_signal")]
     public async Task DoActionsSignalAsync(DoSignal.Types.DoSignalActions doSignals)
@@ -40,14 +41,21 @@ public class KitchenSinkWorkflow
         }
         else
         {
-            await HandleActionSetAsync(doSignals.DoActions);
+            try
+            {
+                await HandleActionSetAsync(doSignals.DoActions, Workflow.CancellationToken);
+            }
+            catch (Exception e) when (cancelBehaviorEnabled && IsWorkflowCancellation(e))
+            {
+                // The run method owns cancellation and cleanup.
+            }
         }
     }
 
     [WorkflowUpdate("do_actions_update")]
     public async Task<object> DoActionsUpdateAsync(DoActionsUpdate actionsUpdate)
     {
-        var retval = await HandleActionSetAsync(actionsUpdate.DoActions);
+        var retval = await HandleActionSetAsync(actionsUpdate.DoActions, Workflow.CancellationToken);
         if (retval != null)
         {
             return new RawValue(retval);
@@ -70,6 +78,46 @@ public class KitchenSinkWorkflow
 
     [WorkflowRun]
     public async Task<RawValue?> RunAsync(WorkflowInput? workflowInput)
+    {
+        var onCancel = workflowInput?.OnCancel;
+        cancelBehaviorEnabled = onCancel != null;
+        try
+        {
+            var result = await RunActionsAsync(workflowInput);
+            if (onCancel != null)
+            {
+                Workflow.CancellationToken.ThrowIfCancellationRequested();
+            }
+            return result;
+        }
+        catch (Exception e) when (onCancel != null && IsWorkflowCancellation(e))
+        {
+            await Workflow.WaitConditionAsync(() => Workflow.AllHandlersFinished, CancellationToken.None);
+            Payload? result = null;
+            try
+            {
+                if (onCancel.CleanupActions is { } cleanupActions)
+                {
+                    result = await HandleActionSetAsync(cleanupActions, CancellationToken.None);
+                }
+            }
+            catch (FailureException cleanupFailure) when (!onCancel.SwallowCancel)
+            {
+                Workflow.Logger.LogWarning(cleanupFailure, "Cancellation cleanup failed");
+            }
+
+            if (onCancel.SwallowCancel)
+            {
+                return result == null ? null : new RawValue(result);
+            }
+            throw;
+        }
+    }
+
+    private static bool IsWorkflowCancellation(Exception exception) =>
+        Workflow.CancellationToken.IsCancellationRequested && TemporalException.IsCanceledException(exception);
+
+    private async Task<RawValue?> RunActionsAsync(WorkflowInput? workflowInput)
     {
         if (workflowInput != null)
         {
@@ -135,7 +183,7 @@ public class KitchenSinkWorkflow
     {
         try
         {
-            return await HandleActionSetAsync(actionSet);
+            return await HandleActionSetAsync(actionSet, Workflow.CancellationToken);
         }
         catch (ContinueAsNewException)
         {
@@ -165,15 +213,19 @@ public class KitchenSinkWorkflow
     private ApplicationFailureException MissingSignals() => new(
         $"missing signals: {string.Join(", ", expectedSignalIds.Order())}");
 
-    private async Task<Payload?> HandleActionSetAsync(ActionSet actionSet)
+    private async Task<Payload?> HandleActionSetAsync(ActionSet actionSet, CancellationToken cancellationToken)
     {
+        if (cancelBehaviorEnabled)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
         Payload? returnMe = null;
         // If actions are non-concurrent, just execute and return if requested
         if (!actionSet.Concurrent)
         {
             foreach (var action in actionSet.Actions)
             {
-                returnMe = await HandleActionAsync(action);
+                returnMe = await HandleActionAsync(action, cancellationToken);
                 if (returnMe != null)
                 {
                     return returnMe;
@@ -189,7 +241,7 @@ public class KitchenSinkWorkflow
         // Local async function to process each action
         async Task ProcessActionAsync(Temporal.Omes.KitchenSink.Action action)
         {
-            var result = await HandleActionAsync(action);
+            var result = await HandleActionAsync(action, cancellationToken);
             if (result != null)
             {
                 returnMe = result;
@@ -201,12 +253,11 @@ public class KitchenSinkWorkflow
             tasks.Add(ProcessActionAsync(action));
         }
 
-        var waitReturnSet = Workflow.WaitConditionAsync(() => returnMe != null);
+        var waitReturnSet = Workflow.WaitConditionAsync(() => returnMe != null, cancellationToken);
         var allTasksDone = Task.WhenAll(tasks);
         await Workflow.WhenAnyAsync(waitReturnSet, allTasksDone);
 
-        // Propagate any exceptions from faulted tasks
-        if (allTasksDone.IsFaulted)
+        if (allTasksDone.IsCompleted || waitReturnSet.IsCanceled)
         {
             await allTasksDone;
         }
@@ -214,9 +265,13 @@ public class KitchenSinkWorkflow
         return returnMe;
     }
 
-    private async Task<Payload?> HandleActionAsync(Temporal.Omes.KitchenSink.Action action)
+    private async Task<Payload?> HandleActionAsync(Temporal.Omes.KitchenSink.Action action, CancellationToken cancellationToken)
     {
-        var tokenSrc = CancellationTokenSource.CreateLinkedTokenSource(Workflow.CancellationToken);
+        if (cancelBehaviorEnabled)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        var tokenSrc = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (action.ReturnResult is { } rr)
         {
             return rr.ReturnThis;
@@ -274,8 +329,7 @@ public class KitchenSinkWorkflow
                 !string.IsNullOrEmpty(execChild.Namespace) ||
                 !string.IsNullOrEmpty(execChild.CronSchedule) ||
                 (int)execChild.ParentClosePolicy != 0 ||
-                (int)execChild.WorkflowIdReusePolicy != 0 ||
-                (int)execChild.CancellationType != 0)
+                (int)execChild.WorkflowIdReusePolicy != 0)
             {
                 throw new ApplicationFailureException(
                     "Child workflow option is not supported", "UnsupportedOperation", nonRetryable: true);
@@ -287,6 +341,16 @@ public class KitchenSinkWorkflow
             var options = new ChildWorkflowOptions
             {
                 CancellationToken = tokenSrc.Token,
+                CancellationType = execChild.CancellationType switch
+                {
+                    Temporal.Omes.KitchenSink.ChildWorkflowCancellationType.ChildWfTryCancel =>
+                        Temporalio.Workflows.ChildWorkflowCancellationType.TryCancel,
+                    Temporal.Omes.KitchenSink.ChildWorkflowCancellationType.ChildWfWaitCancellationRequested =>
+                        Temporalio.Workflows.ChildWorkflowCancellationType.WaitCancellationRequested,
+                    Temporal.Omes.KitchenSink.ChildWorkflowCancellationType.ChildWfWaitCancellationCompleted =>
+                        Temporalio.Workflows.ChildWorkflowCancellationType.WaitCancellationCompleted,
+                    _ => Temporalio.Workflows.ChildWorkflowCancellationType.WaitCancellationCompleted,
+                },
                 Id = childId,
                 TaskQueue = tq,
                 ExecutionTimeout = execChild.WorkflowExecutionTimeout?.ToTimeSpan(),
@@ -307,7 +371,9 @@ public class KitchenSinkWorkflow
                 {
                     var childHandle = await t;
                     await childHandle.GetResultAsync<RawValue>();
-                });
+                },
+                awaitCompletionAfterCancel: execChild.CancellationType ==
+                    Temporal.Omes.KitchenSink.ChildWorkflowCancellationType.ChildWfWaitCancellationCompleted);
         }
         else if (action.SetPatchMarker is { } setPatchMarker)
         {
@@ -324,7 +390,7 @@ public class KitchenSinkWorkflow
 
             if (wasPatched)
             {
-                return await HandleActionAsync(setPatchMarker.InnerAction);
+                return await HandleActionAsync(setPatchMarker.InnerAction, cancellationToken);
             }
         }
         else if (action.SetWorkflowState is { } setWorkflowState)
@@ -341,7 +407,7 @@ public class KitchenSinkWorkflow
                 }
 
                 return value == awaitWorkflowState.Value;
-            });
+            }, cancellationToken);
         }
         else if (action.UpsertMemo is { } upsertMemo)
         {
@@ -382,7 +448,7 @@ public class KitchenSinkWorkflow
         }
         else if (action.NestedActionSet is { } nestedActionSet)
         {
-            return await HandleActionSetAsync(nestedActionSet);
+            return await HandleActionSetAsync(nestedActionSet, cancellationToken);
         }
         else if (action.AwaitPendingActions is { })
         {
@@ -417,7 +483,7 @@ public class KitchenSinkWorkflow
             var operationTask = StartAndCompleteAsync();
             if (nexusOperation.AwaitableChoice?.WaitStarted is { })
             {
-                await Workflow.WaitConditionAsync(() => started || operationTask.IsCompleted);
+                await Workflow.WaitConditionAsync(() => started || operationTask.IsCompleted, cancellationToken);
                 if (operationTask.IsCompleted)
                 {
                     await operationTask;
@@ -433,7 +499,7 @@ public class KitchenSinkWorkflow
                     operationTask,
                     canceller,
                     nexusOperation.AwaitableChoice,
-                    afterStartedFn: _ => Workflow.WaitConditionAsync(() => started));
+                    afterStartedFn: _ => Workflow.WaitConditionAsync(() => started, cancellationToken));
             }
         }
         else if (action.SendSignal is { } sendSignal)
@@ -511,10 +577,11 @@ public class KitchenSinkWorkflow
         CancellationTokenSource canceller,
         AwaitableChoice? choice,
         Func<Task<T>, Task>? afterStartedFn = null,
-        Func<Task<T>, Task>? afterCompletedFn = null
+        Func<Task<T>, Task>? afterCompletedFn = null,
+        bool awaitCompletionAfterCancel = false
     )
     {
-        afterStartedFn ??= _ => Workflow.DelayAsync(1);
+        afterStartedFn ??= _ => Workflow.DelayAsync(1, canceller.Token);
         afterCompletedFn ??= t => t;
         choice ??= new AwaitableChoice { WaitFinish = new() };
 
@@ -536,7 +603,7 @@ public class KitchenSinkWorkflow
                 await afterStartedFn(awaitableTask);
                 canceller.Cancel();
                 didCancel = true;
-                await awaitableTask;
+                await (awaitCompletionAfterCancel ? afterCompletedFn(awaitableTask) : awaitableTask);
             }
             else if (choice.CancelAfterCompleted != null)
             {
