@@ -77,6 +77,24 @@ public class ClientActionsExecutor
             var handle = _client.GetWorkflowHandle(WorkflowId!);
             await handle.DescribeAsync();
         }
+        else if (action.DoCancel is { } cancel)
+        {
+            await _client.Connection.WorkflowService.RequestCancelWorkflowExecutionAsync(
+                new RequestCancelWorkflowExecutionRequest
+                {
+                    Namespace = _client.Options.Namespace,
+                    WorkflowExecution = new() { WorkflowId = WorkflowId! },
+                    Identity = _client.Connection.Options.Identity,
+                    RequestId = Guid.NewGuid().ToString(),
+                    Reason = cancel.Reason,
+                },
+                new RpcOptions
+                {
+                    Retry = true,
+                    CancellationToken = ActivityExecutionContext.HasCurrent
+                        ? ActivityExecutionContext.Current.CancellationToken : CancellationToken.None,
+                });
+        }
         else if (action.NestedActions != null)
         {
             await ExecuteClientActionSet(action.NestedActions);
