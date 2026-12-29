@@ -56,6 +56,7 @@ type testCase struct {
 	testInput               *TestInput
 	historyMatcher          HistoryMatcher
 	firstRunHistoryMatcher  HistoryMatcher
+	childHistoryMatcher     HistoryMatcher
 	expectedUnsupportedErrs map[clioptions.Language]string
 	expectedWorkflowError   string
 	expectedWorkflowOutput  *common.Payload
@@ -947,6 +948,117 @@ func TestKitchenSink(t *testing.T) {
 				RequestCancelExternalWorkflowExecutionInitiated {"workflowExecution":{"workflowId":"java-external-cancel-target"}}
 				ExternalWorkflowExecutionCancelRequested
 				WorkflowExecutionCompleted`),
+		},
+		{
+			name:     "CancelWorkflow/DetachedCleanup",
+			onlySDKs: []clioptions.Language{clioptions.LangRuby},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(NewTimerAction(30 * time.Second)),
+					OnCancel:       &WorkflowCancelBehavior{CleanupActions: workflowCancelCleanup()},
+				},
+				ClientSequence:         cancelWorkflowClientSequence(),
+				ExpectWorkflowCanceled: true,
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				TimerStarted {"startToFireTimeout":"30s"}
+				WorkflowExecutionCancelRequested
+				TimerCanceled
+				TimerStarted {"startToFireTimeout":"0.050s"}
+				TimerFired
+				ActivityTaskScheduled {"activityType":{"name":"noop"}}
+				ActivityTaskCompleted
+				WorkflowExecutionCanceled`),
+		},
+		{
+			name:     "CancelWorkflow/SwallowAfterSignal",
+			onlySDKs: []clioptions.Language{clioptions.LangRuby},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					OnCancel: &WorkflowCancelBehavior{
+						SwallowCancel:  true,
+						CleanupActions: workflowCancelCleanup(NewReturnResultAction(ConvertToPayload("cleanup result"))),
+					},
+				},
+				WithStartAction: &WithStartClientAction{Variant: &WithStartClientAction_DoSignal{DoSignal: &DoSignal{
+					WithStart: true,
+					Variant: &DoSignal_DoSignalActions_{DoSignalActions: &DoSignal_DoSignalActions{
+						Variant: &DoSignal_DoSignalActions_DoActions{
+							DoActions: SingleActionSet(NewTimerAction(30 * time.Second)),
+						},
+					}},
+				}}},
+				ClientSequence: cancelWorkflowClientSequence(),
+			},
+			expectedWorkflowOutput: ConvertToPayload("cleanup result"),
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionSignaled {"signalName":"do_actions_signal"}
+				TimerStarted {"startToFireTimeout":"30s"}
+				WorkflowExecutionCancelRequested
+				TimerCanceled
+				TimerStarted {"startToFireTimeout":"0.050s"}
+				TimerFired
+				ActivityTaskScheduled {"activityType":{"name":"noop"}}
+				ActivityTaskCompleted
+				WorkflowExecutionCompleted`),
+		},
+		{
+			name:     "CancelWorkflow/SwallowWithCleanupError",
+			onlySDKs: []clioptions.Language{clioptions.LangRuby},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(NewTimerAction(30 * time.Second)),
+					OnCancel: &WorkflowCancelBehavior{
+						SwallowCancel:  true,
+						CleanupActions: SingleActionSet(NewErrorAction("cleanup failed")),
+					},
+				},
+				ClientSequence: cancelWorkflowClientSequence(),
+			},
+			expectedWorkflowError: "cleanup failed",
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				WorkflowExecutionFailed`),
+		},
+		{
+			name:     "CancelWorkflow/SwallowWithNoCleanup",
+			onlySDKs: []clioptions.Language{clioptions.LangRuby},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					OnCancel: &WorkflowCancelBehavior{SwallowCancel: true},
+				},
+				ClientSequence: cancelWorkflowClientSequence(),
+			},
+			expectedWorkflowOutput: ConvertToPayload(nil),
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				WorkflowExecutionCompleted`),
+		},
+		{
+			name:     "CancelWorkflow/ChildWaitCancellationCompleted",
+			onlySDKs: []clioptions.Language{clioptions.LangRuby},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					WorkflowType: "kitchenSink",
+					Input: []*common.Payload{ConvertToPayload(&WorkflowInput{
+						InitialActions: ListActionSet(NewTimerAction(30 * time.Second)),
+						OnCancel:       &WorkflowCancelBehavior{CleanupActions: workflowCancelCleanup()},
+					})},
+					CancellationType: ChildWorkflowCancellationType_CHILD_WF_WAIT_CANCELLATION_COMPLETED,
+					AwaitableChoice:  &AwaitableChoice{Condition: &AwaitableChoice_CancelAfterStarted{CancelAfterStarted: &emptypb.Empty{}}},
+				}}},
+			)}},
+			historyMatcher: PartialHistoryMatcher(`
+				ChildWorkflowExecutionStarted
+				ChildWorkflowExecutionCanceled
+				WorkflowExecutionCompleted`),
+			childHistoryMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				TimerStarted {"startToFireTimeout":"0.050s"}
+				TimerFired
+				ActivityTaskScheduled {"activityType":{"name":"noop"}}
+				ActivityTaskCompleted
+				WorkflowExecutionCanceled`),
 		},
 		{
 			name:     "CancelWorkflow/ExternalChild",
@@ -1996,6 +2108,24 @@ func TestKitchenSink(t *testing.T) {
 	}
 }
 
+func workflowCancelCleanup(actions ...*Action) *ActionSet {
+	return SingleActionSet(append([]*Action{
+		NewTimerAction(50 * time.Millisecond),
+		DefaultRemoteActivity(&ExecuteActivityAction{
+			ActivityType: &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+		}),
+	}, actions...)...)
+}
+
+func cancelWorkflowClientSequence() *ClientSequence {
+	return ClientActions(
+		&ClientAction{Variant: &ClientAction_DoQuery{DoQuery: &DoQuery{
+			Variant: &DoQuery_ReportState{ReportState: &common.Payloads{}},
+		}}},
+		&ClientAction{Variant: &ClientAction_DoCancel{DoCancel: &DoCancel{Reason: "test cancellation"}}},
+	)
+}
+
 func standaloneActivityOperatorCommandsTestCase(
 	name string,
 	commandType DoStandaloneActivityOperatorCommands_CommandType,
@@ -2196,6 +2326,16 @@ func testSupportedFeature(
 	require.NoError(t, historyErr, "failed to get workflow history")
 	require.NotNilf(t, tc.historyMatcher, "Test case '%s': historyMatcher must be set", tc.name)
 	require.NoErrorf(t, tc.historyMatcher.Match(t, historyEvents), "Test case '%s': history matcher failed", tc.name)
+	if tc.childHistoryMatcher != nil {
+		childEvent := slices.IndexFunc(historyEvents, func(event *history.HistoryEvent) bool {
+			return event.GetChildWorkflowExecutionStartedEventAttributes() != nil
+		})
+		require.NotEqual(t, -1, childEvent, "child did not start")
+		child := historyEvents[childEvent].GetChildWorkflowExecutionStartedEventAttributes().GetWorkflowExecution()
+		childEvents, err := getWorkflowHistoryForRun(t, env.TemporalClient(), child.GetWorkflowId(), child.GetRunId())
+		require.NoError(t, err, "failed to get child workflow history")
+		require.NoError(t, tc.childHistoryMatcher.Match(t, childEvents), "child workflow history matcher failed")
+	}
 	if tc.firstRunHistoryMatcher != nil {
 		require.NotEmpty(t, historyEvents, "latest run has no history")
 		firstRunID := historyEvents[0].GetWorkflowExecutionStartedEventAttributes().GetFirstExecutionRunId()

@@ -5,6 +5,7 @@ require 'temporalio/api'
 require 'temporalio/client'
 require_relative 'activity_dispatch'
 
+# rubocop:disable Metrics/ClassLength
 class ClientActionExecutor
   KITCHEN_SINK_NEXUS_SERVICE = 'kitchen-sink'
   OPERATOR_STATE_WAIT_TIMEOUT = 15.0
@@ -60,6 +61,8 @@ class ClientActionExecutor
     when :do_describe
       handle = @client.workflow_handle(@workflow_id)
       handle.describe
+    when :do_cancel
+      execute_cancel_action(action.do_cancel)
     when :nested_actions
       execute_client_action_set(action.nested_actions)
     when :do_standalone_nexus_operation
@@ -70,6 +73,23 @@ class ClientActionExecutor
       execute_standalone_activity_operator_commands(action.do_standalone_activity_operator_commands)
     else
       raise 'Client action must have a recognized variant'
+    end
+  end
+
+  def execute_cancel_action(cancel)
+    if cancel.reason.empty?
+      @client.workflow_handle(@workflow_id).cancel
+    else
+      @client.workflow_service.request_cancel_workflow_execution(
+        Temporalio::Api::WorkflowService::V1::RequestCancelWorkflowExecutionRequest.new(
+          namespace: @client.namespace,
+          workflow_execution: Temporalio::Api::Common::V1::WorkflowExecution.new(workflow_id: @workflow_id),
+          identity: @client.connection.identity,
+          request_id: SecureRandom.uuid,
+          reason: cancel.reason
+        ),
+        rpc_options: Temporalio::Client::RPCOptions.new(override_retry: true)
+      )
     end
   end
 
@@ -329,3 +349,4 @@ class ClientActionExecutor
     result
   end
 end
+# rubocop:enable Metrics/ClassLength
