@@ -60,7 +60,30 @@ func KitchenSinkWorkflow(ctx workflow.Context, params *kitchensink.WorkflowInput
 	state := KSWorkflowState{
 		workflowState: &kitchensink.WorkflowState{},
 	}
+	result, err := state.run(ctx, params)
+	cancelErr := ctx.Err()
+	if cancelErr == nil {
+		return result, err
+	}
 
+	if onCancel := params.GetOnCancel(); onCancel != nil {
+		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
+		defer cancel()
+		payload, cleanupErr := state.handleActionSet(cleanupCtx, onCancel.GetCleanupActions())
+		if onCancel.GetSwallowCancel() {
+			if cleanupErr != nil {
+				return converter.RawValue{}, cleanupErr
+			}
+			if payload == nil {
+				payload = kitchensink.ConvertToPayload(nil)
+			}
+			return converter.NewRawValue(payload), nil
+		}
+	}
+	return converter.RawValue{}, cancelErr
+}
+
+func (state *KSWorkflowState) run(ctx workflow.Context, params *kitchensink.WorkflowInput) (converter.RawValue, error) {
 	if params != nil {
 		// If ExpectedSignalCount is provided but no explicit IDs, generate them
 		if len(params.ExpectedSignalIds) == 0 && params.ExpectedSignalCount > 0 {
@@ -154,13 +177,16 @@ func KitchenSinkWorkflow(ctx workflow.Context, params *kitchensink.WorkflowInput
 	if initialRetOrErr != nil {
 		retOrErr = *initialRetOrErr
 	} else {
-		// Otherwise wait for return/error from signals
-		for {
-			retOrErrChan.Receive(ctx, &retOrErr)
+		// Otherwise wait for return/error from signals or a workflow cancellation.
+		selector := workflow.NewSelector(ctx)
+		selector.AddReceive(retOrErrChan, func(c workflow.ReceiveChannel, _ bool) {
+			c.Receive(ctx, &retOrErr)
 			workflow.GetLogger(ctx).Info("Received return/error from signal", "return", retOrErr.retme, "error", retOrErr.err)
-			if retOrErr.retme != nil || retOrErr.err != nil {
-				break
-			}
+		})
+		selector.AddReceive(ctx.Done(), func(workflow.ReceiveChannel, bool) {})
+		selector.Select(ctx)
+		if err := ctx.Err(); err != nil {
+			return converter.RawValue{}, err
 		}
 	}
 
@@ -219,8 +245,11 @@ func (ws *KSWorkflowState) handleActionSet(
 	set *kitchensink.ActionSet,
 ) (returnValue *common.Payload, err error) {
 	// If these are non-concurrent, just execute and return if requested
-	if !set.Concurrent {
-		for _, action := range set.Actions {
+	if !set.GetConcurrent() {
+		for _, action := range set.GetActions() {
+			if err = ctx.Err(); err != nil {
+				return
+			}
 			if returnValue, err = ws.handleAction(ctx, action); returnValue != nil || err != nil {
 				return
 			}
@@ -357,7 +386,7 @@ func (ws *KSWorkflowState) handleAction(
 		for k, v := range child.SearchAttributes {
 			searchAttributes[k] = converter.NewRawValue(v)
 		}
-		cCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
+		childOptions := workflow.ChildWorkflowOptions{
 			Namespace:                child.Namespace,
 			WorkflowID:               child.WorkflowId,
 			TaskQueue:                child.TaskQueue,
@@ -371,9 +400,9 @@ func (ws *KSWorkflowState) handleAction(
 			SearchAttributes:         searchAttributes,
 			ParentClosePolicy:        enumspb.ParentClosePolicy(child.GetParentClosePolicy()),
 			WaitForCancellation:      child.GetCancellationType() == kitchensink.ChildWorkflowCancellationType_CHILD_WF_WAIT_CANCELLATION_COMPLETED,
-		})
+		}
 		err := withAwaitableChoiceCustom(ctx, ws, func(ctx workflow.Context) workflow.ChildWorkflowFuture {
-			return workflow.ExecuteChildWorkflow(cCtx, childType, converter.NewRawValue(child.Input[0]))
+			return workflow.ExecuteChildWorkflow(workflow.WithChildOptions(ctx, childOptions), childType, converter.NewRawValue(child.Input[0]))
 		}, child.AwaitableChoice,
 			func(ctx workflow.Context, fut workflow.ChildWorkflowFuture) error {
 				return fut.GetChildWorkflowExecution().Get(ctx, nil)

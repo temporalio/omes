@@ -7,15 +7,51 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/omes/loadgen/kitchensink"
 	"go.temporal.io/api/common/v1"
+	"go.temporal.io/api/failure/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
+
+func TestSwallowedCancellationCleanupResult(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cleanup *kitchensink.ActionSet
+	}{
+		{name: "empty"},
+		{
+			name: "error",
+			cleanup: kitchensink.SingleActionSet(&kitchensink.Action{Variant: &kitchensink.Action_ReturnError{
+				ReturnError: &kitchensink.ReturnErrorAction{Failure: &failure.Failure{Message: "cleanup failed"}},
+			}}),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.RegisterDelayedCallback(env.CancelWorkflow, time.Second)
+			env.ExecuteWorkflow(KitchenSinkWorkflow, &kitchensink.WorkflowInput{
+				OnCancel: &kitchensink.WorkflowCancelBehavior{CleanupActions: tc.cleanup, SwallowCancel: true},
+			})
+			if tc.cleanup != nil {
+				var appErr *temporal.ApplicationError
+				require.ErrorAs(t, env.GetWorkflowError(), &appErr)
+				require.Equal(t, "cleanup failed", appErr.Message())
+			} else {
+				require.NoError(t, env.GetWorkflowError())
+				var result converter.RawValue
+				require.NoError(t, env.GetWorkflowResult(&result))
+				require.Equal(t, kitchensink.ConvertToPayload(nil), result.Payload())
+			}
+		})
+	}
+}
 
 func TestContinueAsNewUsesGeneratedOptions(t *testing.T) {
 	payload, err := converter.GetDefaultDataConverter().ToPayload(&kitchensink.WorkflowInput{})
