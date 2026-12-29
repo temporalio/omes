@@ -260,13 +260,17 @@ func (r *scenarioRunner) runScenario(ctx context.Context) error {
 		},
 	}
 	executor := scenario.ExecutorFn()
-	err = r.runWithSnapshots(ctx, executor, scenarioInfo)
-	if err != nil {
-		return fmt.Errorf("failed scenario: %w", err)
+	runErr := r.runWithSnapshots(ctx, executor, scenarioInfo)
+	if ctx.Err() == nil && scenarioInfo.ExportOptions.ExportHistoriesDir != "" {
+		if runErr != nil {
+			scenarioInfo.Logger.Errorf("Scenario failed, exporting workflow histories before exit: %v", runErr)
+		}
+		if err := loadgen.ExportWorkflowHistories(ctx, scenarioInfo); err != nil {
+			scenarioInfo.Logger.Errorf("Error exporting workflow histories:\n %v", err)
+		}
 	}
-	err = loadgen.ExportWorkflowHistories(ctx, scenarioInfo)
-	if err != nil {
-		scenarioInfo.Logger.Errorf("Error exporting workflow histories:\n %v", err)
+	if runErr != nil {
+		return fmt.Errorf("failed scenario: %w", runErr)
 	}
 	return nil
 }
