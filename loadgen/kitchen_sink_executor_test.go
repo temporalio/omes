@@ -56,6 +56,7 @@ type testCase struct {
 	testInput               *TestInput
 	historyMatcher          HistoryMatcher
 	firstRunHistoryMatcher  HistoryMatcher
+	childHistoryMatcher     HistoryMatcher
 	expectedUnsupportedErrs map[clioptions.Language]string
 	expectedWorkflowError   string
 	expectedWorkflowOutput  *common.Payload
@@ -991,6 +992,125 @@ func TestKitchenSink(t *testing.T) {
 				ExternalWorkflowExecutionCancelRequested
 				...
 				ChildWorkflowExecutionCanceled`),
+		},
+		{
+			name:     "WorkflowCancellation/Propagate",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(
+						ClientActivity(ClientActions(&ClientAction{
+							Variant: &ClientAction_DoCancel{DoCancel: &DoCancel{Reason: "cancel from Rust activity"}},
+						}), DefaultRemoteActivity),
+						NewTimerAction(30*time.Second),
+					),
+					OnCancel: &WorkflowCancelBehavior{CleanupActions: workflowCancellationCleanup()},
+				},
+				ExpectWorkflowCanceled: true,
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled {"activityType":{"name":"client"}}
+				...
+				WorkflowExecutionCancelRequested {"cause":"cancel from Rust activity"}
+				...` + cancellationCleanupHistory + `
+				...
+				WorkflowExecutionCanceled`),
+		},
+		{
+			name:     "WorkflowCancellation/Swallow",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					ExpectedSignalCount: 1,
+					OnCancel: &WorkflowCancelBehavior{
+						CleanupActions: workflowCancellationCleanup(),
+						SwallowCancel:  true,
+					},
+				},
+				ClientSequence: ClientActions(&ClientAction{
+					Variant: &ClientAction_DoCancel{DoCancel: &DoCancel{}},
+				}),
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				...` + cancellationCleanupHistory + `
+				...
+				WorkflowExecutionCompleted`),
+		},
+		{
+			name:     "WorkflowCancellation/SwallowWithResult",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					OnCancel: &WorkflowCancelBehavior{
+						CleanupActions: SingleActionSet(NewReturnResultAction(ConvertToPayload("cleanup result"))),
+						SwallowCancel:  true,
+					},
+				},
+				ClientSequence: ClientActions(&ClientAction{
+					Variant: &ClientAction_DoCancel{DoCancel: &DoCancel{}},
+				}),
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				...
+				WorkflowExecutionCompleted`),
+			expectedWorkflowOutput: ConvertToPayload("cleanup result"),
+		},
+		{
+			name:     "WorkflowCancellation/SwallowWithError",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					ExpectedSignalCount: 1,
+					OnCancel: &WorkflowCancelBehavior{
+						CleanupActions: SingleActionSet(NewErrorAction("cleanup failed")),
+						SwallowCancel:  true,
+					},
+				},
+				ClientSequence: ClientActions(&ClientAction{
+					Variant: &ClientAction_DoCancel{DoCancel: &DoCancel{}},
+				}),
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				...
+				WorkflowExecutionFailed`),
+			expectedWorkflowError: "cleanup failed",
+		},
+		{
+			name:     "WorkflowCancellation/ChildWaitCancellationCompleted",
+			onlySDKs: []clioptions.Language{clioptions.LangRust},
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{
+					InitialActions: ListActionSet(&Action{
+						Variant: &Action_ExecChildWorkflow{
+							ExecChildWorkflow: &ExecuteChildWorkflowAction{
+								WorkflowType: "kitchenSink",
+								Input: []*common.Payload{ConvertToPayload(&WorkflowInput{
+									InitialActions: ListActionSet(NewTimerAction(30*time.Second), NewEmptyReturnResultAction()),
+									OnCancel:       &WorkflowCancelBehavior{CleanupActions: workflowCancellationCleanup()},
+								})},
+								CancellationType: ChildWorkflowCancellationType_CHILD_WF_WAIT_CANCELLATION_COMPLETED,
+								AwaitableChoice: &AwaitableChoice{
+									Condition: &AwaitableChoice_CancelAfterStarted{CancelAfterStarted: &emptypb.Empty{}},
+								},
+							},
+						},
+					}),
+				},
+			},
+			historyMatcher: PartialHistoryMatcher(`
+				ChildWorkflowExecutionStarted
+				...
+				ChildWorkflowExecutionCanceled
+				...
+				WorkflowExecutionCompleted`),
+			childHistoryMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionCancelRequested
+				...` + cancellationCleanupHistory + `
+				...
+				WorkflowExecutionCanceled`),
 		},
 		{
 			name: "ClientSequence/Signal/DoActions",
@@ -1996,6 +2116,24 @@ func TestKitchenSink(t *testing.T) {
 	}
 }
 
+const cancellationCleanupHistory = `
+	TimerStarted {"startToFireTimeout":"0.050s"}
+	...
+	TimerFired
+	...
+	ActivityTaskScheduled {"activityType":{"name":"noop"}}
+	...
+	ActivityTaskStarted
+	...
+	ActivityTaskCompleted`
+
+func workflowCancellationCleanup() *ActionSet {
+	return &ActionSet{Actions: []*Action{
+		NewTimerAction(50 * time.Millisecond),
+		DefaultRemoteActivity(&ExecuteActivityAction{ActivityType: &ExecuteActivityAction_Noop{}}),
+	}}
+}
+
 func standaloneActivityOperatorCommandsTestCase(
 	name string,
 	commandType DoStandaloneActivityOperatorCommands_CommandType,
@@ -2196,6 +2334,19 @@ func testSupportedFeature(
 	require.NoError(t, historyErr, "failed to get workflow history")
 	require.NotNilf(t, tc.historyMatcher, "Test case '%s': historyMatcher must be set", tc.name)
 	require.NoErrorf(t, tc.historyMatcher.Match(t, historyEvents), "Test case '%s': history matcher failed", tc.name)
+	if tc.childHistoryMatcher != nil {
+		var child *common.WorkflowExecution
+		for _, event := range historyEvents {
+			if started := event.GetChildWorkflowExecutionStartedEventAttributes(); started != nil {
+				child = started.GetWorkflowExecution()
+				break
+			}
+		}
+		require.NotNil(t, child, "parent history has no child start")
+		childEvents, err := getWorkflowHistoryForRun(t, env.TemporalClient(), child.GetWorkflowId(), child.GetRunId())
+		require.NoError(t, err, "failed to get child history")
+		require.NoError(t, tc.childHistoryMatcher.Match(t, childEvents), "child history matcher failed")
+	}
 	if tc.firstRunHistoryMatcher != nil {
 		require.NotEmpty(t, historyEvents, "latest run has no history")
 		firstRunID := historyEvents[0].GetWorkflowExecutionStartedEventAttributes().GetFirstExecutionRunId()
