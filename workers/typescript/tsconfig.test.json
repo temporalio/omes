@@ -6,6 +6,6 @@
     "outDir": "./dist-test",
     "sourceMap": false
   },
-  "include": ["apps/**/*.ts", "harness/**/*.ts"],
+  "include": ["apps/**/*.ts", "harness/**/*.ts", "workerlib/kitchensink/protos/*.js"],
   "exclude": []
 }

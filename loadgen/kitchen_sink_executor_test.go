@@ -45,13 +45,9 @@ var (
 
 	nexusActivityUnsupportedSDKs = map[clioptions.Language]string{}
 
-	standaloneNexusUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangTypeScript: "dostandalonenexusoperation is not supported",
-	}
+	standaloneNexusUnsupportedSDKs = map[clioptions.Language]string{}
 
-	standaloneActivityOperatorCommandsUnsupportedSDKs = map[clioptions.Language]string{
-		clioptions.LangTypeScript: "dostandaloneactivityoperatorcommands is not supported",
-	}
+	standaloneActivityOperatorCommandsUnsupportedSDKs = map[clioptions.Language]string{}
 )
 
 type testCase struct {
@@ -63,6 +59,7 @@ type testCase struct {
 	expectedUnsupportedErrs map[clioptions.Language]string
 	expectedWorkflowError   string
 	expectedWorkflowOutput  *common.Payload
+	noWorkflowTimeout       bool
 	// These cases serve Nexus operations from the worker under test, so they
 	// need an SDK that can handle Nexus operations, not just call them.
 	requiresNativeNexusHandler bool
@@ -230,7 +227,7 @@ func TestKitchenSink(t *testing.T) {
 		},
 		{
 			name:     "ExecActivity/PriorityAndFairness",
-			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangJava, clioptions.LangPython, clioptions.LangGo},
+			onlySDKs: []clioptions.Language{clioptions.LangDotNet, clioptions.LangJava, clioptions.LangPython, clioptions.LangGo, clioptions.LangTypeScript},
 			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
 				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
 					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
@@ -870,9 +867,51 @@ func TestKitchenSink(t *testing.T) {
 				ExternalWorkflowExecutionSignaled
 				...
 				ChildWorkflowExecutionCompleted`),
-			expectedUnsupportedErrs: map[clioptions.Language]string{
-				clioptions.LangTypeScript: "unrecognized action",
-			},
+		},
+		{
+			name:     "ExternalCommands",
+			onlySDKs: []clioptions.Language{clioptions.LangTypeScript},
+			testInput: &TestInput{WorkflowInput: &WorkflowInput{InitialActions: ListActionSet(
+				&Action{Variant: &Action_ExecActivity{ExecActivity: &ExecuteActivityAction{
+					ActivityType:        &ExecuteActivityAction_Noop{Noop: &emptypb.Empty{}},
+					StartToCloseTimeout: durationpb.New(5 * time.Second),
+					Locality:            &ExecuteActivityAction_Remote{Remote: &RemoteActivityOptions{DoNotEagerlyExecute: true}},
+				}}},
+				&Action{Variant: &Action_ExecChildWorkflow{ExecChildWorkflow: &ExecuteChildWorkflowAction{
+					WorkflowId: "external-commands-target",
+					Input: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(
+						NewAwaitWorkflowStateAction("status", "never"),
+					)})},
+					AwaitableChoice: &AwaitableChoice{Condition: &AwaitableChoice_WaitStarted{WaitStarted: &emptypb.Empty{}}},
+				}}},
+				&Action{Variant: &Action_SendSignal{SendSignal: &SendSignalAction{
+					WorkflowId: "external-commands-target",
+					SignalName: "custom",
+				}}},
+				&Action{Variant: &Action_CancelWorkflow{CancelWorkflow: &CancelWorkflowAction{
+					WorkflowId: "external-commands-target",
+				}}},
+				&Action{Variant: &Action_ContinueAsNew{ContinueAsNew: &ContinueAsNewAction{
+					Arguments: []*common.Payload{ConvertToPayload(&WorkflowInput{InitialActions: ListActionSet(NewEmptyReturnResultAction())})},
+				}}},
+			)}},
+			firstRunHistoryMatcher: PartialHistoryMatcher(`
+				ActivityTaskScheduled
+				...
+				StartChildWorkflowExecutionInitiated {"workflowId":"external-commands-target"}
+				ChildWorkflowExecutionStarted
+				...
+				SignalExternalWorkflowExecutionInitiated
+				ExternalWorkflowExecutionSignaled
+				...
+				RequestCancelExternalWorkflowExecutionInitiated {"workflowExecution":{"workflowId":"external-commands-target"}}
+				ExternalWorkflowExecutionCancelRequested
+				...
+				WorkflowExecutionContinuedAsNew`),
+			historyMatcher: PartialHistoryMatcher(`
+				WorkflowExecutionStarted
+				...
+				WorkflowExecutionCompleted`),
 		},
 		{
 			name:     "ExternalWorkflow/Cancel",
@@ -1008,6 +1047,19 @@ func TestKitchenSink(t *testing.T) {
 				},
 			},
 			historyMatcher: signalIDsHistoryMatcher{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
+		},
+		{
+			name:              "ClientSequence/Signal/Deduplication/NoExecutionTimeout",
+			onlySDKs:          []clioptions.Language{clioptions.LangTypeScript},
+			noWorkflowTimeout: true,
+			testInput: &TestInput{
+				WorkflowInput: &WorkflowInput{ExpectedSignalCount: 1},
+				ClientSequence: &ClientSequence{ActionSets: []*ClientActionSet{
+					{WaitAtEnd: durationpb.New(2 * time.Second)},
+					{Actions: NewSignalActionsWithIDs(1)},
+				}},
+			},
+			historyMatcher: signalIDsHistoryMatcher{1},
 		},
 		{
 			name: "ClientSequence/Signal/Deduplication/MissingSignal",
@@ -2055,7 +2107,9 @@ func testForSDK(
 		},
 		UpdateWorkflowOptions: func(_ context.Context, _ *Run, opts *KitchenSinkWorkflowOptions) error {
 			opts.StartOptions.ID = scenarioInfo.RunID
-			opts.StartOptions.WorkflowExecutionTimeout = workflowTimeout
+			if !tc.noWorkflowTimeout {
+				opts.StartOptions.WorkflowExecutionTimeout = workflowTimeout
+			}
 			return nil
 		},
 	}
@@ -2101,7 +2155,7 @@ func testSupportedFeature(
 		sdk:      sdk,
 	}
 	var options []RunExecutorOption
-	if sdk == clioptions.LangJava {
+	if sdk == clioptions.LangJava || sdk == clioptions.LangTypeScript {
 		options = append(options, WithErrOnUnimplemented())
 	}
 	_, execErr := env.RunExecutorTest(t, testExecutor, scenarioInfo, sdk, options...)
