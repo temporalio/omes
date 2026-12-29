@@ -16,6 +16,7 @@ import io.temporal.failure.ActivityFailure;
 import io.temporal.failure.ApplicationFailure;
 import io.temporal.failure.CanceledFailure;
 import io.temporal.failure.ChildWorkflowFailure;
+import io.temporal.failure.TemporalFailure;
 import io.temporal.internal.common.SearchAttributesUtil;
 import io.temporal.omes.KitchenSink;
 import io.temporal.workflow.*;
@@ -36,6 +37,24 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
   private final Set<Integer> expectedSignalIds = new HashSet<>();
   private final Set<Integer> receivedSignalIds = new HashSet<>();
   private final List<PendingNexusOperation> pendingNexusOperations = new ArrayList<>();
+  private final List<CancellationScope> activeHandlers = new ArrayList<>();
+  private final KitchenSink.WorkflowCancelBehavior onCancel;
+  private boolean workflowCancelRequested;
+
+  @WorkflowInit
+  public KitchenSinkWorkflowImpl(KitchenSink.WorkflowInput input) {
+    onCancel = input != null && input.hasOnCancel() ? input.getOnCancel() : null;
+    if (onCancel != null) {
+      CancellationScope.current()
+          .getCancellationRequest()
+          .thenApply(
+              reason -> {
+                workflowCancelRequested = true;
+                activeHandlers.forEach(scope -> scope.cancel(reason));
+                return null;
+              });
+    }
+  }
 
   private static final class PendingNexusOperation {
     final KitchenSink.ExecuteNexusOperation operation;
@@ -49,6 +68,39 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
 
   @Override
   public RawValue execute(KitchenSink.WorkflowInput input) {
+    try {
+      return executeActions(input);
+    } catch (TemporalFailure failure) {
+      if (onCancel == null || !workflowCancelRequested || !hasCanceledCause(failure)) {
+        throw failure;
+      }
+      Payload[] cleanupResult = new Payload[1];
+      try {
+        Workflow.newDetachedCancellationScope(
+                () -> cleanupResult[0] = handleActionSet(onCancel.getCleanupActions()))
+            .run();
+      } catch (TemporalFailure cleanupFailure) {
+        if (onCancel.getSwallowCancel()) {
+          throw cleanupFailure;
+        }
+      }
+      if (!onCancel.getSwallowCancel()) {
+        throw failure;
+      }
+      return cleanupResult[0] == null ? null : new RawValue(cleanupResult[0]);
+    }
+  }
+
+  private static boolean hasCanceledCause(Throwable failure) {
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof CanceledFailure) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private RawValue executeActions(KitchenSink.WorkflowInput input) {
     if (input != null) {
       expectedSignalIds.addAll(input.getExpectedSignalIdsList());
       if (expectedSignalIds.isEmpty()) {
@@ -99,7 +151,13 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
     if (signalActions.hasDoActionsInMain()) {
       signalActionQueue.put(signalActions.getDoActionsInMain());
     } else if (signalActions.hasDoActions()) {
-      handleActionSet(signalActions.getDoActions());
+      try {
+        handleHandlerActions(signalActions.getDoActions());
+      } catch (TemporalFailure failure) {
+        if (onCancel == null || !workflowCancelRequested || !hasCanceledCause(failure)) {
+          throw failure;
+        }
+      }
     } else {
       throw ApplicationFailure.newNonRetryableFailure(
           "Signal actions must have a recognizable variant", "");
@@ -112,8 +170,13 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
         executionTimeout == null
             ? Duration.ofSeconds(60)
             : Duration.ofSeconds(Math.max(executionTimeout.getSeconds() - 10, 1));
-    if (!Workflow.await(
-        waitTimeout, () -> expectedSignalIds.isEmpty() && Workflow.isEveryHandlerFinished())) {
+    boolean ready =
+        Workflow.await(
+            waitTimeout, () -> expectedSignalIds.isEmpty() && Workflow.isEveryHandlerFinished());
+    if (onCancel != null) {
+      CancellationScope.throwCanceled();
+    }
+    if (!ready) {
       throw ApplicationFailure.newNonRetryableFailure(
           "missing signals: " + expectedSignalIds, "MissingSignals");
     }
@@ -121,11 +184,30 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
 
   @Override
   public RawValue doActionsUpdate(KitchenSink.DoActionsUpdate updateInput) {
-    Payload result = handleActionSet(updateInput.getDoActions());
+    Payload result = handleHandlerActions(updateInput.getDoActions());
     if (result != null) {
       return new RawValue(result);
     }
     return new RawValue(DefaultDataConverter.STANDARD_INSTANCE.toPayload(this.state).orElseThrow());
+  }
+
+  private Payload handleHandlerActions(KitchenSink.ActionSet actions) {
+    if (onCancel == null) {
+      return handleActionSet(actions);
+    }
+    if (workflowCancelRequested) {
+      throw new CanceledFailure("Workflow cancellation requested");
+    }
+    Payload[] result = new Payload[1];
+    CancellationScope scope =
+        Workflow.newCancellationScope(() -> result[0] = handleActionSet(actions));
+    activeHandlers.add(scope);
+    try {
+      scope.run();
+      return result[0];
+    } finally {
+      activeHandlers.remove(scope);
+    }
   }
 
   @Override
@@ -233,10 +315,14 @@ public class KitchenSinkWorkflowImpl implements KitchenSinkWorkflow {
     } else if (action.hasAwaitWorkflowState()) {
       KitchenSink.AwaitWorkflowState awaitWorkflowState = action.getAwaitWorkflowState();
       Workflow.await(
-          () ->
-              awaitWorkflowState
-                  .getValue()
-                  .equals(state.getKvsOrDefault(awaitWorkflowState.getKey(), "")));
+          () -> {
+            if (onCancel != null) {
+              CancellationScope.throwCanceled();
+            }
+            return awaitWorkflowState
+                .getValue()
+                .equals(state.getKvsOrDefault(awaitWorkflowState.getKey(), ""));
+          });
     } else if (action.hasNestedActionSet()) {
       KitchenSink.ActionSet nestedActionSet = action.getNestedActionSet();
       return handleActionSet(nestedActionSet);

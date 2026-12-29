@@ -132,6 +132,8 @@ public class ClientActionExecutor {
       executeStandaloneActivity(action.getDoStandaloneActivity());
     } else if (action.hasDoStandaloneActivityOperatorCommands()) {
       executeStandaloneActivityOperatorCommands(action.getDoStandaloneActivityOperatorCommands());
+    } else if (action.hasDoCancel()) {
+      client.newUntypedWorkflowStub(workflowId).cancel(action.getDoCancel().getReason());
     } else {
       throw new IllegalArgumentException("Client action must have a recognized variant");
     }
