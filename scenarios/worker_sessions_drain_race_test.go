@@ -28,7 +28,7 @@ func testWorkerSessionsDrainRace(t *testing.T, env workerSessionsTestEnv) {
 		workerSessionsDrainRaceSignalForFlag:  "500ms",
 	}
 	maps.Copy(options, env.killOptions())
-	_, _, result := runWorkerSessionsTest(t, env, "worker_sessions_drain", workerSessionsDrainExecutor{}, options)
+	_, _, result := runWorkerSessionsTest(t, env, "worker_sessions_drain", &workerSessionsDrainExecutor{}, options)
 	logs := result.ObservedLogs.FilterMessageSnippet("Drain race:").All()
 	require.Len(t, logs, 1)
 	require.Contains(t, logs[0].Message, "stuck workflows 0 []; problems 0")

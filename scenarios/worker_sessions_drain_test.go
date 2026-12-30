@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/temporalio/omes/loadgen"
 	enumspb "go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
 )
@@ -19,7 +20,12 @@ import (
 // OMES_TEST_SESSIONS_DRAIN_SPARE_POLLERS sets the spare worker's workflow and activity pollers (spare-pollers).
 const workerSessionsDrainTestWorkflows = "20"
 
-func testWorkerSessionsDrain(t *testing.T, env workerSessionsTestEnv, killedWorkers, spareWorkers int) {
+// workerSessionsDrainTestHistoryShards is the history shard count the hot-shard drain test passes. The dev server may
+// have fewer shards; the test checks the workflow IDs land on the asked shard, not the server's load.
+const workerSessionsDrainTestHistoryShards = 4
+
+// testWorkerSessionsDrain runs the drain scenario; a shard above 0 places the workflows on that history shard.
+func testWorkerSessionsDrain(t *testing.T, env workerSessionsTestEnv, killedWorkers, spareWorkers, shard int) {
 	workflows := os.Getenv("OMES_TEST_SESSIONS_DRAIN_WORKFLOWS")
 	if workflows == "" {
 		workflows = workerSessionsDrainTestWorkflows
@@ -29,12 +35,29 @@ func testWorkerSessionsDrain(t *testing.T, env workerSessionsTestEnv, killedWork
 		workerSessionsDrainKilledWorkersFlag: fmt.Sprint(killedWorkers),
 		workerSessionsDrainSpareWorkersFlag:  fmt.Sprint(spareWorkers),
 	}
+	if shard > 0 {
+		options[workerSessionsDrainHistoryShardFlag] = fmt.Sprint(shard)
+		options[workerSessionsDrainHistoryShardCountFlag] = fmt.Sprint(workerSessionsDrainTestHistoryShards)
+	}
 	if pollers := os.Getenv("OMES_TEST_SESSIONS_DRAIN_SPARE_POLLERS"); pollers != "" {
 		options[workerSessionsDrainSparePollersFlag] = pollers
 	}
 	maps.Copy(options, env.killOptions())
-	c, run, result := runWorkerSessionsTest(t, env, "worker_sessions_drain", workerSessionsDrainExecutor{}, options)
-	names := newWorkerSessionsDrainNames(run)
+	c, run, result := runWorkerSessionsTest(t, env, "worker_sessions_drain", &workerSessionsDrainExecutor{}, options)
+	// A hot-shard run places its workflows by namespace ID, so the test reads it the same way to rebuild the names.
+	var namespaceID string
+	if shard > 0 {
+		var err error
+		namespaceID, err = workerSessionsDrainNamespaceID(t.Context(), c, run.Namespace)
+		require.NoError(t, err)
+		require.Len(t, result.ObservedLogs.FilterMessageSnippet("Hot shard: namespace "+namespaceID).All(), 1)
+	}
+	names := newWorkerSessionsDrainNames(run, namespaceID)
+	if shard > 0 {
+		for _, workflowID := range names.Workflows {
+			require.Equal(t, shard, workerSessionsDrainHistoryShard(namespaceID, workflowID, workerSessionsDrainTestHistoryShards), workflowID)
+		}
+	}
 	queues := make(map[string]string, killedWorkers+spareWorkers)
 	for _, worker := range append(slices.Clone(names.Killed), names.Spare...) {
 		queues[worker] = loggedInstanceKey(t, result, worker)
@@ -148,6 +171,34 @@ func TestDrainedActivityFromHistory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := drainedActivityFromHistory(tc.build().events, names)
 			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// TestWorkerSessionsDrainHistoryShard checks values computed with the server's common.WorkflowIDToHistoryShard.
+func TestWorkerSessionsDrainHistoryShard(t *testing.T) {
+	require.Equal(t, 4, workerSessionsDrainHistoryShard("ns-id", "w-run-exec-0-0", 4))
+	require.Equal(t, 556, workerSessionsDrainHistoryShard("ns-id", "w-run-exec-0-0", 1024))
+}
+
+func TestWorkerSessionsDrainHistoryShardOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		options map[string]string
+		err     string
+	}{
+		{"negative shard", map[string]string{workerSessionsDrainHistoryShardFlag: "-1"}, "non-negative history-shard"},
+		{"count without shard", map[string]string{workerSessionsDrainHistoryShardCountFlag: "4"}, "history-shard-count needs history-shard"},
+		{"shard without count", map[string]string{workerSessionsDrainHistoryShardFlag: "1"}, "history-shard-count of at least history-shard"},
+		{"shard above count", map[string]string{workerSessionsDrainHistoryShardFlag: "5", workerSessionsDrainHistoryShardCountFlag: "4"},
+			"history-shard-count of at least history-shard"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := loadgen.ScenarioInfo{
+				ScenarioName: "worker_sessions_drain",
+				Options:      loadgen.MustResolveScenarioOptions("worker_sessions_drain", tc.options),
+			}
+			require.ErrorContains(t, (&workerSessionsDrainExecutor{}).Run(t.Context(), info), tc.err)
 		})
 	}
 }

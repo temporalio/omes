@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dgryski/go-farm"
 	"github.com/temporalio/omes/loadgen"
 	"github.com/temporalio/omes/loadgen/kitchensink"
 	commonpb "go.temporal.io/api/common/v1"
@@ -17,6 +18,7 @@ import (
 	historypb "go.temporal.io/api/history/v1"
 	sessionpb "go.temporal.io/api/session/v1"
 	workflowpb "go.temporal.io/api/workflow/v1"
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -44,18 +46,24 @@ func init() {
 			o.Int(workerSessionsDrainKilledWorkersFlag, 1, "Number of workers the workflows bind to, all killed at once.")
 			o.Int(workerSessionsDrainSpareWorkersFlag, 1, "Number of workers that start once the backlog has formed and "+
 				"take the moved work.")
+			o.Int(workerSessionsDrainHistoryShardFlag, 0, "History shard all the workflows land on, so the drain's "+
+				"unbinds all write to one shard; 0 spreads them. Needs history-shard-count.")
+			o.Int(workerSessionsDrainHistoryShardCountFlag, 0, "The server's number of history shards, which "+
+				"history-shard needs: the scenario cannot read it from the server, and a wrong count spreads the workflows.")
 		},
 		DefaultConfiguration: &loadgen.RunConfiguration{Iterations: 1},
-		ExecutorFn:           func() loadgen.Executor { return workerSessionsDrainExecutor{} },
+		ExecutorFn:           func() loadgen.Executor { return &workerSessionsDrainExecutor{} },
 	})
 }
 
 const (
-	workerSessionsDrainWorkflowsFlag     = "workflows"
-	workerSessionsDrainRateFlag          = "server-session-worker-queue-drain-rate"
-	workerSessionsDrainSparePollersFlag  = "spare-pollers"
-	workerSessionsDrainKilledWorkersFlag = "killed-workers"
-	workerSessionsDrainSpareWorkersFlag  = "spare-workers"
+	workerSessionsDrainWorkflowsFlag         = "workflows"
+	workerSessionsDrainRateFlag              = "server-session-worker-queue-drain-rate"
+	workerSessionsDrainSparePollersFlag      = "spare-pollers"
+	workerSessionsDrainKilledWorkersFlag     = "killed-workers"
+	workerSessionsDrainSpareWorkersFlag      = "spare-workers"
+	workerSessionsDrainHistoryShardFlag      = "history-shard"
+	workerSessionsDrainHistoryShardCountFlag = "history-shard-count"
 	// workerSessionsDrainMaxWorkers bounds the killed and spare workers together: they all run in the runner's pod.
 	workerSessionsDrainMaxWorkers = 6
 	// workerSessionsDrainPerWorker is how much longer than workerSessionsStepTimeout a step that waits on every worker
@@ -69,7 +77,10 @@ const (
 	workerSessionsDrainFillerDelay = time.Hour
 )
 
-type workerSessionsDrainExecutor struct{}
+type workerSessionsDrainExecutor struct {
+	// namespaceID places the workflows on history-shard; it is empty without one.
+	namespaceID string
+}
 
 // workerSessionsDrainNames are the names one iteration uses, shared with the test that checks its histories.
 type workerSessionsDrainNames struct {
@@ -84,11 +95,18 @@ type workerSessionsDrainNames struct {
 	FillerPrefix string
 }
 
-func newWorkerSessionsDrainNames(run *loadgen.Run) workerSessionsDrainNames {
+func newWorkerSessionsDrainNames(run *loadgen.Run, namespaceID string) workerSessionsDrainNames {
 	base := run.DefaultStartWorkflowOptions().ID
+	shard, shards := run.OptionInt(workerSessionsDrainHistoryShardFlag), run.OptionInt(workerSessionsDrainHistoryShardCountFlag)
 	workflows := make([]string, run.OptionInt(workerSessionsDrainWorkflowsFlag))
 	for i := range workflows {
 		workflows[i] = fmt.Sprintf("%s-%d", base, i)
+		if shard > 0 {
+			// About history-shard-count tries per workflow.
+			for j := 0; workerSessionsDrainHistoryShard(namespaceID, workflows[i], shards) != shard; j++ {
+				workflows[i] = fmt.Sprintf("%s-%d-%d", base, i, j)
+			}
+		}
 	}
 	workers := func(role, flag string) []string {
 		names := make([]string, run.OptionInt(flag))
@@ -106,7 +124,7 @@ func newWorkerSessionsDrainNames(run *loadgen.Run) workerSessionsDrainNames {
 	}
 }
 
-func (e workerSessionsDrainExecutor) Run(ctx context.Context, info loadgen.ScenarioInfo) error {
+func (e *workerSessionsDrainExecutor) Run(ctx context.Context, info loadgen.ScenarioInfo) error {
 	if info.OptionInt(workerSessionsDrainWorkflowsFlag) < 1 {
 		return fmt.Errorf("%s needs at least one workflow", info.ScenarioName)
 	}
@@ -130,15 +148,52 @@ func (e workerSessionsDrainExecutor) Run(ctx context.Context, info loadgen.Scena
 	if err := validateDrainRaceOptions(info); err != nil {
 		return err
 	}
+	shard, shards := info.OptionInt(workerSessionsDrainHistoryShardFlag), info.OptionInt(workerSessionsDrainHistoryShardCountFlag)
+	if shard < 0 {
+		return fmt.Errorf("%s needs a non-negative %s", info.ScenarioName, workerSessionsDrainHistoryShardFlag)
+	}
+	if shard == 0 && info.OptionUserSpecified(workerSessionsDrainHistoryShardCountFlag) {
+		return fmt.Errorf("%s: %s needs %s", info.ScenarioName, workerSessionsDrainHistoryShardCountFlag,
+			workerSessionsDrainHistoryShardFlag)
+	}
+	if shard > 0 {
+		if shards < shard {
+			return fmt.Errorf("%s needs a %s of at least %s", info.ScenarioName, workerSessionsDrainHistoryShardCountFlag,
+				workerSessionsDrainHistoryShardFlag)
+		}
+		var err error
+		if e.namespaceID, err = workerSessionsDrainNamespaceID(ctx, info.Client, info.Namespace); err != nil {
+			return err
+		}
+		info.Logger.Infof("Hot shard: namespace %s, %d history shards, %d workflows on shard %d", e.namespaceID, shards,
+			info.OptionInt(workerSessionsDrainWorkflowsFlag), shard)
+	}
 	return runWorkerSessionsScenario(ctx, info, e.executeIteration)
 }
 
-func (e workerSessionsDrainExecutor) executeIteration(
+func workerSessionsDrainNamespaceID(ctx context.Context, c client.Client, namespace string) (string, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	response, err := c.WorkflowService().DescribeNamespace(probeCtx,
+		&workflowservice.DescribeNamespaceRequest{Namespace: namespace})
+	cancel()
+	if err != nil {
+		return "", fmt.Errorf("describe namespace %s: %w", namespace, err)
+	}
+	return response.GetNamespaceInfo().GetId(), nil
+}
+
+// workerSessionsDrainHistoryShard is the history shard the server puts a workflow on, as its
+// common.WorkflowIDToHistoryShard does.
+func workerSessionsDrainHistoryShard(namespaceID, workflowID string, shards int) int {
+	return int(farm.Fingerprint32([]byte(namespaceID+"_"+workflowID))%uint32(shards)) + 1
+}
+
+func (e *workerSessionsDrainExecutor) executeIteration(
 	ctx context.Context,
 	run *loadgen.Run,
 	baseDir, dirName string,
 ) (err error) {
-	names := newWorkerSessionsDrainNames(run)
+	names := newWorkerSessionsDrainNames(run, e.namespaceID)
 	iteration := newWorkerSessionsIteration(ctx, run, baseDir, dirName)
 	// A workflow binds to whichever killed worker takes its first workflow task, so fillers start until each killed
 	// worker has bound one; fillers are all the ones started.
