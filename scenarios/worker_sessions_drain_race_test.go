@@ -34,7 +34,8 @@ func testWorkerSessionsDrainRace(t *testing.T, env workerSessionsTestEnv) {
 	require.Contains(t, logs[0].Message, "stuck workflows 0 []; problems 0")
 }
 
-// drainRaceHistory builds a synthetic history for checkDrainRace: event times are offsets from base.
+// drainRaceHistory builds a synthetic history for checkDrainRace and drainedActivityFromHistory: event times are
+// offsets from base.
 type drainRaceHistory struct {
 	base   time.Time
 	events []*historypb.HistoryEvent
@@ -55,12 +56,26 @@ func (h *drainRaceHistory) add(at time.Duration, event *historypb.HistoryEvent) 
 }
 
 func (h *drainRaceHistory) workflowTask(at time.Duration, kind enumspb.TaskQueueKind, identity string) *drainRaceHistory {
-	h.add(at, &historypb.HistoryEvent{Attributes: &historypb.HistoryEvent_WorkflowTaskScheduledEventAttributes{
-		WorkflowTaskScheduledEventAttributes: &historypb.WorkflowTaskScheduledEventAttributes{TaskQueue: &taskqueuepb.TaskQueue{Kind: kind}}}})
-	h.add(at, &historypb.HistoryEvent{Attributes: &historypb.HistoryEvent_WorkflowTaskStartedEventAttributes{
-		WorkflowTaskStartedEventAttributes: &historypb.WorkflowTaskStartedEventAttributes{Identity: identity}}})
+	h.scheduleWorkflowTask(at, kind).startWorkflowTask(at, identity)
 	h.add(at, &historypb.HistoryEvent{Attributes: &historypb.HistoryEvent_WorkflowTaskCompletedEventAttributes{
 		WorkflowTaskCompletedEventAttributes: &historypb.WorkflowTaskCompletedEventAttributes{Identity: identity}}})
+	return h
+}
+
+func (h *drainRaceHistory) scheduleWorkflowTask(at time.Duration, kind enumspb.TaskQueueKind) *drainRaceHistory {
+	h.add(at, &historypb.HistoryEvent{Attributes: &historypb.HistoryEvent_WorkflowTaskScheduledEventAttributes{
+		WorkflowTaskScheduledEventAttributes: &historypb.WorkflowTaskScheduledEventAttributes{TaskQueue: &taskqueuepb.TaskQueue{Kind: kind}}}})
+	return h
+}
+
+func (h *drainRaceHistory) startWorkflowTask(at time.Duration, identity string) int64 {
+	return h.add(at, &historypb.HistoryEvent{Attributes: &historypb.HistoryEvent_WorkflowTaskStartedEventAttributes{
+		WorkflowTaskStartedEventAttributes: &historypb.WorkflowTaskStartedEventAttributes{Identity: identity}}})
+}
+
+func (h *drainRaceHistory) timeOutWorkflowTask(at time.Duration, started int64) *drainRaceHistory {
+	h.add(at, &historypb.HistoryEvent{Attributes: &historypb.HistoryEvent_WorkflowTaskTimedOutEventAttributes{
+		WorkflowTaskTimedOutEventAttributes: &historypb.WorkflowTaskTimedOutEventAttributes{StartedEventId: started}}})
 	return h
 }
 

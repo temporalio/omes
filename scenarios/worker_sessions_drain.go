@@ -410,21 +410,32 @@ func checkDrainBacklog(ctx context.Context, run *loadgen.Run, workflowIDs []stri
 type drainedActivity struct {
 	// Unbound is when the drain unbound the workflow: History scheduled a workflow task on the normal queue.
 	Unbound time.Time
-	// BindStarted is when a spare worker started the workflow task the unbind scheduled, which binds the workflow.
+	// BindStarted is when a spare worker started its first workflow task after the unbind, which binds the workflow.
 	BindStarted time.Time
 	// Started is when a spare worker started the activity.
 	Started time.Time
+	// LandingsOnDying counts the workflow tasks that killed workers which had not exited yet started before a spare
+	// worker bound the workflow; each made the workflow wait for that task to time out. Killing several workers at once
+	// opens this window: the first one's drain runs while the others still poll. A landing on a retried workflow task
+	// leaves no events (History records a retry only once it completes), so this can undercount.
+	LandingsOnDying int
 }
 
-// readDrainedActivity checks from the workflow's history that the drain moved its queued session activity to the
-// spare workers and that the activity ran once, and returns when that happened. The drain unbinds the workflow and
-// drops the queued task; History schedules a workflow task on the normal queue, and the worker that starts it binds the
-// workflow and gets the activity again.
+// readDrainedActivity reads the workflow's history and returns drainedActivityFromHistory's answer.
 func readDrainedActivity(ctx context.Context, c client.Client, workflowID string, names workerSessionsDrainNames) (drainedActivity, error) {
 	events, err := readWorkflowHistory(ctx, c, workflowID, "")
 	if err != nil {
 		return drainedActivity{}, err
 	}
+	return drainedActivityFromHistory(events, names)
+}
+
+// drainedActivityFromHistory checks from the workflow's history that the drain moved its queued session activity to
+// the spare workers and that the activity ran once, and returns when that happened. The drain unbinds the workflow and
+// drops the queued task; History schedules a workflow task on the normal queue, and the worker that starts it binds the
+// workflow and gets the activity again. The only thing a killed worker may do after the activity was queued is start
+// a workflow task after the unbind and before a spare worker binds the workflow, which then times out (LandingsOnDying).
+func drainedActivityFromHistory(events []*historypb.HistoryEvent, names workerSessionsDrainNames) (drainedActivity, error) {
 	scheduled := slices.IndexFunc(events, func(e *historypb.HistoryEvent) bool {
 		return e.GetActivityTaskScheduledEventAttributes().GetSessionOptions() != nil
 	})
@@ -433,9 +444,26 @@ func readDrainedActivity(ctx context.Context, c client.Client, workflowID string
 	}
 	var moved drainedActivity
 	var activityStarts, workflowTasksScheduled int
+	// startedOnKilled is the workflow task started event a killed worker wrote, until that task times out.
+	var startedOnKilled int64
 	for _, event := range events[scheduled+1:] {
+		if startedOnKilled != 0 {
+			if event.GetWorkflowTaskTimedOutEventAttributes().GetStartedEventId() != startedOnKilled {
+				return drainedActivity{}, fmt.Errorf("the workflow task a killed worker started at event %d did not time out "+
+					"before event %d", startedOnKilled, event.GetEventId())
+			}
+			startedOnKilled = 0
+			moved.LandingsOnDying++
+			continue
+		}
 		if identity := eventIdentity(event); identity != "" && !slices.Contains(names.Spare, identity) {
-			return drainedActivity{}, fmt.Errorf("event %d came from %s after the activity was queued", event.GetEventId(), identity)
+			landing := slices.Contains(names.Killed, identity) && event.GetWorkflowTaskStartedEventAttributes() != nil &&
+				workflowTasksScheduled > 0 && moved.BindStarted.IsZero()
+			if !landing {
+				return drainedActivity{}, fmt.Errorf("event %d came from %s after the activity was queued", event.GetEventId(), identity)
+			}
+			startedOnKilled = event.GetEventId()
+			continue
 		}
 		switch {
 		case event.GetWorkflowTaskScheduledEventAttributes() != nil:
@@ -448,7 +476,7 @@ func readDrainedActivity(ctx context.Context, c client.Client, workflowID string
 				moved.Unbound = event.GetEventTime().AsTime()
 			}
 		case event.GetWorkflowTaskStartedEventAttributes() != nil:
-			if workflowTasksScheduled == 1 && moved.BindStarted.IsZero() {
+			if moved.BindStarted.IsZero() {
 				moved.BindStarted = event.GetEventTime().AsTime()
 			}
 		case event.GetActivityTaskStartedEventAttributes().GetScheduledEventId() == events[scheduled].GetEventId():
@@ -458,6 +486,9 @@ func readDrainedActivity(ctx context.Context, c client.Client, workflowID string
 			}
 			moved.Started = event.GetEventTime().AsTime()
 		}
+	}
+	if startedOnKilled != 0 {
+		return drainedActivity{}, fmt.Errorf("the workflow task a killed worker started at event %d did not time out", startedOnKilled)
 	}
 	if activityStarts != 1 || moved.Unbound.IsZero() {
 		return drainedActivity{}, fmt.Errorf("want one activity start after an unbind, have %d starts and %d workflow tasks",
@@ -471,7 +502,9 @@ func readDrainedActivity(ctx context.Context, c client.Client, workflowID string
 // first unbind and after its own. These come from server event times only; the duration from the killed worker's exit
 // to the last start compares them with the scenario's clock. The drain's rate limiter starts with a burst of one
 // second's worth, so the prediction is the rest at the rate. A gap between two unbinds that logMove would put down to
-// registry eviction means the drain stopped and eviction moved the rest.
+// registry eviction means the drain stopped and eviction moved the rest. Each killed worker's queue drains on its own,
+// so each gets a line with its unbinds' absolute times, which line up drains from different runners to count how many
+// ran at once.
 func logDrain(run *loadgen.Run, names workerSessionsDrainNames, binders []string, moves []drainedActivity, exited time.Time) {
 	first := 0
 	for i, move := range moves {
@@ -491,12 +524,22 @@ func logDrain(run *loadgen.Run, names workerSessionsDrainNames, binders []string
 	fromUnbind := make([]time.Duration, len(moves))
 	toBind := make([]time.Duration, len(moves))
 	bindToStart := make([]time.Duration, len(moves))
+	landingsOnDying := 0
+	queueUnbinds := make(map[string][]time.Time, len(names.Killed))
 	for i, move := range moves {
+		landingsOnDying += move.LandingsOnDying
+		queueUnbinds[binders[i]] = append(queueUnbinds[binders[i]], move.Unbound)
 		unbinds[i] = move.Unbound
 		fromDrainStart[i] = move.Started.Sub(moves[first].Unbound)
 		fromUnbind[i] = move.Started.Sub(move.Unbound)
 		toBind[i] = move.BindStarted.Sub(move.Unbound)
 		bindToStart[i] = move.Started.Sub(move.BindStarted)
+	}
+	for _, worker := range names.Killed {
+		if queue := queueUnbinds[worker]; len(queue) > 0 {
+			run.Logger.Infof("Drain of %s: %d unbinds, first at %d, last at %d", worker, len(queue),
+				slices.MinFunc(queue, time.Time.Compare).UnixMilli(), slices.MaxFunc(queue, time.Time.Compare).UnixMilli())
+		}
 	}
 	slices.Sort(toBind)
 	slices.Sort(bindToStart)
@@ -521,10 +564,11 @@ func logDrain(run *loadgen.Run, names workerSessionsDrainNames, binders []string
 	ms := func(d time.Duration) time.Duration { return d.Round(time.Millisecond) }
 	last := fromDrainStart[len(fromDrainStart)-1]
 	run.Logger.Infof("Drained %d session activities from %s to %s: unbind span %v (rate %s; predicted %v at %v/s), "+
-		"stalls %d; start after the first unbind p50 %v p90 %v p99 %v max %v; start after its own unbind p50 %v "+
-		"p90 %v p99 %v max %v; exit to last start %v (first unbind %v after exit; negative: the drain started at "+
-		"ShutdownWorker, before the scenario saw the exit)",
-		len(moves), strings.Join(names.Killed, ", "), strings.Join(names.Spare, ", "), ms(span), rate, ms(predicted), drainRate, stalls,
+		"stalls %d, landings on dying workers %d; start after the first unbind p50 %v p90 %v p99 %v max %v; start after "+
+		"its own unbind p50 %v p90 %v p99 %v max %v; exit to last start %v (first unbind %v after exit; negative: the "+
+		"drain started at ShutdownWorker, before the scenario saw the exit)",
+		len(moves), strings.Join(names.Killed, ", "), strings.Join(names.Spare, ", "), ms(span), rate, ms(predicted),
+		drainRate, stalls, landingsOnDying,
 		percentile(fromDrainStart, 0.5), percentile(fromDrainStart, 0.9), percentile(fromDrainStart, 0.99), ms(last),
 		percentile(fromUnbind, 0.5), percentile(fromUnbind, 0.9), percentile(fromUnbind, 0.99), ms(fromUnbind[len(fromUnbind)-1]),
 		ms(moves[first].Unbound.Add(last).Sub(exited)), ms(moves[first].Unbound.Sub(exited)))
