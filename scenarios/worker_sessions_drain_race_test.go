@@ -56,9 +56,13 @@ func (h *drainRaceHistory) add(at time.Duration, event *historypb.HistoryEvent) 
 }
 
 func (h *drainRaceHistory) workflowTask(at time.Duration, kind enumspb.TaskQueueKind, identity string) *drainRaceHistory {
-	h.scheduleWorkflowTask(at, kind).startWorkflowTask(at, identity)
+	started := h.scheduleWorkflowTask(at, kind).startWorkflowTask(at, identity)
+	return h.completeWorkflowTask(at, started, identity)
+}
+
+func (h *drainRaceHistory) completeWorkflowTask(at time.Duration, started int64, identity string) *drainRaceHistory {
 	h.add(at, &historypb.HistoryEvent{Attributes: &historypb.HistoryEvent_WorkflowTaskCompletedEventAttributes{
-		WorkflowTaskCompletedEventAttributes: &historypb.WorkflowTaskCompletedEventAttributes{Identity: identity}}})
+		WorkflowTaskCompletedEventAttributes: &historypb.WorkflowTaskCompletedEventAttributes{StartedEventId: started, Identity: identity}}})
 	return h
 }
 

@@ -126,26 +126,60 @@ func TestDrainedActivityFromHistory(t *testing.T) {
 			Started: base.Add(14 * time.Second), LandingsOnDying: 1}, moved)
 	})
 
+	t.Run("landed on a dying worker that completed the workflow task", func(t *testing.T) {
+		// killed-1 had not exited yet: it started and completed the unbind's workflow task, which bound the workflow to
+		// it; the server unbound it again at 5s and the spare worker bound it.
+		h, scheduled := unbound()
+		h.completeWorkflowTask(3*time.Second, h.startWorkflowTask(3*time.Second, names.Killed[1]), names.Killed[1]).
+			scheduleWorkflowTask(5*time.Second, enumspb.TASK_QUEUE_KIND_NORMAL)
+		h.startWorkflowTask(6*time.Second, names.Spare[0])
+		h.startActivity(6*time.Second, scheduled, names.Spare[0]).completeActivity(7*time.Second, scheduled)
+
+		moved, err := drainedActivityFromHistory(h.events, names)
+		require.NoError(t, err)
+		require.Equal(t, drainedActivity{Unbound: base.Add(3 * time.Second), BindStarted: base.Add(6 * time.Second),
+			Started: base.Add(6 * time.Second), LandingsOnDying: 1}, moved)
+	})
+
 	for name, tc := range map[string]struct {
 		build func() *drainRaceHistory
 		want  string
 	}{
-		"killed worker completes the workflow task": {func() *drainRaceHistory {
+		"workflow task scheduled while a killed worker holds the workflow task": {func() *drainRaceHistory {
 			h, _ := unbound()
 			h.startWorkflowTask(3*time.Second, names.Killed[1])
 			return h.workflowTask(3*time.Second, enumspb.TASK_QUEUE_KIND_NORMAL, names.Killed[1])
-		}, "did not time out before event"},
+		}, "did not time out or complete before event"},
 		"spare worker starts while a killed worker holds the workflow task": {func() *drainRaceHistory {
 			h, _ := unbound()
 			h.startWorkflowTask(3*time.Second, names.Killed[1])
 			h.startWorkflowTask(4*time.Second, names.Spare[0])
 			return h
-		}, "did not time out before event"},
+		}, "did not time out or complete before event"},
 		"killed worker's workflow task never times out": {func() *drainRaceHistory {
 			h, _ := unbound()
 			h.startWorkflowTask(3*time.Second, names.Killed[1])
 			return h
-		}, "did not time out"},
+		}, "did not time out or complete"},
+		"killed worker completes the workflow task and keeps the workflow": {func() *drainRaceHistory {
+			h, scheduled := unbound()
+			h.completeWorkflowTask(3*time.Second, h.startWorkflowTask(3*time.Second, names.Killed[1]), names.Killed[1])
+			return h.startActivity(4*time.Second, scheduled, names.Killed[1])
+		}, "was not unbound again before event"},
+		"killed worker completes the workflow task and its sticky queue gets the next one": {func() *drainRaceHistory {
+			h, _ := unbound()
+			h.completeWorkflowTask(3*time.Second, h.startWorkflowTask(3*time.Second, names.Killed[1]), names.Killed[1])
+			return h.scheduleWorkflowTask(4*time.Second, enumspb.TASK_QUEUE_KIND_STICKY)
+		}, "was not unbound again before event"},
+		"killed worker completes a workflow task it did not start": {func() *drainRaceHistory {
+			h, _ := unbound()
+			started := h.startWorkflowTask(3*time.Second, names.Killed[1])
+			return h.completeWorkflowTask(3*time.Second, started-1, names.Killed[1])
+		}, "did not time out or complete before event"},
+		"killed worker completes the workflow task and nothing follows": {func() *drainRaceHistory {
+			h, _ := unbound()
+			return h.completeWorkflowTask(3*time.Second, h.startWorkflowTask(3*time.Second, names.Killed[1]), names.Killed[1])
+		}, "was not unbound again"},
 		"killed worker starts the activity": {func() *drainRaceHistory {
 			h, scheduled := unbound()
 			return h.startActivity(3*time.Second, scheduled, names.Killed[0])

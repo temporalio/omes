@@ -470,9 +470,10 @@ type drainedActivity struct {
 	// Started is when a spare worker started the activity.
 	Started time.Time
 	// LandingsOnDying counts the workflow tasks that killed workers which had not exited yet started before a spare
-	// worker bound the workflow; each made the workflow wait for that task to time out. Killing several workers at once
-	// opens this window: the first one's drain runs while the others still poll. A landing on a retried workflow task
-	// leaves no events (History records a retry only once it completes), so this can undercount.
+	// worker bound the workflow; each made the workflow wait for that task to time out, or, if the worker completed it
+	// and so bound the workflow, for the server to unbind it again. Killing several workers at once opens this window:
+	// the first one's drain runs while the others still poll. A landing on a retried workflow task leaves no events
+	// (History records a retry only once it completes), so this can undercount.
 	LandingsOnDying int
 }
 
@@ -489,7 +490,8 @@ func readDrainedActivity(ctx context.Context, c client.Client, workflowID string
 // the spare workers and that the activity ran once, and returns when that happened. The drain unbinds the workflow and
 // drops the queued task; History schedules a workflow task on the normal queue, and the worker that starts it binds the
 // workflow and gets the activity again. The only thing a killed worker may do after the activity was queued is start
-// a workflow task after the unbind and before a spare worker binds the workflow, which then times out (LandingsOnDying).
+// a workflow task after the unbind and before a spare worker binds the workflow, which then times out, or completes and
+// is followed by another unbind (LandingsOnDying).
 func drainedActivityFromHistory(events []*historypb.HistoryEvent, names workerSessionsDrainNames) (drainedActivity, error) {
 	scheduled := slices.IndexFunc(events, func(e *historypb.HistoryEvent) bool {
 		return e.GetActivityTaskScheduledEventAttributes().GetSessionOptions() != nil
@@ -499,17 +501,33 @@ func drainedActivityFromHistory(events []*historypb.HistoryEvent, names workerSe
 	}
 	var moved drainedActivity
 	var activityStarts, workflowTasksScheduled int
-	// startedOnKilled is the workflow task started event a killed worker wrote, until that task times out.
+	// startedOnKilled is the workflow task started event a killed worker wrote; the next event must time out or
+	// complete that task.
 	var startedOnKilled int64
+	// completedOnKilled is the workflow task completed event a killed worker wrote; the next event must be the server
+	// unbinding the workflow again.
+	var completedOnKilled int64
 	for _, event := range events[scheduled+1:] {
 		if startedOnKilled != 0 {
-			if event.GetWorkflowTaskTimedOutEventAttributes().GetStartedEventId() != startedOnKilled {
+			switch {
+			case event.GetWorkflowTaskTimedOutEventAttributes().GetStartedEventId() == startedOnKilled:
+				// The workflow task retries on the normal queue.
+			case event.GetWorkflowTaskCompletedEventAttributes().GetStartedEventId() == startedOnKilled:
+				completedOnKilled = event.GetEventId()
+			default:
 				return drainedActivity{}, fmt.Errorf("the workflow task a killed worker started at event %d did not time out "+
-					"before event %d", startedOnKilled, event.GetEventId())
+					"or complete before event %d", startedOnKilled, event.GetEventId())
 			}
 			startedOnKilled = 0
 			moved.LandingsOnDying++
 			continue
+		}
+		if completedOnKilled != 0 {
+			if kind := event.GetWorkflowTaskScheduledEventAttributes().GetTaskQueue().GetKind(); kind != enumspb.TASK_QUEUE_KIND_NORMAL {
+				return drainedActivity{}, fmt.Errorf("the workflow a killed worker bound at event %d was not unbound again "+
+					"before event %d (%v, on a %v queue)", completedOnKilled, event.GetEventId(), event.GetEventType(), kind)
+			}
+			completedOnKilled = 0
 		}
 		if identity := eventIdentity(event); identity != "" && !slices.Contains(names.Spare, identity) {
 			landing := slices.Contains(names.Killed, identity) && event.GetWorkflowTaskStartedEventAttributes() != nil &&
@@ -543,7 +561,12 @@ func drainedActivityFromHistory(events []*historypb.HistoryEvent, names workerSe
 		}
 	}
 	if startedOnKilled != 0 {
-		return drainedActivity{}, fmt.Errorf("the workflow task a killed worker started at event %d did not time out", startedOnKilled)
+		return drainedActivity{}, fmt.Errorf("the workflow task a killed worker started at event %d did not time out "+
+			"or complete", startedOnKilled)
+	}
+	if completedOnKilled != 0 {
+		return drainedActivity{}, fmt.Errorf("the workflow a killed worker bound at event %d was not unbound again",
+			completedOnKilled)
 	}
 	if activityStarts != 1 || moved.Unbound.IsZero() {
 		return drainedActivity{}, fmt.Errorf("want one activity start after an unbind, have %d starts and %d workflow tasks",
